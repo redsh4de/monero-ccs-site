@@ -111,9 +111,11 @@ The folders in `deploy/` follow the machine that runs their files:
 | `guards/`        | The checks of `checks.py`, one module for each input                          | Wherever `checks.py` runs               |
 | `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them |
 
-The signers' scripts also run `checks.py` and `gittree.py`. Every script loads the
-deploy's modules through `modules.py`, from their own source, so a planted folder or a
-cached `.pyc` never runs. It loads `safety.py` and `qr.py` from `render/`.
+The signers' scripts also run `checks.py` and `gittree.py`. Each script that imports the
+deploy's modules loads them through `modules.py`, from their own source, so a planted
+folder or a cached `.pyc` never runs. `modules.py` loads `safety.py` and `qr.py` from
+`render/`. `render.py` and `status.py` instead import their modules from `render/`
+through the import path, and `mrs.py` and `gittree.py` import only Python's own.
 
 Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The link
 `/usr/local/lib/ccs/current` names the one in use.
