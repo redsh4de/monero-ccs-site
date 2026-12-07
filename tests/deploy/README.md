@@ -70,22 +70,22 @@ network, so every run includes it.
 cp deploy/web/update.py /tmp/update.py   # then change the copy
 podman run --rm --network=none -v "$PWD:/w:ro,z" \
   -v /tmp/update.py:/w/deploy/web/update.py:ro,z -w /w localhost/ccs-deploy-tests \
-  python3 -B -m pytest -c tests/deploy/pytest.ini tests/deploy/test_update.py
+  python3 -B -m pytest tests/deploy/test_update.py
 ```
 
-The shared setup is in `conftest.py` and in `helpers/`:
+The shared setup is in `../conftest.py`, `conftest.py` and `helpers/`:
 
 | File | Holds |
 |---|---|
 | `helpers/harness.py` | The repository's paths; `run()`, which shows a command's output on a failure, and passes an expected failure only when it says what the test names; and `replaced()` |
 | `helpers/signing.py` | The test keys, made for each run, signed address lists and signed releases |
-| `helpers/keys_fixture.py` | The `keys` fixture, which `tests/` loads too |
 | `helpers/web.py` | A web server's folders and actions, as `update.py` sees them |
 | `helpers/fetching.py` | `fetch.py`'s folders, and a proposals repository for it to fetch |
 | `helpers/fake_server.py` | A fake GitLab, alert channel and release host, in the test's own process |
 | `helpers/fake_tor.py` | A stand-in for Tor's socket, which sends each request to this machine |
 | `helpers/monitoring.py` | A site for the monitor to check, built once for each test file and copied for each test |
 | `helpers/installing.py` | Both servers in one container for `install.py`, and the saved states that the tests start from |
+| `../conftest.py` | The test keys, which the tests in `tests/` share |
 | `conftest.py` | The fixtures that the tests ask for |
 
 A test that needs a package the image lacks adds it to `Containerfile`.

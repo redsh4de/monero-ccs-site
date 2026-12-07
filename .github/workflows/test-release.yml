@@ -18,7 +18,8 @@ on:
       - pnpm-workspace.yaml
       - tests/deploy/test_release.py
       - tests/deploy/conftest.py
-      - tests/deploy/pytest.ini
+      - tests/pytest.ini
+      - tests/conftest.py
       - "tests/deploy/helpers/**"
       - tests/deploy/run.sh
       - tests/deploy/Containerfile

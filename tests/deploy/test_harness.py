@@ -91,7 +91,7 @@ def test_the_tests_refuse_to_run_outside_a_container():
     outside = {name: value for name, value in os.environ.items() if name != "container"}
     one_test = "tests/deploy/test_harness.py::test_a_failing_gpg_shows_its_error"
     result = subprocess.run(
-        ["python3", "-B", "-m", "pytest", "-c", "tests/deploy/pytest.ini", one_test],
+        ["python3", "-B", "-m", "pytest", one_test],
         cwd=REPO,
         env=outside,
         capture_output=True,

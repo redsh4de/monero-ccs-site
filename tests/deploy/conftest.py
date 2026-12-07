@@ -11,8 +11,6 @@ from fetching import Fetcher
 from signing import place_keyrings, write_list
 from web import A, WebServer
 
-pytest_plugins = ["keys_fixture"]
-
 
 def pytest_configure(config):
     # the tests delete /etc/ccs and run the deploy scripts as root
