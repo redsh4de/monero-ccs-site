@@ -111,7 +111,7 @@ def upgraded(machine, upgrade) -> Machine:
 def test_without_the_release_signers_keyring_nothing_is_installed(fresh):
     Path("/etc/ccs/release-signers.gpg").unlink()
     reason = "put the release signers' keyring in /etc/ccs/release-signers.gpg first"
-    fresh.refuses(*BACKEND, reason=reason, first=True)
+    fresh.install(*BACKEND, refusal=reason, first=True)
     assert not LIB.exists()
 
 
@@ -136,12 +136,12 @@ def test_without_the_release_signers_keyring_nothing_is_installed(fresh):
     ],
 )
 def test_a_malformed_command_is_refused_with_the_usage(fresh, args):
-    fresh.refuses(*args, reason=USAGE, first=True)
+    fresh.install(*args, refusal=USAGE, first=True)
     assert not LIB.exists()
 
 
 def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
-    fresh.refuses("backend", "site-v1", reason=USAGE, first=True)
+    fresh.install("backend", "site-v1", refusal=USAGE, first=True)
     assert not LIB.exists()
     config = Path("/etc/ccs/config")
     assert config.read_text() == (DEPLOY / "config.example").read_text()
@@ -151,7 +151,7 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
 def test_the_public_name_as_web_host_is_refused(fresh):
     args = ("backend", "site-v1", "ccs.getmonero.org", CCS_BACK)
     reason = "set WEB_HOST to the web server's own address, not the public name"
-    fresh.refuses(*args, reason=reason, first=True)
+    fresh.install(*args, refusal=reason, first=True)
 
 
 def test_a_config_value_in_quotes_is_refused(fresh):
@@ -159,14 +159,14 @@ def test_a_config_value_in_quotes_is_refused(fresh):
     Path("/etc/ccs").mkdir(exist_ok=True)
     Path("/etc/ccs/config").write_text('SITE="https://ccs.getmonero.org"\n')
     reason = 'with no quotes: SITE="https://ccs.getmonero.org"'
-    fresh.refuses(*BACKEND, reason=reason, first=True)
+    fresh.install(*BACKEND, refusal=reason, first=True)
 
 
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
     unreadable = CCS_BACK / "proposals.json"
     unreadable.touch(mode=0o600)
     reason = f"make ccs-back's files readable by all users: {unreadable}"
-    fresh.refuses(*BACKEND, reason=reason, first=True)
+    fresh.install(*BACKEND, refusal=reason, first=True)
 
 
 UNITS = Path("/etc/systemd/system")
@@ -277,7 +277,7 @@ PASSWORDS = (
 
 def test_an_sshd_that_takes_passwords_stops_the_web_install(installed_backend):
     args = ("web", "site-v1", "127.0.0.1", push_key())
-    installed_backend.refuses(*args, reason=PASSWORDS, first=True)
+    installed_backend.install(*args, refusal=PASSWORDS, first=True)
 
 
 def test_the_web_install_leaves_sshds_config_as_it_was(installed_web):
@@ -323,7 +323,7 @@ def test_an_sshd_that_may_take_passwords_stops_the_web_install(
     installed_web, config, reason
 ):
     (SSHD_CONFIG / "40-totp.conf").write_text(config)
-    installed_web.refuses("web", "site-v1", reason=reason)
+    installed_web.install("web", "site-v1", refusal=reason)
 
 
 def test_the_web_users_are_made_as_sysusers_conf_declares(installed_web):
@@ -426,7 +426,7 @@ def test_a_malformed_push_key_or_address_is_refused(
     installed_web, address, key, reason
 ):
     key = key.format(key=push_key())
-    installed_web.refuses("web", "site-v1", address, key, reason=reason)
+    installed_web.install("web", "site-v1", address, key, refusal=reason)
     assert AUTHORIZED_KEYS.read_text() == installed_web.saved("web", AUTHORIZED_KEYS)
 
 
@@ -498,7 +498,7 @@ def test_a_release_that_fails_to_render_is_refused_and_the_old_one_comes_back(
     upgraded.publish(3, edit=unrenderable)
     key = AUTHORIZED_KEYS.read_text()
     reason = "site-v3 failed to render, or nginx refused its site"
-    upgraded.refuses("web", "site-v3", "127.0.0.2", push_key(), reason=reason)
+    upgraded.install("web", "site-v3", "127.0.0.2", push_key(), refusal=reason)
     assert upgraded.installed() == str(LIB / "releases/2")
     assert not (LIB / "releases/3").exists()
     assert upgraded.served() == 2
@@ -519,14 +519,14 @@ def test_a_failed_backend_upgrade_brings_back_its_config(upgraded):
     config = Path("/etc/ccs/config").read_text()
     Path("/etc/ccs/known_hosts").write_text("")
     args = ("backend", "site-v11", "other.example", CCS_BACK)
-    upgraded.refuses(*args, reason="Back on release 2")
+    upgraded.install(*args, refusal="Back on release 2")
     assert upgraded.installed() == str(LIB / "releases/2")
     assert Path("/etc/ccs/config").read_text() == config
 
 
 def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):
     (LIB / "releases/1/deploy/web/tmpfiles.conf").unlink()
-    upgraded.refuses("web", "site-v1", reason="Back on release 2")
+    upgraded.install("web", "site-v1", refusal="Back on release 2")
     assert upgraded.installed() == str(LIB / "releases/2")
     assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
 
@@ -536,7 +536,7 @@ def test_a_failed_reinstall_keeps_the_release_it_fetched_again(upgraded, tmp_pat
     stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -TERM "$PPID"\n')
     path = f"{tmp_path}:{upgraded.env['PATH']}"
     reason = "Back on release 2"
-    upgraded.refuses("web", "site-v2", reason=reason, first=True, PATH=path)
+    upgraded.install("web", "site-v2", refusal=reason, first=True, PATH=path)
     assert (LIB / "releases/2/deploy/install.py").exists()
 
 
@@ -574,7 +574,7 @@ def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_pa
     upgraded.publish(15)
     stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -QUIT "$PPID"\n')
     path = f"{tmp_path}:{upgraded.env['PATH']}"
-    upgraded.refuses("web", "site-v15", reason="Back on release 2", PATH=path)
+    upgraded.install("web", "site-v15", refusal="Back on release 2", PATH=path)
     assert upgraded.installed() == str(LIB / "releases/2")
     assert not (LIB / "releases/15").exists()
 
@@ -586,14 +586,14 @@ def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
     stand_in(tmp_path, "install", install + 'exec /usr/bin/install "$@"\n')
     path = f"{tmp_path}:{upgraded.env['PATH']}"
     SYSTEMCTL_LOG.write_text("")
-    upgraded.refuses("web", "site-v17", reason="Back on release 2", PATH=path)
+    upgraded.install("web", "site-v17", refusal="Back on release 2", PATH=path)
     assert "ccs-extra.timer" not in SYSTEMCTL_LOG.read_text()
 
 
 def test_an_undo_that_stops_still_shows_its_log(upgraded):
     (LIB / "releases/2/deploy/web/tmpfiles.conf").unlink()
     upgraded.publish(18, edit=unrenderable)
-    upgraded.refuses("web", "site-v18", reason="The undo stopped")
+    upgraded.install("web", "site-v18", refusal="The undo stopped")
 
 
 def test_a_failed_render_is_refused_even_when_its_first_start_joins_a_run_already_going(
@@ -601,7 +601,7 @@ def test_a_failed_render_is_refused_even_when_its_first_start_joins_a_run_alread
 ):
     MERGE.touch()
     upgraded.publish(4, edit=unrenderable)
-    upgraded.refuses("web", "site-v4", reason="site-v4 failed to render")
+    upgraded.install("web", "site-v4", refusal="site-v4 failed to render")
     assert upgraded.installed() == str(LIB / "releases/2")
 
 
@@ -645,13 +645,13 @@ def publish_release_2_as_7(machine: Machine) -> None:
 )
 def test_a_release_that_does_not_verify_is_refused(upgraded, version, make, reason):
     make(upgraded)
-    upgraded.refuses("web", f"site-v{version}", reason=f"release: {reason}")
+    upgraded.install("web", f"site-v{version}", refusal=f"release: {reason}")
     assert upgraded.installed() == str(LIB / "releases/2")
     assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
 
 
 def test_a_release_the_host_lacks_is_refused(upgraded):
-    upgraded.refuses("web", "site-v9", reason="can't download site-v9")
+    upgraded.install("web", "site-v9", refusal="can't download site-v9")
     assert upgraded.installed() == str(LIB / "releases/2")
     assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
 
@@ -659,7 +659,7 @@ def test_a_release_the_host_lacks_is_refused(upgraded):
 def test_an_older_release_is_refused(upgraded):
     shutil.rmtree(LIB / "releases/1")
     reason = "site-v1 is older than the installed release"
-    upgraded.refuses("web", "site-v1", reason=reason)
+    upgraded.install("web", "site-v1", refusal=reason)
     assert upgraded.installed() == str(LIB / "releases/2")
 
 
@@ -679,7 +679,7 @@ def certificate(upgraded) -> Path:
 def test_a_tls_key_that_others_can_read_is_refused(upgraded, certificate):
     certificate.chmod(0o644)
     reason = f"make {certificate} readable by root only"
-    upgraded.refuses("web", "site-v2", reason=reason)
+    upgraded.install("web", "site-v2", refusal=reason)
 
 
 def test_with_a_certificate_the_release_passes_nginxs_check(upgraded, certificate):
@@ -693,7 +693,7 @@ def unloadable_nginx_site(tree: Path) -> None:
 
 def test_a_release_whose_nginx_site_does_not_load_is_refused(upgraded, certificate):
     upgraded.publish(8, edit=unloadable_nginx_site)
-    upgraded.refuses("web", "site-v8", reason='unknown directive "not_a_directive"')
+    upgraded.install("web", "site-v8", refusal='unknown directive "not_a_directive"')
     assert upgraded.installed() == str(LIB / "releases/2")
     assert upgraded.served() == 2
     nginx_site = Path("/etc/nginx/sites-enabled/ccs.conf")

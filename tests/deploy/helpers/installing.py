@@ -80,16 +80,15 @@ class Machine:
         return publish(self.host, version, self.keys, tree)
 
     def install(
-        self, *args: str | Path, first: bool = False, **env: str
+        self,
+        *args: str | Path,
+        first: bool = False,
+        refusal: str | None = None,
+        **env: str,
     ) -> CompletedProcess[str]:
         """Run install.py with args: the installed copy, or with first, the repo's."""
-        return run(*self.script(first), *args, env={**self.env, **env}, timeout=300)
-
-    def refuses(
-        self, *args: str | Path, reason: str, first: bool = False, **env: str
-    ) -> None:
         env = {**self.env, **env}
-        run(*self.script(first), *args, refusal=reason, env=env, timeout=300)
+        return run(*self.script(first), *args, refusal=refusal, env=env, timeout=300)
 
     def script(self, first: bool) -> list[str | Path]:
         if first:
