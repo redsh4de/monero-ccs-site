@@ -32,7 +32,9 @@ RELEASES = os.environ.get(
 SITE = os.environ.get("SITE", "https://ccs.getmonero.org")
 RELEASE_SIGNERS = Path("/etc/ccs/release-signers.gpg")
 ADDRESS_SIGNERS = Path("/etc/ccs/address-signers.gpg")
-# mktemp's template for a push in flight, in CCS_DIR / "in"
+IN_DIR = CCS_DIR / "in"
+WEB_STATE_DIR = CCS_DIR / "state"
+# mktemp's template for a push in flight, in IN_DIR
 PUSH_TEMPLATE = "values.XXXXXX"
 # TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
 # its header, a long name and padding, and 11 KiB at the end. Nothing caps the entries:

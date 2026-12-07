@@ -16,7 +16,6 @@ import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
 from guards.values import GITLAB  # noqa: E402
 
-IN_DIR = lib.CCS_DIR / "in"
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
 REFETCH_AFTER = 3300
@@ -27,7 +26,7 @@ def drop_cut_off_pushes(now: int) -> None:
 
     A file ten minutes old is no push in flight.
     """
-    for path in IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
+    for path in lib.IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
         if not path.is_dir() and now - path.lstat().st_mtime > 600:
             path.unlink()
 
@@ -38,7 +37,7 @@ def check_values_age(alerts: Alerts) -> None:
     update.py counts values as applied only once the site shows them.
     """
     updated = 0
-    for line in lib.read(lib.CCS_DIR / "state/values").splitlines():
+    for line in lib.read(lib.WEB_STATE_DIR / "values").splitlines():
         if line.startswith("updated "):
             updated = int(line.removeprefix("updated "))
             break
@@ -84,7 +83,7 @@ def fetch_proposals() -> None:
         shutil.rmtree(temporary, ignore_errors=True)
         lib.export_tree(repo, commit, temporary)
         lib.rename_synced(temporary, tree)
-    point(IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
+    point(lib.IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
 
 
 def fetch_merge_requests() -> None:
@@ -102,7 +101,7 @@ def fetch_merge_requests() -> None:
     merge_requests = FETCH_DIR / f"mr-{digest}"
     if not merge_requests.is_dir():
         lib.rename_synced(new, merge_requests)
-    point(IN_DIR / "mr", merge_requests, f"{FETCH_DIR}/mr-")
+    point(lib.IN_DIR / "mr", merge_requests, f"{FETCH_DIR}/mr-")
 
 
 def read_gitlab_line() -> str:
@@ -111,7 +110,7 @@ def read_gitlab_line() -> str:
     The push is unchecked here, and only decides when to call GitLab.
     """
     gitlab = ""
-    for line in lib.read(IN_DIR / "values").splitlines():
+    for line in lib.read(lib.IN_DIR / "values").splitlines():
         if GITLAB.fullmatch(line):
             gitlab = line
     return gitlab

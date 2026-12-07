@@ -14,8 +14,6 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 
-IN_DIR = lib.CCS_DIR / "in"
-STATE_DIR = lib.CCS_DIR / "state"
 WORK_DIR = lib.CCS_DIR / "work"
 CACHE = lib.CCS_DIR / "cache"
 
@@ -25,10 +23,10 @@ def check_new_values() -> None:
 
     Otherwise it holds the values applied last.
     """
-    applied, new = STATE_DIR / "values", STATE_DIR / "values.new"
+    applied, new = lib.WEB_STATE_DIR / "values", lib.WEB_STATE_DIR / "values.new"
     applied.touch()
     with open(new, "w") as file:
-        pushed = IN_DIR / "values"
+        pushed = lib.IN_DIR / "values"
         verified = WORK_DIR / "addresses"
         accepted = lib.accepts("values", pushed, applied, verified, stdout=file)
     if not accepted:
@@ -77,7 +75,7 @@ def switch_site() -> None:
 
 
 def update() -> None:
-    for folder in [STATE_DIR, lib.CCS_DIR / "site", CACHE]:
+    for folder in [lib.WEB_STATE_DIR, lib.CCS_DIR / "site", CACHE]:
         folder.mkdir(parents=True, exist_ok=True)
     shutil.rmtree(WORK_DIR, ignore_errors=True)
     (WORK_DIR / "in/mr").mkdir(parents=True)
@@ -85,31 +83,31 @@ def update() -> None:
     lib.verify_list(WORK_DIR / "addresses")
     check_new_values()
 
-    if not (IN_DIR / "repo").is_symlink() or not (IN_DIR / "mr").is_symlink():
+    if not (lib.IN_DIR / "repo").is_symlink() or not (lib.IN_DIR / "mr").is_symlink():
         lib.log("no content fetched yet")
         return
-    repo = Path(os.path.realpath(IN_DIR / "repo"))
-    merge_requests = Path(os.path.realpath(IN_DIR / "mr"))
+    repo = Path(os.path.realpath(lib.IN_DIR / "repo"))
+    merge_requests = Path(os.path.realpath(lib.IN_DIR / "mr"))
     # in/repo points at fetch/trees/<commit>
     commit = repo.name
     link_inputs(repo, merge_requests)
     try:
         values_sum = lib.render_values(
-            STATE_DIR / "values.new", WORK_DIR / "in", WORK_DIR / "addresses"
+            lib.WEB_STATE_DIR / "values.new", WORK_DIR / "in", WORK_DIR / "addresses"
         )
     except lib.FAILED as error:
         raise lib.Stop("can't build the render's values") from error
 
     inputs = f"{lib.INSTALLED_VERSION}\n{repo}\n{merge_requests}\n{values_sum}\n"
     inputs_hash = lib.sha256(inputs.encode())
-    if inputs_hash != lib.read(STATE_DIR / "rendered"):
+    if inputs_hash != lib.read(lib.WEB_STATE_DIR / "rendered"):
         render_site(commit)
         switch_site()
-        lib.write(STATE_DIR / "rendered", inputs_hash)
+        lib.write(lib.WEB_STATE_DIR / "rendered", inputs_hash)
 
     # the values count as applied only now, so a failing render trips
     # fetch.py's stale-values alert
-    (STATE_DIR / "values.new").rename(STATE_DIR / "values")
+    (lib.WEB_STATE_DIR / "values.new").rename(lib.WEB_STATE_DIR / "values")
     shutil.rmtree(WORK_DIR)
 
 
