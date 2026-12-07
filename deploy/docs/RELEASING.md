@@ -160,12 +160,17 @@ with keys you trust, run:
 
 ```sh
 for dir in attestations/site-vN/*/; do
-  gpgv --keyring <keys you trust> "$dir/SHA256SUMS.asc" "$dir/SHA256SUMS" &&
+  gpgv --status-fd 1 --keyring <keys you trust> "$dir/SHA256SUMS.asc" \
+    "$dir/SHA256SUMS" 2>/dev/null |
+    awk '$2 == "BADSIG" { b = 1 } $2 == "GOODSIG" { g = 1 } END { exit !g || b }' &&
     cat "$dir/SHA256SUMS"
 done
 ```
 
-Every good signature should show the same line.
+Every good signature should show the same line. The loop counts signatures as an install
+does, from gpgv's status lines. A good one from a current key counts, a bad one rejects
+the folder, and one from a key you lack is skipped. gpgv's exit status is no guide: 0
+for an expired or revoked key's signature, and not 0 when a key you lack also signed.
 
 The folder follows the layout of Bitcoin Core's `guix.sigs`. To move the attestations to
 a repository of their own, keep that layout, and change only `get_attestations` in
@@ -202,9 +207,9 @@ way.
 
 ### Extend a signer key
 
-**An expired signer key fails every check of its signatures, old ones included.** The
-monitor runs `checks.py expiring` on both keyrings, and its `key-expiry` alert fires 30
-days before. Then:
+**Once a signer key expires, the deploy counts none of its signatures, old ones
+included.** The monitor runs `checks.py expiring` on both keyrings, and its `key-expiry`
+alert fires 30 days before. Then:
 
 1. On the machine with the primary key, the owner extends the key and its subkeys:
 
