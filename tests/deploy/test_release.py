@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from harness import CHECKS, REPO, bomb, replaced, run, stand_in, tail
+from harness import CHECKS, GIT_USER, REPO, bomb, replaced, run, stand_in, tail
 from signing import Keys, publish
 
 CAP_SYS_ADMIN = 21
@@ -567,8 +567,7 @@ def test_a_tag_holding_what_a_release_may_not_is_refused(
     run("git", "clone", "-q", "--no-hardlinks", repo, hostile)
     run("git", "-C", hostile, "checkout", "-q", "--detach", "site-v1")
     plant(hostile)
-    user = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-    run("git", "-C", hostile, *user, "commit", "-q", "-m", "hostile")
+    run("git", "-C", hostile, *GIT_USER, "commit", "-q", "-m", "hostile")
     run("git", "-C", hostile, "tag", "-f", "site-v1")
     refused = release(hostile, "site-v1", "tester", env=env, refusal=refusal)
     assert "\x1b" not in refused.stderr

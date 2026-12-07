@@ -12,6 +12,7 @@ DEPLOY = REPO / "deploy"
 CHECKS = DEPLOY / "checks.py"
 EXAMPLE = REPO / "example-data"
 TAIL = 40
+GIT_USER = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
 
 
 def run(
@@ -100,6 +101,5 @@ def bomb(repo: Path, base: str) -> str:
         entry = "040000 tree " + run(*git, "mktree", input=lines).stdout.strip()
     root = run(*git, "ls-tree", base).stdout + f"{entry}\tbomb\n"
     root = run(*git, "mktree", input=root).stdout.strip()
-    user = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-    commit = run(*git, *user, "commit-tree", root, "-p", base, "-m", "bomb")
+    commit = run(*git, *GIT_USER, "commit-tree", root, "-p", base, "-m", "bomb")
     return commit.stdout.strip()
