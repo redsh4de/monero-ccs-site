@@ -20,7 +20,7 @@ from pathlib import Path
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
-from guards.release import release_name, release_tag, tag_for  # noqa: E402
+from guards.release import release_name, tag_for, version_of  # noqa: E402
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
@@ -483,7 +483,7 @@ def main() -> int:
     clean_environment()
     lib.line_buffered()
     tag, builder = (sys.argv[1:] + ["", ""])[:2]
-    version = release_tag(tag)
+    version = version_of(tag)
     if version is None or not BUILDER_NAME.fullmatch(builder):
         raise lib.Stop(USAGE)
     check_gnu_tar()

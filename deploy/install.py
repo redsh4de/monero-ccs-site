@@ -24,7 +24,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
-from guards.release import release_tag, tag_for  # noqa: E402
+from guards.release import tag_for, version_of  # noqa: E402
 from guards.values import VALUES_CAP  # noqa: E402
 
 LIB = Path("/usr/local/lib/ccs")
@@ -587,7 +587,7 @@ def main() -> None:
     for number in STOPS:
         signal.signal(number, signal.SIG_DFL)
     role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
-    version = release_tag(tag)
+    version = version_of(tag)
     if role not in ["backend", "web"] or version is None:
         usage()
     settings = check_machine(role, args)

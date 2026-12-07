@@ -16,7 +16,7 @@ def tag_for(version: int) -> str:
     return f"site-v{version}"
 
 
-def release_tag(tag: str) -> int | None:
+def version_of(tag: str) -> int | None:
     """Return N for a tag site-vN with no leading zero, and None for any other."""
     match = re.fullmatch(r"site-v([1-9][0-9]*)", tag)
     return int(match[1]) if match else None
