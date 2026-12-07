@@ -8,7 +8,7 @@ import pytest
 
 from fake_server import FakeServer
 from fetching import Fetcher
-from signing import place_keyrings, write_list
+from signing import ADDRESS_LIST, ETC, make_etc, write_list
 from web import A, WebServer
 
 
@@ -21,11 +21,9 @@ def pytest_configure(config):
 @pytest.fixture
 def etc_ccs(keys) -> Path:
     """Return /etc/ccs, made afresh with the keyrings and an empty config."""
-    etc = Path("/etc/ccs")
-    shutil.rmtree(etc, ignore_errors=True)
-    etc.mkdir()
+    shutil.rmtree(ETC, ignore_errors=True)
+    etc = make_etc(keys)
     (etc / "config").write_text("")
-    place_keyrings(etc, keys)
     return etc
 
 
@@ -39,7 +37,7 @@ def sign_list(etc_ccs, keys):
     """Return sign(*addresses), which installs a signed list of those addresses."""
 
     def sign(*addresses: str) -> None:
-        write_list(etc_ccs / "addresses.txt", addresses, keys)
+        write_list(ADDRESS_LIST, addresses, keys)
 
     return sign
 

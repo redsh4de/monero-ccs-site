@@ -10,13 +10,13 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 from harness import DEPLOY, EXAMPLE, REPO, run, stand_in
-from signing import Keys, place_keyrings, publish
+from signing import ADDRESS_KEYRING, ETC, RELEASE_KEYRING, Keys, make_etc, publish
 from web import as_pushed
 
 LIB = Path("/usr/local/lib/ccs")
 CCS_BACK = Path("/srv/ccs-back/storage/app")
-PUSH_KEY = Path("/etc/ccs/push_key")
-MERGE = Path("/etc/ccs/merge-once")
+PUSH_KEY = ETC / "push_key"
+MERGE = ETC / "merge-once"
 SYSTEMCTL_LOG = Path("/run/systemctl.log")
 # each system path the scripts or tests write; one left out leaks into later tests
 STATE = """etc/ccs usr/local/lib/ccs etc/systemd/system etc/tmpfiles.d etc/sysusers.d
@@ -64,10 +64,9 @@ class Machine:
         Path("/run/sshd").mkdir(exist_ok=True)
         run("/usr/sbin/sshd", "-E", self.sshd_log)
         CCS_BACK.mkdir(parents=True)
-        etc = Path("/etc/ccs")
-        etc.mkdir()
-        for keyring in place_keyrings(etc, keys):
-            keyring.chmod(0o600)
+        make_etc(keys)
+        RELEASE_KEYRING.chmod(0o600)
+        ADDRESS_KEYRING.chmod(0o600)
         self.publish(1)
 
     def publish(self, version: int, edit: Callable[[Path], None] | None = None) -> Path:

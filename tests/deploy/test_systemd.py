@@ -16,7 +16,7 @@ from fetching import Fetcher
 from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, push_key
 from monitoring import publish_merge_requests
 from harness import DEPLOY, TAIL, run
-from signing import place_keyrings, publish, write_list
+from signing import ADDRESS_LIST, make_etc, publish, write_list
 from web import A, B, C
 
 BOOTED = Path("/proc/1/comm").read_text() == "systemd\n"
@@ -113,10 +113,8 @@ def machine(tmp_path_factory, keys, gitlab) -> None:
     (CCS_BACK / "complete.json").write_text("[]")
 
     publish(gitlab.state, 1, keys)
-    etc = Path("/etc/ccs")
-    etc.mkdir()
-    place_keyrings(etc, keys)
-    write_list(etc / "addresses.txt", [A, B, C], keys)
+    etc = make_etc(keys)
+    write_list(ADDRESS_LIST, [A, B, C], keys)
     config = (DEPLOY / "config.example").read_text()
     config += f"RELEASES={gitlab.url}\nGITLAB_API={gitlab.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"

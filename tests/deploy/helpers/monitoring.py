@@ -13,10 +13,9 @@ from urllib.parse import unquote, urlsplit
 from fake_server import FakeServer
 from fetching import Fetcher
 from harness import EXAMPLE, replaced, run
-from signing import Keys, place_keyrings, publish, write_list
+from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
 from web import A, B, as_pushed
 
-ETC = Path("/etc/ccs")
 VALUES = Path("/var/lib/ccs-backend/values")
 # monitor.py's ALWAYS
 ALWAYS = """index.html ideas/index.html funding-required/index.html
@@ -88,9 +87,8 @@ class Monitored:
         built.publish_release(keys)
 
         shutil.rmtree(ETC, ignore_errors=True)
-        ETC.mkdir()
-        place_keyrings(ETC, keys)
-        write_list(ETC / "addresses.txt", [A, B], keys)
+        make_etc(keys)
+        write_list(ADDRESS_LIST, [A, B], keys)
         shutil.copytree(ETC, root / "etc")
         # as live, every proposal that takes donations has a listed address
         values = replaced(

@@ -6,8 +6,9 @@ import time
 import pytest
 
 from fetching import git
-from monitoring import ALWAYS, ETC, VALUES, Monitored, SiteServer, page
+from monitoring import ALWAYS, VALUES, Monitored, SiteServer, page
 from harness import replaced, run, stand_in
+from signing import ADDRESS_KEYRING, ADDRESS_LIST
 from web import DIST, B, C
 
 
@@ -230,7 +231,7 @@ def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(
 
 
 def test_an_address_list_that_does_not_verify_alerts(monitored):
-    (ETC / "addresses.txt").write_text("an unsigned line\n")
+    ADDRESS_LIST.write_text("an unsigned line\n")
     monitored.failing_for("addresses", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
@@ -262,7 +263,7 @@ def test_a_render_that_shows_an_unlisted_address_alerts(monitored):
 def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(monitored, keys):
     keys.gpg("--quick-gen-key", "soon-expiring", "ed25519", "sign", "10d")
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
-    keys.keyring(ETC / "address-signers.gpg", "addresser", "soon-expiring")
+    keys.keyring(ADDRESS_KEYRING, "addresser", "soon-expiring")
     monitored.failing_for("key-expiry", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
