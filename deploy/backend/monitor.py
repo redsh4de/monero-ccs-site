@@ -301,8 +301,6 @@ def render_expected(release: Path, commit: str, inputs_hash: str) -> None:
     shutil.rmtree(EXPECTED_DIR, ignore_errors=True)
     rendered.unlink(missing_ok=True)
     lib.export_tree(CHECKOUT, commit, RUN_DIR / "in")
-    shutil.copytree(release / "dist", EXPECTED_DIR)
-    shutil.rmtree(EXPECTED_DIR / "templates", ignore_errors=True)
     lib.render(release, RUN_DIR / "in", EXPECTED_DIR)
     lib.write(rendered, inputs_hash)
 

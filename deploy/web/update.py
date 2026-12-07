@@ -42,8 +42,7 @@ def link_inputs(repo: Path, merge_requests: Path) -> None:
 
 def render_site(commit: str) -> None:
     """Render the site and its status.json into WORK_DIR/out."""
-    out, dist = WORK_DIR / "out", lib.INSTALLED_DIR / "dist"
-    lib.run("rsync", "-a", "--exclude=/templates/", f"{dist}/", f"{out}/")
+    out = WORK_DIR / "out"
     lib.render(lib.INSTALLED_DIR, WORK_DIR / "in", out, CACHE)
     status = ["write", WORK_DIR / "in", lib.INSTALLED_VERSION, commit]
     with open(out / "status.json", "w") as file:

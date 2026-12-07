@@ -191,10 +191,15 @@ def render_values(values: Path, in_dir: Path, verified: Path) -> str:
 
 
 def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
-    """Render in_dir with the release's templates into out, or raise Stop."""
+    """Copy the release's dist, without its templates, into out; render in_dir there.
+
+    out must not exist yet. A failed render raises Stop.
+    """
+    dist = release / "dist"
+    shutil.copytree(dist, out)
+    shutil.rmtree(out / "templates", ignore_errors=True)
     script = release / "deploy/render/render.py"
-    templates = release / "dist/templates"
-    command = [*RENDER_PYTHON, script, in_dir, templates, out, *cache]
+    command = [*RENDER_PYTHON, script, in_dir, dist / "templates", out, *cache]
     seconds = 300
     try:
         run("timeout", seconds, *command)
