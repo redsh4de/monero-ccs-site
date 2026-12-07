@@ -12,7 +12,7 @@ import pytest
 
 from fake_tor import serve_socks
 from fetching import Fetcher
-from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, push_key
+from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, proposal, push_key
 from monitoring import publish_merge_requests
 from harness import DEPLOY, TAIL, run
 from signing import ADDRESS_LIST, make_etc, publish, write_list
@@ -91,15 +91,7 @@ def machine(tmp_path_factory, keys, host) -> None:
     shutil.copytree(fetcher.origin, ORIGIN)
     shutil.copytree(fetcher.work, CCS_BACK / "proposals")
     slugs = ["example-funding", "example-funded", "example-no-address"]
-    rows = [
-        {
-            "local-url": f"/proposals/{slug}.html",
-            "amount-funded": 1.5,
-            "contributions": 2,
-            "donate-address": address,
-        }
-        for slug, address in zip(slugs, [A, B, C])
-    ]
+    rows = [proposal(slug, address, 2, 1.5) for slug, address in zip(slugs, [A, B, C])]
     stages = [{"stage": "Funding Required", "proposals": rows}]
     (CCS_BACK / "proposals.json").write_text(json.dumps(stages))
     (CCS_BACK / "complete.json").write_text("[]")

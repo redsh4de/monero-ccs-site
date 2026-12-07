@@ -41,6 +41,19 @@ def push_key() -> str:
     return Path(f"{PUSH_KEY}.pub").read_text().strip()
 
 
+def proposal(
+    slug: str, address: str | None, contributions: object, raised: object
+) -> dict[str, object]:
+    """Return a proposal as ccs-back lists it in proposals.json."""
+    return {
+        "name": slug,
+        "local-url": f"/proposals/{slug}.html",
+        "donate-address": address,
+        "contributions": contributions,
+        "amount-funded": raised,
+    }
+
+
 def make_certificate() -> Path:
     """Make a certificate in /etc/ssl/ccs; return its key, readable by root only."""
     folder = Path("/etc/ssl/ccs")
