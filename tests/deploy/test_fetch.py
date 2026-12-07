@@ -71,6 +71,20 @@ def test_a_curlrc_in_home_changes_no_request_to_gitlab(fetcher, tmp_path):
     assert adds(fetcher) == {3: ["idea.md"]}
 
 
+@pytest.mark.parametrize(
+    "variable, path", [("HOME", "."), ("GIT_CONFIG_SYSTEM", ".gitconfig")]
+)
+def test_no_git_config_file_moves_the_proposals_fetch(
+    fetcher, tmp_path, variable, path
+):
+    redirect = '[url "file:///nonexistent"]\n\tinsteadOf = file://\n'
+    (tmp_path / ".gitconfig").write_text(redirect)
+    fetcher.values(1)
+    fetcher.fetch(**{variable: str(tmp_path / path)})
+    repo, _ = fetcher.links()
+    assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
+
+
 def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
     before = requests(fetched)
     fetched.fetch()

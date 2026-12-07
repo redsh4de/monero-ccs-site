@@ -136,6 +136,8 @@ def fetch(alerts: Alerts) -> int:
 
 
 def main() -> int:
+    # git reads only the repository's config, so no file in HOME or /etc moves a fetch
+    os.environ.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
     alerts = Alerts.in_memory(int(time.time()))
     try:
         return fetch(alerts)
