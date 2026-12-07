@@ -443,26 +443,23 @@ def test_a_refusal_reaches_no_terminal_as_it_is(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "where, text",
+    "text",
     [
+        pytest.param('<a href="https://evil.example/donate">donate</a>', id="plain"),
+        pytest.param('<a href="//evil.example/">x</a>', id="protocol-relative"),
         pytest.param(
-            "page", '<a href="https://evil.example/donate">donate</a>', id="plain"
-        ),
-        pytest.param("page", '<a href="//evil.example/">x</a>', id="protocol-relative"),
-        pytest.param(
-            "page",
             '<a href="https:&#x2F;&#x2F;evil.example/">x</a>',
             id="behind HTML entities",
         ),
-        pytest.param("page", "http:evil.example", id="one colon"),
-        pytest.param("page", "https:////evil.example", id="more slashes"),
+        pytest.param("http:evil.example", id="one colon"),
+        pytest.param("https:////evil.example", id="more slashes"),
         pytest.param(
-            "page", '<a href="https://getmonero.org(@evil.example">x</a>', id="a user"
+            '<a href="https://getmonero.org(@evil.example">x</a>', id="a user"
         ),
     ],
 )
-def test_a_build_linking_to_an_unlisted_host_is_refused(where, text, site, tag_files):
-    plant(site, where, text)
+def test_a_build_linking_to_an_unlisted_host_is_refused(text, site, tag_files):
+    plant(site, "page", text)
     build(site, tag_files, refusal="evil.example, not a listed host")
 
 
@@ -488,17 +485,15 @@ def test_a_listed_host_passes_whatever_its_case_user_or_port(site, tag_files):
 
 
 @pytest.mark.parametrize(
-    "where, text",
+    "text",
     [
-        pytest.param("page", f"<p>{A1}</p>", id="in a page"),
+        pytest.param(f"<p>{A1}</p>", id="in a page"),
         pytest.param(
-            "page",
             "<i hidden>0</i>".join(GENERAL_FUND[i : i + 20] for i in range(0, 95, 20)),
             id="by hidden 0s",
         ),
-        pytest.param("page", f"{A1[:30]}[##]{A1[30:]}", id="by a comment"),
+        pytest.param(f"{A1[:30]}[##]{A1[30:]}", id="by a comment"),
         pytest.param(
-            "page",
             '<b title="&lt;"></b>'.join(
                 GENERAL_FUND[i : i + 19] for i in range(0, 95, 19)
             ),
@@ -506,8 +501,8 @@ def test_a_listed_host_passes_whatever_its_case_user_or_port(site, tag_files):
         ),
     ],
 )
-def test_a_build_showing_an_address_is_refused(where, text, site, tag_files):
-    plant(site, where, text)
+def test_a_build_showing_an_address_is_refused(text, site, tag_files):
+    plant(site, "page", text)
     build(site, tag_files, refusal="holds address-like text")
 
 
