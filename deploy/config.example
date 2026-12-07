@@ -7,6 +7,8 @@
 WEB_HOST=
 CCS_BACK=/var/www/ccs-back/storage/app
 
-# optional, to move the release host or the site; the defaults are in lib.py
+# optional, to move the release host or the site; the defaults are in lib.py. SITE
+# moves the feed's links, the monitor's requests and install.py's check of WEB_HOST,
+# but not nginx.conf's names or site-hosts, which only a release changes.
 #RELEASES=
 #SITE=
