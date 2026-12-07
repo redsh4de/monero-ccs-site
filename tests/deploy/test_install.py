@@ -647,6 +647,12 @@ def test_a_release_that_does_not_verify_is_refused(upgraded, version, make, reas
     assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
 
 
+def test_a_release_the_host_lacks_is_refused(upgraded):
+    upgraded.refuses("web", "site-v9", reason="can't download site-v9")
+    assert upgraded.installed() == str(LIB / "releases/2")
+    assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
+
+
 def test_an_older_release_is_refused(upgraded):
     shutil.rmtree(LIB / "releases/1")
     reason = "site-v1 is older than the installed release"
