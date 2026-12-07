@@ -22,7 +22,8 @@ ADDRESS_READ_AS_XMR_BY = "41XMRby" + "1" * 82 + "3S9Uhz"
 
 
 def render(inputs, out, *cache, script=RENDER, templates=TEMPLATES, refusal=None):
-    command = ["python3", "-B", script, inputs, templates, out, *cache]
+    """Run render.py as lib.render does, without its copy of dist."""
+    command = [*lib.RENDER_PYTHON, script, inputs, templates, out, *cache]
     return run(*command, refusal=refusal)
 
 
@@ -122,7 +123,7 @@ def opened(inputs, title1, title2):
 def checked(inputs, out):
     """Render as update.py does, status.json included, and check the site."""
     render(inputs, out)
-    status = run("python3", "-B", STATUS, "write", inputs, "1", "0" * 40)
+    status = run(*lib.RENDER_PYTHON, STATUS, "write", inputs, "1", "0" * 40)
     (out / "status.json").write_text(status.stdout)
     run(CHECKS, "site", out, inputs / "addresses", DEPLOY / "site-hosts")
     return out
@@ -282,8 +283,7 @@ def restore(rendered, tmp_path):
     restored = tmp_path / "restored"
     (restored / "mr").mkdir(parents=True)
     run(
-        "python3",
-        "-B",
+        *lib.RENDER_PYTHON,
         STATUS,
         "restore",
         rendered.current / "status.json",
@@ -300,7 +300,7 @@ def test_the_merge_request_snapshot_round_trips(rendered, tmp_path):
     expected = json.dumps(
         served, sort_keys=True, ensure_ascii=False, separators=(",", ":")
     )
-    mrs = run("python3", "-B", STATUS, "mrs", restored)
+    mrs = run(*lib.RENDER_PYTHON, STATUS, "mrs", restored)
     assert mrs.stdout.strip() == expected
 
 
