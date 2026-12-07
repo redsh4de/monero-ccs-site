@@ -21,9 +21,6 @@ exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
 
-# DEPLOY is releases/<N>/deploy, so the release's folder name is its number
-INSTALLED_DIR = lib.DEPLOY.parent
-INSTALLED_VERSION = INSTALLED_DIR.name
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
 EXPECTED_DIR = STATE_DIR / "expected"
@@ -193,10 +190,10 @@ def is_recent_enough(version: int, release: Path) -> bool:
     It may be this one or newer, or older by only backend/, signer/ and the docs.
     So the site cannot fall back to a fixed bug, and no older render runs here.
     """
-    if version >= int(INSTALLED_VERSION):
+    if version >= int(lib.INSTALLED_VERSION):
         return True
     differ = ["diff", "-rq", "-x", "backend", "-x", "signer", "-x", "*.md"]
-    return lib.succeeds(*differ, release, INSTALLED_DIR, stdout=subprocess.DEVNULL)
+    return lib.succeeds(*differ, release, lib.INSTALLED_DIR, stdout=subprocess.DEVNULL)
 
 
 def take_release(version: str) -> Path:
@@ -205,7 +202,8 @@ def take_release(version: str) -> Path:
     release = require("release", get_verified_release(version), text)
     lib.keep(f"{STATE_DIR}/releases/", release, release)
     text = (
-        f"the site runs release {version}, older than release {INSTALLED_VERSION} here"
+        f"the site runs release {version}, older than release"
+        f" {lib.INSTALLED_VERSION} here"
     )
     require("old-release", is_recent_enough(int(version), release), text)
     return release

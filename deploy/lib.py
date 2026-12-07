@@ -14,6 +14,9 @@ from pathlib import Path
 from guards.release import TAR_CAP, release_name, tag_for
 
 DEPLOY = Path(__file__).resolve().parent
+# an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
+INSTALLED_DIR = DEPLOY.parent
+INSTALLED_VERSION = INSTALLED_DIR.name
 # defaults for ccs.getmonero.org, which /etc/ccs/config overrides
 CCS_DIR = Path(os.environ.get("CCS_DIR", "/var/lib/ccs"))
 GITLAB_API = os.environ.get(

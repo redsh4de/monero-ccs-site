@@ -14,9 +14,6 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 
-# DEPLOY is releases/<N>/deploy, so the release's folder name is its number
-RELEASE_DIR = lib.DEPLOY.parent
-VERSION = RELEASE_DIR.name
 IN_DIR = lib.CCS_DIR / "in"
 STATE_DIR = lib.CCS_DIR / "state"
 WORK_DIR = lib.CCS_DIR / "work"
@@ -47,7 +44,7 @@ def link_inputs(repo: Path, merge_requests: Path) -> None:
 
 def render_site(commit: str) -> None:
     """Render the site and its status.json into WORK_DIR/out."""
-    out, dist = WORK_DIR / "out", RELEASE_DIR / "dist"
+    out, dist = WORK_DIR / "out", lib.INSTALLED_DIR / "dist"
     lib.run("rsync", "-a", "--exclude=/templates/", f"{dist}/", f"{out}/")
     python = ["python3", "-I", "-B"]
     render = [*python, lib.DEPLOY / "render/render.py", WORK_DIR / "in"]
@@ -55,7 +52,7 @@ def render_site(commit: str) -> None:
         raise lib.Stop("the render failed, or took more than 300 s")
     status = [*python, lib.DEPLOY / "render/status.py", "write", WORK_DIR / "in"]
     with open(out / "status.json", "w") as file:
-        lib.run(*status, VERSION, commit, stdout=file)
+        lib.run(*status, lib.INSTALLED_VERSION, commit, stdout=file)
     hosts = lib.DEPLOY / "site-hosts"
     if not lib.accepts("site", out, WORK_DIR / "addresses", hosts):
         raise lib.Stop(
@@ -103,7 +100,7 @@ def update() -> None:
     except lib.FAILED as error:
         raise lib.Stop("can't build the render's values") from error
 
-    inputs = f"{VERSION}\n{repo}\n{merge_requests}\n{values_sum}\n"
+    inputs = f"{lib.INSTALLED_VERSION}\n{repo}\n{merge_requests}\n{values_sum}\n"
     inputs_hash = lib.sha256(inputs.encode())
     if inputs_hash != lib.read(STATE_DIR / "rendered"):
         render_site(commit)
