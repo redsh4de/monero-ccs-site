@@ -55,5 +55,5 @@ def test_signer_whose_signing_keys_all_expired_is_named(keys, tmp_path):
         expiring([export(keys, tmp_path, "all-expired")])
 
 
-def test_keys_that_never_expire_pass(keyring, tmp_path):
-    expiring([keyring, tmp_path / "not-placed-yet.gpg"])
+def test_keys_that_never_expire_pass(release_keyring, tmp_path):
+    expiring([release_keyring, tmp_path / "not-placed-yet.gpg"])

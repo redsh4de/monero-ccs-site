@@ -14,7 +14,7 @@ import pytest
 
 from fake_server import FakeServer
 from harness import CHECKS, REPO, bomb, replaced, run, stand_in, tail
-from signing import RELEASE_SIGNERS, Keys, publish
+from signing import Keys, publish
 
 CAP_SYS_ADMIN = 21
 CAPABILITIES = re.search(
@@ -218,12 +218,6 @@ def homes(tmp_path_factory, keys) -> dict[str, Path]:
 
 
 @pytest.fixture(scope="module")
-def keyring(tmp_path_factory, keys) -> Path:
-    path = tmp_path_factory.mktemp("keyring") / "release-signers.gpg"
-    return keys.keyring(path, *RELEASE_SIGNERS)
-
-
-@pytest.fixture(scope="module")
 def host(tmp_path_factory):
     server = FakeServer(tmp_path_factory.mktemp("host"))
     yield server
@@ -231,11 +225,11 @@ def host(tmp_path_factory):
 
 
 @pytest.fixture(scope="module")
-def env(tmp_path_factory, repo, host, keyring, homes) -> dict[str, str]:
+def env(tmp_path_factory, repo, host, release_keyring, homes) -> dict[str, str]:
     """Return release.py's environment, with no attestations, as signer-a."""
     return {
         "RELEASES": host.url,
-        "KEYRING": str(keyring),
+        "KEYRING": str(release_keyring),
         "ATTESTATIONS_REF": tree(repo, tmp_path_factory.mktemp("no-attestations")),
         "GNUPGHOME": str(homes["signer-a"]),
     }
@@ -313,10 +307,16 @@ def bob(tmp_path_factory, repo, env, homes, keys, first) -> Build:
     return build(repo, folder, "site-v1", "bob", bob, answer="y")
 
 
-def test_a_yes_writes_an_attestation_that_verifies(bob, keyring):
+def test_a_yes_writes_an_attestation_that_verifies(bob, release_keyring):
     folder = bob.out / "attestations/site-v1/bob"
     assert (folder / "SHA256SUMS").read_text() == bob.sums
-    run("gpgv", "--keyring", keyring, folder / "SHA256SUMS.asc", folder / "SHA256SUMS")
+    run(
+        "gpgv",
+        "--keyring",
+        release_keyring,
+        folder / "SHA256SUMS.asc",
+        folder / "SHA256SUMS",
+    )
 
 
 def test_the_second_signer_sees_the_first_signers_attestation(bob):
@@ -327,9 +327,11 @@ def test_a_builder_sees_an_outsiders_attestation_too(bob):
     assert "The same bytes as carol." in bob.said, bob.said
 
 
-def test_two_release_signers_make_a_release_that_verifies(bob, keyring, tmp_path):
+def test_two_release_signers_make_a_release_that_verifies(
+    bob, release_keyring, tmp_path
+):
     assert "Create the GitHub release site-v1" in bob.said, bob.said
-    run(CHECKS, "release", bob.out, keyring, "1", tmp_path / "files")
+    run(CHECKS, "release", bob.out, release_keyring, "1", tmp_path / "files")
 
 
 def test_two_builds_of_a_tag_give_the_same_sha256sums(bob, first):

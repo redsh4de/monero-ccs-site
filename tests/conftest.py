@@ -22,7 +22,7 @@ def keys(tmp_path_factory) -> Iterator[Keys]:
 
 
 @pytest.fixture(scope="session")
-def keyring(keys, tmp_path_factory):
+def release_keyring(keys, tmp_path_factory):
     """Return the release signers' public keys, as a server keeps them."""
     path = tmp_path_factory.mktemp("keys") / "release-signers.gpg"
     return keys.keyring(path, *RELEASE_SIGNERS)

@@ -98,11 +98,6 @@ def test_a_cached_safety_pyc_never_runs(deploy, tmp_path):
 
 
 @pytest.fixture
-def release_keyring(keys, tmp_path):
-    return keys.keyring(tmp_path / "release-signers.gpg", *RELEASE_SIGNERS)
-
-
-@pytest.fixture
 def release_folder(keys, tmp_path):
     """Return make(name, signers, tar): a folder holding release 2, as published."""
 
