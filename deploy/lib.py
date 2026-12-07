@@ -143,11 +143,14 @@ def sha256(data: bytes) -> str:
 
 
 def get_release(version: int, folder: Path) -> None:
-    """Download the release's three files into folder."""
+    """Download the release's three files into folder, or raise Stop."""
     limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
-    for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
-        url = f"{RELEASES}/download/{tag_for(version)}/{name}"
-        run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
+    try:
+        for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
+            url = f"{RELEASES}/download/{tag_for(version)}/{name}"
+            run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
+    except FAILED as error:
+        raise Stop(f"can't download {tag_for(version)}") from error
 
 
 def get_merge_requests(out: Path, cache: Path, **options) -> None:

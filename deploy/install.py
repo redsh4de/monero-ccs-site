@@ -197,10 +197,7 @@ def install_packages(role: str) -> None:
 
 def verify_release(version: int, download: Path) -> None:
     """Download the release into the folder, and have checks.py unpack it as tree."""
-    try:
-        lib.get_release(version, download)
-    except lib.FAILED as error:
-        raise lib.Stop(f"can't download {tag_for(version)}") from error
+    lib.get_release(version, download)
     tree = download / "tree"
     if not lib.accepts("release", download, lib.RELEASE_SIGNERS, version, tree):
         raise lib.Stop(f"{tag_for(version)} doesn't verify")

@@ -162,10 +162,7 @@ def get_previous_release(build: Build) -> Path:
     commit = ["git", "rev-parse", "-q", "--verify", f"{tag}^{{commit}}"]
     if not lib.succeeds(*commit, stdout=subprocess.DEVNULL):
         raise lib.Stop(f"there is no tag {tag} here to compare the lockfile with")
-    try:
-        lib.get_release(build.version - 1, old)
-    except lib.FAILED as error:
-        raise lib.Stop(f"can't download {tag}") from error
+    lib.get_release(build.version - 1, old)
     files = old / "files"
     if not lib.accepts("release", old, build.keyring, build.version - 1, files):
         raise lib.Stop(f"{tag} doesn't verify against {build.keyring}")
