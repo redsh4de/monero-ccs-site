@@ -452,11 +452,9 @@ def announce(role: str, tag: str) -> None:
     if role == "backend":
         # the backend posts through Tor, so the alert service never learns its address
         env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    with tempfile.NamedTemporaryFile("w") as message:
-        message.write(f"ccs install: {tag}, {role} role\n")
-        message.flush()
-        data = ["--data-binary", f"@{message.name}"]
-        posted = lib.request_url("alert_url", *data, env=env)
+    with tempfile.TemporaryDirectory() as folder:
+        message = f"ccs install: {tag}, {role} role"
+        posted = lib.post_alert(message, Path(folder, "outbox"), env)
     if posted:
         print("The alert channel has the install.")
     else:

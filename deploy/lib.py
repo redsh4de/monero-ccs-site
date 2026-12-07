@@ -232,6 +232,18 @@ def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> b
     return succeeds(*command, input=f"url = {url}\n", **quiet)
 
 
+def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
+    """Post the message to the alert URL through the file outbox; False when it fails.
+
+    curl reads a message that starts with @ as a file name, so it goes in a file.
+    """
+    write(outbox, message)
+    try:
+        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
+    finally:
+        outbox.unlink()
+
+
 def check_tree_size(git_dir: Path, tree: str, entries: int, size: int) -> None:
     """Raise Stop when the tree holds more entries, folders included, or bytes."""
     if not succeeds(DEPLOY / "gittree.py", "size", git_dir, tree, entries, size):

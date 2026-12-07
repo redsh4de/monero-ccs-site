@@ -48,15 +48,11 @@ class Alerts:
             return
         messages = "\n".join(self.messages)
         lib.log(f"alert: {messages}")
-        # from a file, as curl reads a message that starts with @ as a file name
-        outbox = self.folder / ".outbox"
-        lib.write(outbox, messages)
-        if lib.request_url("alert_url", "--data-binary", f"@{outbox}"):
+        if lib.post_alert(messages, self.folder / ".outbox"):
             for action, name in self.marks:
                 self.mark_posted(action, name)
         else:
             lib.log("alert not sent")
-        outbox.unlink()
         self.messages, self.marks = [], []
 
     def mark_posted(self, action: str, name: str) -> None:
