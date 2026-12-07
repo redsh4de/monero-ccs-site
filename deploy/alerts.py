@@ -5,6 +5,7 @@ last alerted (0 for never), and its newest text. A state changes only once its
 message is posted, so no alert is lost.
 """
 
+import os
 from pathlib import Path
 
 import lib
@@ -16,6 +17,11 @@ class Alerts:
         self.messages: list[str] = []
         self.marks: list[tuple[str, str]] = []
         folder.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def in_memory(cls, now: int) -> "Alerts":
+        """Return the unit's alerts, in its runtime folder, so a full disk can alert."""
+        return cls(Path(os.environ["RUNTIME_DIRECTORY"], "alerts"), now)
 
     def check(self, name: str, failing: bool, hold: int, repeat: int, text: str):
         """Record a check that fails or passes, and queue what it should post.

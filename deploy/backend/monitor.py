@@ -24,8 +24,6 @@ from alerts import Alerts  # noqa: E402
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
 EXPECTED_DIR = STATE_DIR / "expected"
-# in memory, so a full disk can still alert
-ALERTS_DIR = Path(os.environ["RUNTIME_DIRECTORY"], "alerts")
 CHECKOUT = Path(os.environ["CCS_BACK"], "proposals")
 BACKEND_VALUES = Path("/var/lib/ccs-backend/values")
 MESSAGE_PREFIX = "ccs monitor:"
@@ -53,7 +51,7 @@ ALWAYS = [
     "feed.xml",
 ]
 NOW = int(time.time())
-ALERTS = Alerts(ALERTS_DIR, NOW)
+ALERTS = Alerts.in_memory(NOW)
 
 
 class Ended(Exception):
@@ -364,7 +362,7 @@ def list_sample(files: list[str]) -> list[str]:
 def list_failing(listed: set[str]) -> list[str]:
     """Return each failing page still listed, so it is compared again until it passes."""
     again = []
-    for state in sorted(ALERTS_DIR.glob("page-*")):
+    for state in sorted(ALERTS.folder.glob("page-*")):
         # compare_page records "<MESSAGE_PREFIX> page <path><PAGE_DIFFERS>"
         _, _, text = lib.read(state).split(" ", 2)
         path = text.removeprefix(f"{MESSAGE_PREFIX} page ").removesuffix(PAGE_DIFFERS)

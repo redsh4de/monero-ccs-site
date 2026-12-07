@@ -138,8 +138,7 @@ def fetch(alerts: Alerts) -> int:
 
 
 def main() -> int:
-    # in memory, so a full disk can still alert
-    alerts = Alerts(Path(os.environ["RUNTIME_DIRECTORY"], "alerts"), int(time.time()))
+    alerts = Alerts.in_memory(int(time.time()))
     try:
         return fetch(alerts)
     finally:
