@@ -11,7 +11,7 @@ import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from guards.release import release_name, tag_for
+from guards.release import TAR_CAP, release_name, tag_for
 
 DEPLOY = Path(__file__).resolve().parent
 # defaults for ccs.getmonero.org, which /etc/ccs/config overrides
@@ -31,6 +31,10 @@ RELEASE_SIGNERS = Path("/etc/ccs/release-signers.gpg")
 ADDRESS_SIGNERS = Path("/etc/ccs/address-signers.gpg")
 # mktemp's template for a push in flight, in CCS_DIR / "in"
 PUSH_TEMPLATE = "values.XXXXXX"
+# TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
+# its header, a long name and padding, and 11 KiB at the end. Nothing caps the entries:
+# 10,000 is headroom over the 112 or so of dist and deploy that a build packs.
+RELEASE_DOWNLOAD_CAP = TAR_CAP + 10_000 * 6 * 1024 + 11 * 1024
 
 
 class Stop(Exception):
@@ -133,7 +137,7 @@ def sha256(data: bytes) -> str:
 
 def get_release(version: int, folder: Path) -> None:
     """Download the release's three files into folder."""
-    limits = "--max-time 600 --max-filesize 200000000".split()
+    limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
     for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
         url = f"{RELEASES}/download/{tag_for(version)}/{name}"
         run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
