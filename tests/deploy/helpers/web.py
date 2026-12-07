@@ -11,6 +11,8 @@ from subprocess import CompletedProcess
 from harness import DEPLOY, EXAMPLE, REPO, replaced, run
 
 DIST = REPO / "dist"
+# curl, with ccs.getmonero.org's requests sent to this machine's nginx
+CURL_HERE = ["curl", "-sk", "--resolve", "ccs.getmonero.org:443:127.0.0.1"]
 COMMIT = "0" * 39 + "7"
 A = next(
     line.rpartition("address=")[2]

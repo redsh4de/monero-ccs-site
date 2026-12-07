@@ -7,6 +7,7 @@ import pytest
 
 import lib
 from harness import DEPLOY, EXAMPLE, REPO, run
+from web import CURL_HERE
 
 CSP = (
     "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self';"
@@ -50,10 +51,7 @@ def nginx():
 
 def head(path, *options):
     """Return the status line and the headers nginx sends for a path, over TLS."""
-    resolve = ["--resolve", "ccs.getmonero.org:443:127.0.0.1"]
-    sent = run(
-        "curl", "-sk", *resolve, "-o", "/dev/null", "-D", "-", *options, ORIGIN + path
-    )
+    sent = run(*CURL_HERE, "-o", "/dev/null", "-D", "-", *options, ORIGIN + path)
     return sent.stdout.replace("\r", "").splitlines()
 
 
@@ -133,8 +131,7 @@ def test_each_file_has_its_type(nginx, path, kind):
 
 
 def test_a_missing_page_shows_the_404_page(nginx):
-    resolve = ["--resolve", "ccs.getmonero.org:443:127.0.0.1"]
-    page = run("curl", "-sk", *resolve, ORIGIN + "/missing.html").stdout
+    page = run(*CURL_HERE, ORIGIN + "/missing.html").stdout
     assert page == (SITE / "404.html").read_text()
 
 

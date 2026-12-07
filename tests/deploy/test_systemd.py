@@ -16,7 +16,7 @@ from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, proposal, push
 from monitoring import publish_merge_requests
 from harness import DEPLOY, TAIL, run
 from signing import ADDRESS_LIST, make_etc, publish, write_list
-from web import A, B, C
+from web import CURL_HERE, A, B, C
 
 BOOTED = Path("/proc/1/comm").read_text() == "systemd\n"
 REASON = (
@@ -53,9 +53,8 @@ def start(unit: str) -> None:
 
 def get(path: str) -> tuple[int, str]:
     """Return the status and body of a page, as nginx serves it."""
-    resolve = "ccs.getmonero.org:443:127.0.0.1"
     url = f"https://ccs.getmonero.org/{path}"
-    out = run("curl", "-sk", "--resolve", resolve, "-w", "%{http_code}", url).stdout
+    out = run(*CURL_HERE, "-w", "%{http_code}", url).stdout
     return int(out[-3:]), out[:-3]
 
 
