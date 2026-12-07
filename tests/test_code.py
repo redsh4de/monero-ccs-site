@@ -18,7 +18,7 @@ def python_functions():
 
 
 def shell_functions():
-    for path in sorted([*Path("deploy").rglob("*.sh"), *Path("dev").glob("*.sh")]):
+    for path in sorted([*Path("dev").rglob("*.sh"), *Path("tests").rglob("*.sh")]):
         for match in SHELL_FUNCTION.finditer(path.read_text()):
             yield f"{path}:{match[1]}", match[2].count("\n") + 2
 
