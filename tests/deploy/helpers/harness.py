@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path("/w")
+REPO = Path(__file__).resolve().parents[3]
 DEPLOY = REPO / "deploy"
 CHECKS = DEPLOY / "checks.py"
 EXAMPLE = REPO / "example-data"

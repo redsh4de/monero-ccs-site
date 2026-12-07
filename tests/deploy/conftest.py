@@ -8,19 +8,16 @@ import pytest
 
 from fake_server import FakeServer
 from fetching import Fetcher
-from signing import Keys, place_keyrings, write_list
+from signing import place_keyrings, write_list
 from web import A, WebServer
+
+pytest_plugins = ["keys_fixture"]
 
 
 def pytest_configure(config):
     # the tests delete /etc/ccs and run the deploy scripts as root
     if os.environ.get("container") != "podman":
         pytest.exit("run them with tests/deploy/run.sh, in a container", returncode=2)
-
-
-@pytest.fixture(scope="session")
-def keys(tmp_path_factory) -> Keys:
-    return Keys.create(tmp_path_factory.mktemp("gnupg"))
 
 
 @pytest.fixture

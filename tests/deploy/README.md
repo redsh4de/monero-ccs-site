@@ -76,6 +76,7 @@ The shared setup is in `conftest.py` and in `helpers/`:
 |---|---|
 | `helpers/harness.py` | The repository's paths; `run()`, which shows a command's output on a failure, and passes an expected failure only when it says what the test names; `replaced()`; and `lib_py()`, which runs Python with the deploy's modules loaded |
 | `helpers/signing.py` | The test keys, made for each run, signed address lists and signed releases |
+| `helpers/keys_fixture.py` | The `keys` fixture, which `tests/` loads too |
 | `helpers/web.py` | A web server's folders and actions, as `update.py` sees them |
 | `helpers/fetching.py` | `fetch.py`'s folders, and a proposals repository for it to fetch |
 | `helpers/fake_server.py` | A fake GitLab, alert channel and release host, in the test's own process |
