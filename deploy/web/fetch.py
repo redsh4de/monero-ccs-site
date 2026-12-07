@@ -94,9 +94,7 @@ def fetch_merge_requests() -> None:
     new = FETCH_DIR / "mr.tmp"
     shutil.rmtree(new, ignore_errors=True)
     new.mkdir()
-    # the changes fetched so far stay cached, so the next run goes further
-    mrs = lib.DEPLOY / "mrs.py"
-    lib.run("timeout", "420", mrs, lib.GITLAB_API, new, FETCH_DIR / "changes")
+    lib.get_merge_requests(new, FETCH_DIR / "changes")
     digest = lib.sha256((new / "open.json").read_bytes())[:16]
     merge_requests = FETCH_DIR / f"mr-{digest}"
     if not merge_requests.is_dir():

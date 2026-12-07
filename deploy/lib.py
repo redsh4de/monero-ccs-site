@@ -149,6 +149,14 @@ def get_release(version: int, folder: Path) -> None:
         run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
 
 
+def get_merge_requests(out: Path, cache: Path, **options) -> None:
+    """Write GitLab's open merge requests into out with mrs.py, in at most 420 s.
+
+    The files each one adds stay in cache, so a run cut short helps the next.
+    """
+    run("timeout", "420", DEPLOY / "mrs.py", GITLAB_API, out, cache, **options)
+
+
 def verify_list(path: Path) -> None:
     """Write the signed address list to path, or an empty list if it fails.
 
