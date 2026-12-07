@@ -9,7 +9,8 @@ from xml.etree import ElementTree
 
 import pytest
 
-from harness import CHECKS, DEPLOY, EXAMPLE, lib_py, replaced, run
+import lib
+from harness import CHECKS, DEPLOY, EXAMPLE, replaced, run
 from web import DIST
 
 TEMPLATES = DIST / "templates"
@@ -331,10 +332,8 @@ def test_the_restored_input_renders_the_same_ideas_and_proposal_pages(
     (restored / "proposals").symlink_to(rendered.ccs / "in/repo/proposals")
     shutil.copy(rendered.ccs / "in/repo/mr/merged.tsv", restored / "mr")
     verified = tmp_path / "addresses"
-    lib_py("lib.verify_list(Path(args[0]))", verified)
-    values = rendered.ccs / "state/values"
-    code = "lib.render_values(Path(args[0]), Path(args[1]), Path(args[2]))"
-    lib_py(code, values, restored, verified)
+    lib.verify_list(verified)
+    lib.render_values(rendered.ccs / "state/values", restored, verified)
     release = rendered.lib / "releases/1"
     out = shutil.copytree(release / "dist", tmp_path / "out")
     shutil.rmtree(out / "templates")

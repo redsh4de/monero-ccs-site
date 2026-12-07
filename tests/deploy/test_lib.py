@@ -1,12 +1,15 @@
 """lib.py and alerts.py: what the deploy scripts share."""
 
 import os
+import subprocess
 import time
 
 import pytest
 
+import lib
+from alerts import Alerts
 from fetching import merge, new_repository
-from harness import bomb, lib_py, run, stand_in
+from harness import bomb, run, stand_in
 
 
 @pytest.fixture
@@ -30,12 +33,7 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
     merged, tmp_path
 ):
     out = tmp_path / "out"
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged / ".git",
-        "master",
-        out,
-    )
+    lib.export_tree(merged / ".git", "master", out)
     assert (out / "proposals/a.md").is_file()
     assert (out / "proposals/b c.md").is_file()
     assert (out / "mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
@@ -44,35 +42,21 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
 
 def test_check_tree_size_refuses_a_tree_one_entry_past_its_cap(merged):
     """The four files of the tip count against a cap of three."""
-    lib_py("lib.check_tree_size(Path(args[0]), 'master', 4, 1000000)", merged / ".git")
-    refusal = "holds more than 3 entries"
-    size = "lib.check_tree_size(Path(args[0]), 'master', 3, 1000000)"
-    lib_py(size, merged / ".git", refusal=refusal)
+    lib.check_tree_size(merged / ".git", "master", 4, 1000000)
+    with pytest.raises(lib.Stop, match="holds more than 3 entries"):
+        lib.check_tree_size(merged / ".git", "master", 3, 1000000)
 
 
 def test_export_tree_refuses_a_commit_of_endless_folders(merged, tmp_path):
     commit = bomb(merged, "master")
-    out = tmp_path / "out"
-    refusal = "holds more than 2000 entries"
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged / ".git",
-        commit,
-        out,
-        refusal=refusal,
-    )
+    with pytest.raises(lib.Stop, match="holds more than 2000 entries"):
+        lib.export_tree(merged / ".git", commit, tmp_path / "out")
 
 
 def test_export_tree_refuses_a_commit_too_big_for_the_render(merged, tmp_path):
     merge(merged, "big", "big.md", "0" * 4_000_001, "monero-project/ccs-proposals!12")
-    out, refusal = tmp_path / "out", "or 4000000 bytes"
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged / ".git",
-        "master",
-        out,
-        refusal=refusal,
-    )
+    with pytest.raises(lib.Stop, match="or 4000000 bytes"):
+        lib.export_tree(merged / ".git", "master", tmp_path / "out")
 
 
 def test_export_tree_writes_each_file_as_the_tree_holds_it(merged, tmp_path):
@@ -81,12 +65,7 @@ def test_export_tree_writes_each_file_as_the_tree_holds_it(merged, tmp_path):
     merge(merged, "attributes", ".gitattributes", "*.md export-subst\n", request)
     merge(merged, "grows", "g.md", "$Format:%B$\n", request)
     # from the checkout, as the monitor archives one, whose own attributes count
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged,
-        "master",
-        tmp_path / "out",
-    )
+    lib.export_tree(merged, "master", tmp_path / "out")
     assert (tmp_path / "out/proposals/g.md").read_text() == "$Format:%B$\n"
 
 
@@ -109,57 +88,42 @@ def test_export_tree_reads_no_file_an_old_commit_added(merged, tmp_path):
         *git, *user, "commit-tree", before, "-p", bomb.stdout.strip(), "-m", "x"
     )
     start = time.monotonic()
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged,
-        taken.stdout.strip(),
-        tmp_path / "out",
-    )
+    lib.export_tree(merged, taken.stdout.strip(), tmp_path / "out")
     assert time.monotonic() - start < 3
     assert (tmp_path / "out/mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
 
 
-def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path):
+def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, capfd):
     """The tip lists, but its parent is missing, so git log stops."""
     git = ["git", "-C", merged]
     tree = run(*git, "rev-parse", "master^{tree}").stdout.strip()
     who = "t <t@example.org> 0 +0000"
     body = f"tree {tree}\nparent {'1' * 40}\nauthor {who}\ncommitter {who}\n\nx\n"
     tip = run(*git, "hash-object", "-t", "commit", "-w", "--stdin", input=body)
-    out = tmp_path / "out"
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged,
-        tip.stdout.strip(),
-        out,
-        refusal="git exited",
-    )
+    with pytest.raises(subprocess.CalledProcessError):
+        lib.export_tree(merged, tip.stdout.strip(), tmp_path / "out")
+    assert "git exited" in capfd.readouterr().err
 
 
 def test_export_tree_fails_on_an_unknown_commit(merged, tmp_path):
-    unknown, out = "0" * 39 + "1", tmp_path / "out"
-    lib_py(
-        "lib.export_tree(Path(args[0]), args[1], Path(args[2]))",
-        merged / ".git",
-        unknown,
-        out,
-        refusal=unknown,
-    )
+    unknown = "0" * 39 + "1"
+    with pytest.raises(lib.Stop, match=unknown):
+        lib.export_tree(merged / ".git", unknown, tmp_path / "out")
 
 
-class Alerts:
+class AlertFolder:
     """alerts.py's rule in a folder of its own, posting to the fake server."""
 
     def __init__(self, root, server):
         self.dir, self.server = root / "alerts", server
-        self.env = {"CREDENTIALS_DIRECTORY": str(server.credentials)}
 
-    def run(self, now, *checks, send=True, env=None):
+    def run(self, now, *checks, send=True):
         """Run alerts.py's checks at the time now, then send what they queued."""
-        code = f"run = alerts.Alerts(Path(args[0]), {now})\n"
-        code += "".join(f"run.check(*{check!r})\n" for check in checks)
-        code += "run.send()" if send else ""
-        return lib_py(code, self.dir, env=self.env if env is None else env)
+        run = Alerts(self.dir, now)
+        for check in checks:
+            run.check(*check)
+        if send:
+            run.send()
 
     def state(self, name):
         path = self.dir / name
@@ -167,8 +131,9 @@ class Alerts:
 
 
 @pytest.fixture
-def alerts(tmp_path, server):
-    return Alerts(tmp_path, server)
+def alerts(tmp_path, server, monkeypatch):
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(server.credentials))
+    return AlertFolder(tmp_path, server)
 
 
 def test_an_alert_waits_for_its_hold(alerts):
@@ -231,14 +196,16 @@ def test_a_killed_runs_queued_alert_is_not_posted_later(alerts):
 
 def test_a_mark_for_a_removed_check_is_skipped(alerts):
     alerts.dir.mkdir()
-    lib_py("alerts.Alerts(Path(args[0]), 300).mark_posted('sent', 'gone')", alerts.dir)
+    Alerts(alerts.dir, 300).mark_posted("sent", "gone")
     assert alerts.state("gone") is None
 
 
-def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(alerts, tmp_path):
+def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(
+    alerts, tmp_path, monkeypatch
+):
     script = f'#!/bin/sh\nprintf "%s\\n" "$@" >{tmp_path}/args\ncat >{tmp_path}/stdin\n'
-    env = {**alerts.env, "PATH": stand_in(tmp_path / "bin", "curl", script)}
-    alerts.run(1, ("x", 1, 0, 9999, "@/etc/hostname"), env=env)
+    monkeypatch.setenv("PATH", stand_in(tmp_path / "bin", "curl", script))
+    alerts.run(1, ("x", 1, 0, 9999, "@/etc/hostname"))
     arguments = (tmp_path / "args").read_text().splitlines()
     assert not any(alerts.server.url in argument for argument in arguments)
     assert f"url = {alerts.server.url}/alert" in (tmp_path / "stdin").read_text()
@@ -253,19 +220,19 @@ def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(alerts, tmp_
         pytest.param(None, id="no credentials at all"),
     ],
 )
-def test_a_failed_post_is_logged(url, alerts):
-    env = dict(alerts.env)
+def test_a_failed_post_is_logged(url, alerts, monkeypatch, capsys):
     if url is None:
-        del env["CREDENTIALS_DIRECTORY"]
+        monkeypatch.delenv("CREDENTIALS_DIRECTORY")
     else:
         (alerts.server.credentials / "alert_url").write_text(f"{url}\n")
-    assert "alert not sent" in alerts.run(1, ("x", 1, 0, 9999, "X"), env=env).stderr
+    alerts.run(1, ("x", 1, 0, 9999, "X"))
+    assert "alert not sent" in capsys.readouterr().err
 
 
-def test_alerts_go_through_the_proxy_all_proxy_names(alerts):
+def test_alerts_go_through_the_proxy_all_proxy_names(alerts, monkeypatch):
     # an alert channel only the proxy reaches; the fake server logs any post
     (alerts.server.credentials / "alert_url").write_text("http://alert.invalid/\n")
-    alerts.env["ALL_PROXY"] = alerts.server.url
+    monkeypatch.setenv("ALL_PROXY", alerts.server.url)
     alerts.run(1000, ("a", 1, 0, 9999, "A broke"))
     assert alerts.server.alerts() == ["A broke (a)"]
 
@@ -279,7 +246,7 @@ def test_a_due_alert_stays_unsent_while_alerts_are_paused(alerts):
 def test_an_unsigned_list_counts_as_empty(etc_ccs, tmp_path):
     (etc_ccs / "addresses.txt").write_text(f"{'8' + 'A' * 94} {'A' * 232}\n")
     verified = tmp_path / "addresses"
-    lib_py("lib.verify_list(Path(args[0]))", verified)
+    lib.verify_list(verified)
     assert verified.read_text() == ""
 
 
@@ -288,6 +255,5 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     values.write_text("updated 1\n")
     inputs.mkdir()
     verified.write_text("")
-    code = "lib.render_values(Path(args[0]), Path(args[1]), Path(args[2]))"
-    lib_py(code, values, inputs, verified)
+    lib.render_values(values, inputs, verified)
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
