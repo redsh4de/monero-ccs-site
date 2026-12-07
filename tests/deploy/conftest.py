@@ -59,6 +59,14 @@ def server(tmp_path):
     server.stop()
 
 
+@pytest.fixture(scope="module")
+def host(tmp_path_factory):
+    """Return a fake server that the whole test file shares."""
+    server = FakeServer(tmp_path_factory.mktemp("host"))
+    yield server
+    server.stop()
+
+
 @pytest.fixture
 def fetcher(tmp_path, server) -> Fetcher:
     return Fetcher(tmp_path, server)

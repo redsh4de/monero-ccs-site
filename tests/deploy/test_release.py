@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 
-from fake_server import FakeServer
 from harness import CHECKS, REPO, bomb, replaced, run, stand_in, tail
 from signing import Keys, publish
 
@@ -215,13 +214,6 @@ def homes(tmp_path_factory, keys) -> dict[str, Path]:
         run("gpg", "--homedir", home, "--batch", "--import", input=secret)
         homes[name] = home
     return homes
-
-
-@pytest.fixture(scope="module")
-def host(tmp_path_factory):
-    server = FakeServer(tmp_path_factory.mktemp("host"))
-    yield server
-    server.stop()
 
 
 @pytest.fixture(scope="module")

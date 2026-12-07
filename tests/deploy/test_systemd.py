@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from fake_server import FakeServer
 from fake_tor import serve_socks
 from fetching import Fetcher
 from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, push_key
@@ -84,18 +83,11 @@ def text(path: str | Path) -> str:
 
 
 @pytest.fixture(scope="module")
-def gitlab(tmp_path_factory):
-    server = FakeServer(tmp_path_factory.mktemp("gitlab"))
-    yield server
-    server.stop()
-
-
-@pytest.fixture(scope="module")
-def machine(tmp_path_factory, keys, gitlab) -> None:
+def machine(tmp_path_factory, keys, host) -> None:
     """Set up both servers' outside world, nginx and ssh."""
     root = tmp_path_factory.mktemp("machine")
-    fetcher = Fetcher(root, gitlab)
-    publish_merge_requests(gitlab)
+    fetcher = Fetcher(root, host)
+    publish_merge_requests(host)
     shutil.copytree(fetcher.origin, ORIGIN)
     shutil.copytree(fetcher.work, CCS_BACK / "proposals")
     slugs = ["example-funding", "example-funded", "example-no-address"]
@@ -112,11 +104,11 @@ def machine(tmp_path_factory, keys, gitlab) -> None:
     (CCS_BACK / "proposals.json").write_text(json.dumps(stages))
     (CCS_BACK / "complete.json").write_text("[]")
 
-    publish(gitlab.state, 1, keys)
+    publish(host.state, 1, keys)
     etc = make_etc(keys)
     write_list(ADDRESS_LIST, [A, B, C], keys)
     config = (DEPLOY / "config.example").read_text()
-    config += f"RELEASES={gitlab.url}\nGITLAB_API={gitlab.api}\n"
+    config += f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()
