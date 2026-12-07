@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import lib
 from harness import DEPLOY, EXAMPLE, REPO, run
 
 CSP = (
@@ -19,9 +20,7 @@ ORIGIN = "https://ccs.getmonero.org"
 def nginx():
     """Serve the rendered example site with deploy/web/nginx.conf, as installed."""
     shutil.rmtree(SITE, ignore_errors=True)
-    shutil.copytree(REPO / "dist", SITE, ignore=shutil.ignore_patterns("templates"))
-    templates = REPO / "dist/templates"
-    run("python3", "-B", DEPLOY / "render/render.py", EXAMPLE, templates, SITE)
+    lib.render(REPO, EXAMPLE, SITE)
     (SITE / "status.json").write_text("{}")
     shutil.copy(
         SITE / "proposals/example-funding.html", SITE / "proposals/with space.html"

@@ -313,11 +313,8 @@ def test_the_restored_input_renders_the_same_ideas_and_proposal_pages(
     verified = tmp_path / "addresses"
     lib.verify_list(verified)
     lib.render_values(rendered.ccs / "state/values", restored, verified)
-    release = rendered.lib / "releases/1"
-    out = shutil.copytree(release / "dist", tmp_path / "out")
-    shutil.rmtree(out / "templates")
-    script = release / "deploy/render/render.py"
-    render(restored, out, script=script, templates=release / "dist/templates")
+    out = tmp_path / "out"
+    lib.render(rendered.lib / "releases/1", restored, out)
 
     ideas = rendered.page("ideas/index.html").replace("\n", "")
     up = r"icon-thumbs-up[^<]*</span> *<span[^>]*>7</span>"
