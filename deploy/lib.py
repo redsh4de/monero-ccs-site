@@ -33,6 +33,7 @@ SITE = os.environ.get("SITE", "https://ccs.getmonero.org")
 ETC = Path("/etc/ccs")
 RELEASE_SIGNERS = ETC / "release-signers.gpg"
 ADDRESS_SIGNERS = ETC / "address-signers.gpg"
+ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
 # mktemp's template for a push in flight, in IN_DIR
@@ -167,8 +168,7 @@ def verify_list(path: Path) -> None:
     An empty list closes every donation box, so no unsigned address shows.
     """
     with open(path, "w") as file:
-        signed = ETC / "addresses.txt"
-        if not accepts("addresses", ADDRESS_SIGNERS, signed, stdout=file):
+        if not accepts("addresses", ADDRESS_SIGNERS, ADDRESS_LIST, stdout=file):
             file.truncate(0)
 
 

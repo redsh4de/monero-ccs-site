@@ -35,7 +35,7 @@ AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
 CERT = Path("/etc/ssl/ccs/fullchain.pem")
 INSTALL_LOG = Path("/var/log/ccs-install.log")
 TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
-ADDRESS_FILES = ["address-signers.gpg", "addresses.txt", "addresses.txt.asc"]
+ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
 USAGE = """usage: install.py backend site-vN [<web server address> <ccs-back folder>]
        install.py web site-vN [<backend IP address> '<push key>']"""
 # curl and git need ca-certificates for TLS, but only recommend it
@@ -184,9 +184,9 @@ def check_push_key_args(backend_ip: str, push_key: str) -> None:
 
 def make_keyrings_readable() -> None:
     """Make the keyrings and the address list readable by the services' users."""
-    for name in ["release-signers.gpg", *ADDRESS_FILES]:
-        if (lib.ETC / name).exists():
-            (lib.ETC / name).chmod(0o644)
+    for path in [lib.RELEASE_SIGNERS, *ADDRESS_FILES]:
+        if path.exists():
+            path.chmod(0o644)
 
 
 def install_packages(role: str) -> None:
@@ -462,9 +462,9 @@ def announce(role: str, tag: str) -> None:
 
 def print_next_steps(role: str, tag: str) -> None:
     """Name the files still to place, and on the backend the web server's command."""
-    for name in ADDRESS_FILES:
-        if not (lib.ETC / name).exists():
-            print(f"Still to place by hand: {lib.ETC / name}")
+    for path in ADDRESS_FILES:
+        if not path.exists():
+            print(f"Still to place by hand: {path}")
     if role == "backend":
         push_key = (lib.ETC / "push_key.pub").read_text().rstrip("\n")
         print("On the web server, run:")
