@@ -360,9 +360,12 @@ def test_the_web_folders_are_made_and_a_changed_mode_is_put_back(installed_web):
 
 def test_authorized_keys_is_roots_and_holds_only_the_backends_key(installed_web):
     assert ownership(AUTHORIZED_KEYS) == "root 644"
-    lines = AUTHORIZED_KEYS.read_text().splitlines()
-    assert len(lines) == 1, lines
-    assert lines[0].endswith(f" {push_key()}")
+    command = (
+        r"f=$(mktemp /var/lib/ccs/in/values.XXXXXX) && head -c 1000001 > \"$f\""
+        r" && chmod 644 \"$f\" && mv \"$f\" /var/lib/ccs/in/values"
+    )
+    line = f'restrict,from="127.0.0.1",command="{command}" {push_key()}\n'
+    assert AUTHORIZED_KEYS.read_text() == line
 
 
 def test_the_web_units_and_nginx_site_are_installed_each_service_with_the_sandbox(
