@@ -42,8 +42,8 @@ QUERY = """query ($path: ID!, $after: String) {
 
 def get(url: str, cap: int, data: str | None = None) -> Any:
     """Return the JSON at a URL, fetched with curl, at most `cap` bytes."""
-    command = ["curl", "-fsS", "--max-time", "60", "--max-filesize", str(cap), url]
-    command += ["--retry", "3"]
+    command = ["curl", "--disable", "-fsS", "--max-time", "60", "--retry", "3"]
+    command += ["--max-filesize", str(cap), url]
     if data is not None:
         command += ["-H", "Content-Type: application/json", "--data-binary", data]
     return json.loads(subprocess.run(command, capture_output=True, check=True).stdout)

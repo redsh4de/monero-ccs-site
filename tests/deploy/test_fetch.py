@@ -62,6 +62,15 @@ def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
     assert adds(fetcher) == {3: ["idea.md"]}
 
 
+def test_a_curlrc_in_home_changes_no_request_to_gitlab(fetcher, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".curlrc").write_text("proxy = http://127.0.0.1:9\n")
+    fetcher.values(1)
+    fetcher.fetch(HOME=str(home))
+    assert adds(fetcher) == {3: ["idea.md"]}
+
+
 def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
     before = requests(fetched)
     fetched.fetch()
