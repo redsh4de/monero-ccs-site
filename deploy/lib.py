@@ -28,6 +28,8 @@ RELEASES = os.environ.get(
 SITE = os.environ.get("SITE", "https://ccs.getmonero.org")
 RELEASE_SIGNERS = Path("/etc/ccs/release-signers.gpg")
 ADDRESS_SIGNERS = Path("/etc/ccs/address-signers.gpg")
+# mktemp's template for a push in flight, in CCS_DIR / "in"
+PUSH_TEMPLATE = "values.XXXXXX"
 
 
 class Stop(Exception):

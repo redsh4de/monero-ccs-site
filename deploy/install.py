@@ -24,6 +24,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from guards.values import VALUES_CAP  # noqa: E402
 
 LIB = Path("/usr/local/lib/ccs")
 UNITS = Path("/etc/systemd/system")
@@ -46,11 +47,12 @@ ROLE_PACKAGES = {
     "web": ["nginx", "openssh-server", "rsync"],
     "backend": ["openssh-client", "tor", "libnss-systemd", "gpg"],
 }
-# sh runs it on each push; the \" are quotes inside the command="..." option
+# sh runs it on each push; the \" are quotes inside the command="..." option. Its folder
+# stays tmpfiles.conf's /var/lib/ccs/in, whatever CCS_DIR install.py runs with.
 PUSH_COMMAND = (
-    "f=$(mktemp /var/lib/ccs/in/values.XXXXXX)"
+    f"f=$(mktemp /var/lib/ccs/in/{lib.PUSH_TEMPLATE})"
     # one byte past checks.py's cap, so checks.py refuses a bigger push
-    r" && head -c 1000001 > \"$f\""
+    rf" && head -c {VALUES_CAP + 1} > \"$f\""
     r" && chmod 644 \"$f\""
     r" && mv \"$f\" /var/lib/ccs/in/values"
 )

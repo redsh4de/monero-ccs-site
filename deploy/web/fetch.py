@@ -28,7 +28,7 @@ def drop_cut_off_pushes(now: int) -> None:
 
     A file ten minutes old is no push in flight.
     """
-    for path in IN_DIR.glob("values.??????"):
+    for path in IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
         if not path.is_dir() and now - path.lstat().st_mtime > 600:
             path.unlink()
 
