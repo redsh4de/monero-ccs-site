@@ -36,6 +36,9 @@ sh tests/deploy/run.sh tests/deploy/test_release.py
 CI runs it each Monday, and on each pull request that changes `release.py` or a file it
 uses. `.github/workflows/test-release.yml` lists these files.
 
+`test_release_attestations.py` tests how `release.py` counts attestations without the
+network, so every run includes it.
+
 ## Read a failure
 
 1. The test's name states the guarantee that broke, such as

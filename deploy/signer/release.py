@@ -20,6 +20,7 @@ from pathlib import Path
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from guards.common import signers  # noqa: E402
 from guards.release import release_name, tag_for, version_of  # noqa: E402
 
 # the signer's environment must change neither the build nor the review
@@ -306,10 +307,16 @@ def is_plain_attestation(folder: Path) -> bool:
 
 
 def is_release_signer(keyring: Path, folder: Path) -> bool:
-    """Return whether a key in the keyring signed the attestation in the folder."""
-    gpgv = ["gpgv", "--keyring", keyring, folder / "SHA256SUMS.asc"]
+    """Return whether a current key of the keyring signed the folder's attestation.
+
+    Every signature must check out, so the attestation adds no other key's to the
+    release's SHA256SUMS.asc. An expired or revoked key doesn't count, as at an install.
+    """
+    asc, sums = folder / "SHA256SUMS.asc", folder / "SHA256SUMS"
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    return lib.succeeds(*gpgv, folder / "SHA256SUMS", **quiet)
+    if not lib.succeeds("gpgv", "--keyring", keyring, asc, sums, **quiet):
+        return False
+    return bool(signers(str(keyring), str(asc), sums.read_bytes()))
 
 
 def compare_attestations(build: Build, attestations: Path) -> bytes:
@@ -406,8 +413,8 @@ def sign_release(build: Build, trusted: bytes) -> int:
     shutil.copyfile(mine, folder / "SHA256SUMS.asc")
     if not is_release_signer(build.keyring, folder):
         lib.log(
-            f"your key isn't in {build.keyring}, so this attests the build, "
-            "but doesn't count towards the two release signers"
+            f"your key isn't a current key in {build.keyring}, so this attests the "
+            "build, but doesn't count towards the two release signers"
         )
     under = f"attestations/{build.tag}/{build.builder}/"
     print(f"Your attestation is in {folder}/. Add it to the repository under {under}.")
