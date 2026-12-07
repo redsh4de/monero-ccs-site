@@ -29,9 +29,8 @@ from guards.values import VALUES_CAP  # noqa: E402
 
 LIB = Path("/usr/local/lib/ccs")
 UNITS = Path("/etc/systemd/system")
-ETC = Path("/etc/ccs")
-CONFIG = ETC / "config"
-ALERT_URL = ETC / "alert_url"
+CONFIG = lib.ETC / "config"
+ALERT_URL = lib.ETC / "alert_url"
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
 CERT = Path("/etc/ssl/ccs/fullchain.pem")
 INSTALL_LOG = Path("/var/log/ccs-install.log")
@@ -84,7 +83,7 @@ def load_config() -> dict[str, str]:
 
     Its RELEASES and SITE replace lib's defaults.
     """
-    lib.run("install", "-d", ETC)
+    lib.run("install", "-d", lib.ETC)
     if not CONFIG.exists():
         lib.run("install", "-m", "0600", lib.DEPLOY / "config.example", CONFIG)
     ALERT_URL.touch()
@@ -186,8 +185,8 @@ def check_push_key_args(backend_ip: str, push_key: str) -> None:
 def make_keyrings_readable() -> None:
     """Make the keyrings and the address list readable by the services' users."""
     for name in ["release-signers.gpg", *ADDRESS_FILES]:
-        if (ETC / name).exists():
-            (ETC / name).chmod(0o644)
+        if (lib.ETC / name).exists():
+            (lib.ETC / name).chmod(0o644)
 
 
 def install_packages(role: str) -> None:
@@ -287,7 +286,7 @@ def write_backend_units(ccs_back: str) -> None:
 
 def start_backend(settings: dict[str, str]) -> None:
     """Make the backend's keys and files on the first install; start its units."""
-    push_key, heartbeat_url = ETC / "push_key", ETC / "heartbeat_url"
+    push_key, heartbeat_url = lib.ETC / "push_key", lib.ETC / "heartbeat_url"
     if not push_key.exists():
         keygen = ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ccs-push"]
         lib.run(*keygen, "-f", push_key)
@@ -295,7 +294,7 @@ def start_backend(settings: dict[str, str]) -> None:
     heartbeat_url.touch()
     push_key.chmod(0o600)
     heartbeat_url.chmod(0o600)
-    known_hosts, web_host = ETC / "known_hosts", settings["WEB_HOST"]
+    known_hosts, web_host = lib.ETC / "known_hosts", settings["WEB_HOST"]
     if not lib.has_data(known_hosts):
         with open(known_hosts, "w") as file:
             lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
@@ -446,9 +445,9 @@ def go_back(install: Install, saved: Path) -> None:
 def announce(role: str, tag: str) -> None:
     """Post the install to the alert channel, so a wrong alert URL shows now."""
     if not lib.has_data(ALERT_URL):
-        print("/etc/ccs/alert_url is empty, so no alert reaches anyone yet.")
+        print(f"{ALERT_URL} is empty, so no alert reaches anyone yet.")
         return
-    env = {**os.environ, "CREDENTIALS_DIRECTORY": str(ETC)}
+    env = {**os.environ, "CREDENTIALS_DIRECTORY": str(lib.ETC)}
     if role == "backend":
         # the backend posts through Tor, so the alert service never learns its address
         env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
@@ -467,10 +466,10 @@ def announce(role: str, tag: str) -> None:
 def print_next_steps(role: str, tag: str) -> None:
     """Name the files still to place, and on the backend the web server's command."""
     for name in ADDRESS_FILES:
-        if not (ETC / name).exists():
-            print(f"Still to place by hand: /etc/ccs/{name}")
+        if not (lib.ETC / name).exists():
+            print(f"Still to place by hand: {lib.ETC / name}")
     if role == "backend":
-        push_key = (ETC / "push_key.pub").read_text().rstrip("\n")
+        push_key = (lib.ETC / "push_key.pub").read_text().rstrip("\n")
         print("On the web server, run:")
         print(f"  install.py web {tag} <backend IP address> '{push_key}'")
 
