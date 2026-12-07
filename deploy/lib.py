@@ -40,6 +40,7 @@ PUSH_TEMPLATE = "values.XXXXXX"
 # its header, a long name and padding, and 11 KiB at the end. Nothing caps the entries:
 # 10,000 is headroom over the 112 or so of dist and deploy that a build packs.
 RELEASE_DOWNLOAD_CAP = TAR_CAP + 10_000 * 6 * 1024 + 11 * 1024
+RENDER_PYTHON = ["python3", "-I", "-B"]
 
 
 class Stop(Exception):
@@ -175,6 +176,26 @@ def render_values(values: Path, in_dir: Path, verified: Path) -> str:
         if not line.startswith("updated ")
     )
     return sha256(lines.encode())
+
+
+def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
+    """Render in_dir with the release's templates into out, or raise Stop."""
+    script = release / "deploy/render/render.py"
+    templates = release / "dist/templates"
+    command = [*RENDER_PYTHON, script, in_dir, templates, out, *cache]
+    seconds = 300
+    try:
+        run("timeout", seconds, *command)
+    except FAILED as error:
+        raise Stop(f"the render failed, or took more than {seconds} s") from error
+
+
+def status_py(
+    release: Path, *arguments: object, **options
+) -> subprocess.CompletedProcess:
+    """Run the release's status.py, and raise CalledProcessError when it fails."""
+    script = release / "deploy/render/status.py"
+    return run(*RENDER_PYTHON, script, *arguments, **options)
 
 
 def swap(target: Path, link: Path) -> None:

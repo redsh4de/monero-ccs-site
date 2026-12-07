@@ -101,9 +101,8 @@ def fetch_page(url: str, file: Path, circuit: str) -> bool:
 
 def status_py(release: Path, *arguments: str | Path) -> bytes:
     """Run that release's status.py, and return its output."""
-    script = release / "deploy/render/status.py"
-    command = ["python3", "-I", "-B", script, *arguments]
-    return lib.run(*command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    quiet = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
+    return lib.status_py(release, *arguments, **quiet).stdout
 
 
 def check_keys() -> None:
@@ -303,9 +302,7 @@ def render_expected(release: Path, commit: str, inputs_hash: str) -> None:
     lib.export_tree(CHECKOUT, commit, RUN_DIR / "in")
     shutil.copytree(release / "dist", EXPECTED_DIR)
     shutil.rmtree(EXPECTED_DIR / "templates", ignore_errors=True)
-    render = ["python3", "-I", "-B", release / "deploy/render/render.py"]
-    templates = release / "dist/templates"
-    lib.run("timeout", "300", *render, RUN_DIR / "in", templates, EXPECTED_DIR)
+    lib.render(release, RUN_DIR / "in", EXPECTED_DIR)
     lib.write(rendered, inputs_hash)
 
 

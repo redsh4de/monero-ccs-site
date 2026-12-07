@@ -365,7 +365,7 @@ def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
     shutil.rmtree(monitored.state / "releases/1/dist/templates")
     (monitored.state / "rendered").unlink()
     monitored.failing_for("monitor", 700)
-    monitored.monitor(refusal="TemplateNotFound")
+    monitored.monitor(refusal="monitor.py: the render failed, or took more than 300 s")
     assert monitored.server.alerts() == ["ccs monitor: the monitor crashed (monitor)"]
     shutil.rmtree(monitored.state / "releases/1")
     monitored.monitor()

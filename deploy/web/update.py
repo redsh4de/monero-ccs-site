@@ -44,13 +44,10 @@ def render_site(commit: str) -> None:
     """Render the site and its status.json into WORK_DIR/out."""
     out, dist = WORK_DIR / "out", lib.INSTALLED_DIR / "dist"
     lib.run("rsync", "-a", "--exclude=/templates/", f"{dist}/", f"{out}/")
-    python = ["python3", "-I", "-B"]
-    render = [*python, lib.DEPLOY / "render/render.py", WORK_DIR / "in"]
-    if not lib.succeeds("timeout", "300", *render, dist / "templates", out, CACHE):
-        raise lib.Stop("the render failed, or took more than 300 s")
-    status = [*python, lib.DEPLOY / "render/status.py", "write", WORK_DIR / "in"]
+    lib.render(lib.INSTALLED_DIR, WORK_DIR / "in", out, CACHE)
+    status = ["write", WORK_DIR / "in", lib.INSTALLED_VERSION, commit]
     with open(out / "status.json", "w") as file:
-        lib.run(*status, lib.INSTALLED_VERSION, commit, stdout=file)
+        lib.status_py(lib.INSTALLED_DIR, *status, stdout=file)
     hosts = lib.DEPLOY / "site-hosts"
     if not lib.accepts("site", out, WORK_DIR / "addresses", hosts):
         raise lib.Stop(
