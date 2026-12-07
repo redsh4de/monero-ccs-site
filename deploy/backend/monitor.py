@@ -253,8 +253,11 @@ def verify_merge_requests(release: Path, snapshot: bytes) -> str:
         return ""
     gitlab = RUN_DIR / "gitlab"
     (gitlab / "mr").mkdir(parents=True, exist_ok=True)
-    mrs = [lib.DEPLOY / "mrs.py", lib.GITLAB_API, gitlab / "mr", STATE_DIR / "changes"]
-    if not lib.succeeds(*mrs, stderr=subprocess.DEVNULL):
+    try:
+        lib.get_merge_requests(
+            gitlab / "mr", STATE_DIR / "changes", stderr=subprocess.DEVNULL
+        )
+    except subprocess.CalledProcessError:
         return NO_GITLAB
     if status_py(release, "mrs", gitlab) != snapshot:
         return MRS_DIFFER

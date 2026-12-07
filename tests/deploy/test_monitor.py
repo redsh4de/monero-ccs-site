@@ -7,7 +7,7 @@ import pytest
 
 from fetching import git
 from monitoring import ALWAYS, ETC, VALUES, Monitored, SiteServer, page
-from harness import replaced, run
+from harness import replaced, run, stand_in
 from web import DIST, B, C
 
 
@@ -179,6 +179,21 @@ def test_gitlab_not_answering_leaves_the_merge_requests_unverified(monitored):
         "ccs monitor: GitLab's merge request API doesn't answer, so the site's"
         " merge requests are unverified (merge-requests)"
     ]
+
+
+def test_a_gitlab_that_stalls_leaves_the_merge_requests_unverified(monitored, tmp_path):
+    """A stand-in cuts mrs.py's limit to 1 s, and GitLab's list never comes."""
+    bin_dir = tmp_path / "bin"
+    short = 'case "$2" in */mrs.py) shift; exec /usr/bin/timeout 1 "$@" ;; esac\n'
+    stand_in(bin_dir, "timeout", f'#!/bin/sh\n{short}exec /usr/bin/timeout "$@"\n')
+    stalls = 'case "$*" in */api/graphql*) sleep 600 ;; esac\nexec /usr/bin/curl "$@"\n'
+    path = stand_in(bin_dir, "curl", f"#!/bin/sh\n{stalls}")
+    monitored.forget_verification()
+    monitored.monitor(PATH=path)
+    assert monitored.reason("merge-requests") == (
+        "ccs monitor: GitLab's merge request API doesn't answer, so the site's"
+        " merge requests are unverified"
+    )
 
 
 def test_a_verified_set_is_asked_about_again_only_an_hour_on(monitored):
