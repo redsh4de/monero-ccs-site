@@ -295,7 +295,7 @@ def test_a_release_is_not_ready_until_two_release_signers_attest(first):
 def test_an_outsider_can_attest_but_does_not_count(first):
     attestation = first.out / "attestations/site-v1/carol/SHA256SUMS"
     assert attestation.read_text() == first.sums
-    assert "your key isn't in" in first.said, first.said
+    assert "your key isn't a current key in" in first.said, first.said
 
 
 @pytest.fixture(scope="module")
