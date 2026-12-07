@@ -50,6 +50,10 @@ class Keys:
             )
         )
 
+    def fingerprint(self, name: str) -> str:
+        listing = self.gpg("--with-colons", "--list-keys", name).decode().splitlines()
+        return next(line.split(":")[9] for line in listing if line.startswith("fpr:"))
+
     def keyring(self, path: Path, *names: str) -> Path:
         path.write_bytes(self.gpg("--export", *names))
         return path

@@ -558,11 +558,7 @@ def stale_keys(tmp_path):
 
 def revoke(keys, name):
     """Revoke the key with its own revocation certificate, as gpg made it."""
-    listing = keys.gpg("--with-colons", "--list-keys", name).decode()
-    fingerprint = next(
-        line.split(":")[9] for line in listing.splitlines() if line.startswith("fpr")
-    )
-    certificate = keys.home / "openpgp-revocs.d" / f"{fingerprint}.rev"
+    certificate = keys.home / "openpgp-revocs.d" / f"{keys.fingerprint(name)}.rev"
     certificate.write_text(certificate.read_text().replace(":-----", "-----"))
     keys.gpg("--import", certificate)
 
