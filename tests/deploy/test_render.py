@@ -1,6 +1,5 @@
 """render.py and status.py, as update.py and the monitor run them."""
 
-import hashlib
 import html
 import json
 import re
@@ -14,6 +13,10 @@ from harness import CHECKS, DEPLOY, EXAMPLE, replaced, run
 from web import DIST
 
 TEMPLATES = DIST / "templates"
+# valid Monero addresses: monero-oxide's monero_base58::decode_check accepts each
+ADDRESS = "4" + "1" * 88 + "2tQ6MS"
+ADDRESS_ENDING_IN_H = "4" + "3" * 10 + "1" * 78 + "5z1Qmh"
+ADDRESS_READ_AS_XMR_BY = "41XMRby" + "1" * 82 + "3S9Uhz"
 
 
 def render(script, inputs, templates, out, *cache):
@@ -91,22 +94,6 @@ def test_a_bidi_control_in_the_data_never_reaches_a_page(tmp_path):
     checked(inputs, tmp_path / "out")
 
 
-BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
-
-def completed(head):
-    """Return a valid address that starts with head, as anyone can make one."""
-    first = head + "1" * (88 - len(head))
-    values = [0] * 8
-    for i, char in enumerate(first):
-        values[i // 11] = values[i // 11] * 58 + BASE58.index(char)
-    if max(values) >= 256**8:
-        return None
-    data = b"".join(value.to_bytes(8, "big") for value in values) + b"\0"
-    tail = int.from_bytes(data[-1:] + hashlib.new("keccak-256", data).digest()[:4])
-    return first + "".join(BASE58[tail // 58**k % 58] for k in range(6, -1, -1))
-
-
 def opened(inputs, title1, title2):
     """Open two merge requests by one author, a day apart."""
     merge_requests = json.loads((inputs / "mr/open.json").read_text())
@@ -137,13 +124,13 @@ def checked(inputs, out):
 
 def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(tmp_path):
     """Its amount and its author, around an &, which a reader decodes twice."""
-    pad = next(p for p in range(1, 40) if completed(f"4{'1' * p}XMRby{'1' * 10}"))
-    address = completed(f"4{'1' * pad}XMRby{'1' * 10}")
-    author = f"{'1' * 10} & {address[pad + 16 :]}"
+    author = f"{'1' * 10} & {ADDRESS_READ_AS_XMR_BY[17:]}"
     inputs = shutil.copytree(EXAMPLE, tmp_path / "in")
     proposal = inputs / "proposals/example-funding.md"
     text = re.sub(
-        "(?m)^amount: .*$", f"amount: x{address[: pad + 1]}", proposal.read_text()
+        "(?m)^amount: .*$",
+        f"amount: x{ADDRESS_READ_AS_XMR_BY[:2]}",
+        proposal.read_text(),
     )
     proposal.write_text(replaced(text, "author: example", f"author: {author}"))
     checked(inputs, tmp_path / "out")
@@ -151,9 +138,7 @@ def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(tmp_path
 
 def test_a_proposal_named_to_end_an_address_with_its_page_is_left_out(tmp_path):
     """The h of .html ends it."""
-    heads = ("4" + digit * pad for digit in "123456789" for pad in range(1, 88))
-    address = next(a for a in map(completed, heads) if a and a[-1] == "h")
-    name = f"{address[:47]}-{address[47:94]}"
+    name = f"{ADDRESS_ENDING_IN_H[:47]}-{ADDRESS_ENDING_IN_H[47:94]}"
     inputs = shutil.copytree(EXAMPLE, tmp_path / "in")
     shutil.copy(
         inputs / "proposals/example-funding.md", inputs / f"proposals/{name}.md"
@@ -248,9 +233,7 @@ def test_a_merge_request_adds_a_file_only_by_one_name_a_proposal_could_have(
 @pytest.mark.parametrize("where", ["title", "file"])
 def test_entities_in_a_merge_request_never_stop_the_update(tmp_path, where):
     """status.json holds them raw, and its values are read with entities decoded."""
-    heads = ("4" + digit * pad for digit in "123456789" for pad in range(1, 88))
-    address = next(filter(None, map(completed, heads)))
-    text = "&#52;" + ".".join(address[i : i + 20] for i in range(1, 95, 20))
+    text = "&#52;" + ".".join(ADDRESS[i : i + 20] for i in range(1, 95, 20))
     inputs = shutil.copytree(EXAMPLE, tmp_path / "in")
     opened(inputs, text if where == "title" else "One idea", "Another idea")
     if where == "file":
