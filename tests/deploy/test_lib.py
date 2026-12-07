@@ -157,11 +157,10 @@ def test_a_pass_after_an_alert_sends_resolved_and_clears_the_state(alerts):
 
 
 def test_a_failed_send_changes_no_state_and_is_retried_as_one_message(alerts):
-    refusing = alerts.server.state / "alert.fail"
-    refusing.touch()
+    alerts.server.fail_alerts()
     alerts.run(3000, ("b", 1, 0, 9999, "B"), ("c", 1, 0, 9999, "C"))
     assert alerts.state("b") == "3000 0 B"
-    refusing.unlink()
+    alerts.server.fail_alerts(False)
     alerts.run(3100, ("b", 1, 0, 9999, "B"), ("c", 1, 0, 9999, "C"))
     assert alerts.server.alerts() == ["B (b)|C (c)"]
     assert alerts.state("b") == "3000 3100 B"

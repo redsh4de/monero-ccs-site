@@ -160,19 +160,19 @@ def test_one_failing_merge_request_is_left_out_and_retried(fetched):
     fetched.server.changes(2, [("two.md", True)])
     for cached in (fetched.ccs / "fetch/changes").glob("2.*"):
         cached.unlink()
-    (fetched.server.state / "changes/2.fail").touch()
+    fetched.server.fail_changes(2)
     fetched.values(11)
     fetched.fetch()
     assert adds(fetched) == {3: ["idea.md"]}
     assert not list((fetched.ccs / "fetch/changes").glob("2.*"))
-    (fetched.server.state / "changes/2.fail").unlink()
+    fetched.server.fail_changes(2, False)
     fetched.values(12)
     fetched.fetch()
     assert adds(fetched) == {3: ["idea.md"], 2: ["two.md"]}
 
 
 def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     fetched.values(16)
     links = fetched.links()
     failed = fetched.fetch(refusal="fetch: content failed")
@@ -181,10 +181,10 @@ def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
 
 
 def test_one_500_is_retried(fetched):
-    (fetched.server.state / "fail-once").touch()
+    fetched.server.fail_once()
     fetched.values(40)
     fetched.fetch()
-    assert not (fetched.server.state / "fail-once").exists()
+    assert fetched.server.failed_once()
 
 
 def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
@@ -239,14 +239,14 @@ def test_no_fetch_alert_without_a_fetch_attempt(fetched):
 
 
 def test_a_first_failed_fetch_does_not_alert_at_once(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     fetched.values(18)
     fetched.fetch(refusal="fetch: content failed")
     assert fetched.server.alerts() == []
 
 
 def test_fetches_failing_for_50_minutes_alert_once_an_hour_then_resolve(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     alert_state(fetched, "fetch", int(time.time()) - 3100, 0, FAILED)
     fetched.values(18)
     fetched.fetch(refusal="fetch: content failed")
@@ -259,7 +259,7 @@ def test_fetches_failing_for_50_minutes_alert_once_an_hour_then_resolve(fetched)
     fetched.values(21)
     fetched.fetch(refusal="fetch: content failed")
     assert len(fetched.server.alerts()) == 2
-    (fetched.server.state / "fail").unlink()
+    fetched.server.fail(False)
     fetched.values(20)
     fetched.fetch()
     assert fetched.server.alerts()[-1] == f"resolved: {FAILED} (fetch)"

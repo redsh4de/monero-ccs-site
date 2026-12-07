@@ -10,11 +10,7 @@ PROJECT = "/api/v4/projects/monero-project%2Fccs-proposals"
 
 
 class FakeServer:
-    """Serve merge requests, the alert channel and releases from a state folder.
-
-    A file named fail, fail-once, changes/<iid>.fail or alert.fail makes a request fail.
-    fail-once fails with a 500, which curl waits for and retries; the others with a 404.
-    """
+    """Serve merge requests, the alert channel and releases from a state folder."""
 
     def __init__(self, state: Path):
         self.state = state
@@ -37,6 +33,26 @@ class FakeServer:
         diffs = [{"new_path": path, "new_file": new} for path, new in files]
         (self.state / "changes" / f"{iid}.json").write_text(json.dumps(diffs))
 
+    def fail(self, failing: bool = True) -> None:
+        """Answer GitLab's and the release host's requests with a 404; with False, stop."""
+        switch(self.state / "fail", failing)
+
+    def fail_once(self) -> None:
+        """Answer the next request with a 500, which curl waits for and retries."""
+        (self.state / "fail-once").touch()
+
+    def failed_once(self) -> bool:
+        """Return whether the 500 that fail_once() asked for was sent."""
+        return not (self.state / "fail-once").exists()
+
+    def fail_changes(self, iid: int, failing: bool = True) -> None:
+        """Answer requests for merge request iid's diffs with a 404; with False, stop."""
+        switch(self.state / "changes" / f"{iid}.fail", failing)
+
+    def fail_alerts(self, failing: bool = True) -> None:
+        """Answer each post to the alert channel with a 500; with False, stop."""
+        switch(self.state / "alert.fail", failing)
+
     def calls(self, fragment: str) -> int:
         return sum(fragment in line for line in self.log("access.log"))
 
@@ -51,6 +67,13 @@ class FakeServer:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def switch(path: Path, on: bool) -> None:
+    if on:
+        path.touch()
+    else:
+        path.unlink()
 
 
 class Handler(BaseHTTPRequestHandler):

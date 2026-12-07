@@ -173,7 +173,7 @@ def test_a_missing_open_merge_request_fails_the_check(monitored):
 
 def test_gitlab_not_answering_leaves_the_merge_requests_unverified(monitored):
     monitored.forget_verification()
-    (monitored.server.state / "fail").touch()
+    monitored.server.fail()
     monitored.failing_for("merge-requests", 5000)
     monitored.monitor()
     assert monitored.server.alerts() == [
