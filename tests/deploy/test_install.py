@@ -260,7 +260,10 @@ def test_the_backend_prints_the_files_still_to_place_and_the_web_servers_command
     installed_backend, backend_install
 ):
     lines = backend_install.stdout.splitlines()
-    assert "Still to place by hand: /etc/ccs/addresses.txt" in lines
+    assert [line for line in lines if line.startswith("Still to place")] == [
+        "Still to place by hand: /etc/ccs/addresses.txt",
+        "Still to place by hand: /etc/ccs/addresses.txt.asc",
+    ]
     assert f"  install.py web site-v1 <backend IP address> '{push_key()}'" in lines
 
 
