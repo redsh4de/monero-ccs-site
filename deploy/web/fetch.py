@@ -5,7 +5,6 @@ Exit: 0 when the content is current, 1 when a fetch failed.
 """
 
 import os
-import re
 import shutil
 import time
 from pathlib import Path
@@ -15,12 +14,12 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
+from guards.values import GITLAB  # noqa: E402
 
 IN_DIR = lib.CCS_DIR / "in"
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
 REFETCH_AFTER = 3300
-GITLAB_LINE = re.compile(r"gitlab sha256=[0-9a-f]{64}")
 
 
 def drop_cut_off_pushes(now: int) -> None:
@@ -113,7 +112,7 @@ def read_gitlab_line() -> str:
     """
     gitlab = ""
     for line in lib.read(IN_DIR / "values").splitlines():
-        if GITLAB_LINE.fullmatch(line):
+        if GITLAB.fullmatch(line):
             gitlab = line
     return gitlab
 
