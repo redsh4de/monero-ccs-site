@@ -157,10 +157,15 @@ def test_what_a_proposal_says_and_the_sites_own_links_pass(tmp_path):
 @pytest.mark.parametrize(
     "page",
     [
-        '<div class="prose">BODY</div><a href="https://evil.example">x</a>',
-        '<div class="card prose"><a href="https://evil.example">x</a></div>BODY',
+        pytest.param(
+            '<div class="prose">BODY</div><a href="https://evil.example">x</a>',
+            id="after the text",
+        ),
+        pytest.param(
+            '<div class="card prose"><a href="https://evil.example">x</a></div>BODY',
+            id="before the text",
+        ),
     ],
-    ids=["after the text", "before the text"],
 )
 def test_a_link_outside_a_proposals_text_is_checked(tmp_path, page):
     with pytest.raises(Reject, match="links where it may not"):

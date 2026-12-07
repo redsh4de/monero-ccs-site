@@ -552,13 +552,16 @@ def copies(size: int, count: int) -> Callable[[Path], None]:
 @pytest.mark.parametrize(
     "plant, refusal",
     [
-        (submodule, "more than plain files"),
-        (attributes, "more than plain files"),
-        (odd_name, "more than plain files"),
-        (copies(10**6, 101), "holds more than 10000 entries or 100000000 bytes"),
-        (tarball, "is not YAML as pnpm writes it"),
+        pytest.param(submodule, "more than plain files", id="submodule"),
+        pytest.param(attributes, "more than plain files", id="attributes"),
+        pytest.param(odd_name, "more than plain files", id="odd name"),
+        pytest.param(
+            copies(10**6, 101),
+            "holds more than 10000 entries or 100000000 bytes",
+            id="big",
+        ),
+        pytest.param(tarball, "is not YAML as pnpm writes it", id="tarball"),
     ],
-    ids=["submodule", "attributes", "odd name", "big", "tarball"],
 )
 def test_a_tag_holding_what_a_release_may_not_is_refused(
     tmp_path, repo, env, plant, refusal
