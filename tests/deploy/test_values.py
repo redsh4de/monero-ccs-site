@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 import pytest
 
+from fetching import new_repository
 from harness import CHECKS, DEPLOY, run
 
 A1 = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
@@ -19,10 +20,8 @@ class CcsBack:
     def __init__(self, folder):
         self.folder = folder
         checkout = folder / "proposals"
-        run("git", "init", "-q", "-b", "master", checkout)
+        new_repository(checkout)
         self.git = ["git", "-C", checkout, "-c", "safe.directory=*"]
-        self.git += ["-c", "user.email=t@t", "-c", "user.name=t"]
-        run(*self.git, "commit", "-q", "--allow-empty", "-m", "one")
         run("chown", "-R", "1234:1234", checkout)
         self.write()
 
