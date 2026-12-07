@@ -20,6 +20,7 @@ from pathlib import Path
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from guards.release import release_name, release_tag, tag_for  # noqa: E402
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
@@ -72,7 +73,6 @@ CONTROL_BYTE = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f]")
 class Build:
     """One build of a tag: the builder, and the scratch folder it builds in."""
 
-    tag: str
     version: int
     builder: str
     keyring: Path
@@ -80,8 +80,12 @@ class Build:
     epoch: str
 
     @property
+    def tag(self) -> str:
+        return tag_for(self.version)
+
+    @property
     def previous(self) -> str:
-        return f"site-v{self.version - 1}" if self.version > 1 else ""
+        return tag_for(self.version - 1) if self.version > 1 else ""
 
     @property
     def git(self) -> Path:
@@ -158,7 +162,7 @@ def get_previous_release(build: Build) -> Path:
     if not lib.succeeds(*commit, stdout=subprocess.DEVNULL):
         raise lib.Stop(f"there is no tag {tag} here to compare the lockfile with")
     try:
-        lib.get_release(tag, old)
+        lib.get_release(build.version - 1, old)
     except lib.FAILED as error:
         raise lib.Stop(f"can't download {tag}") from error
     files = old / "files"
@@ -265,7 +269,7 @@ def pack_release(build: Build) -> None:
         build.out.mkdir()
     except FileExistsError as error:
         raise lib.Stop(f"{build.out} already exists; move it away first") from error
-    archive = f"ccs-{build.tag}.tar"
+    archive = release_name(build.version)
     tar = ["tar", "--sort=name", f"--mtime=@{build.epoch}", "--owner=0", "--group=0"]
     tar += ["--numeric-owner", "--mode=u=rwX,go=rX", "--format=gnu"]
     src = build.work / "src"
@@ -356,7 +360,7 @@ def show_diff(work: Path, *options: str) -> bytes:
 def show_changes(build: Build) -> None:
     """Show in less what changed since the release before."""
     work = build.work
-    lib.run("tar", "-xf", build.out / f"ccs-{build.tag}.tar", "-C", work / "new")
+    lib.run("tar", "-xf", build.out / release_name(build.version), "-C", work / "new")
     print(f"Changes since {build.previous or 'nothing'}:")
     # the lockfile first, so a reviewer sees where each package comes from
     with open(work / "old/pnpm-lock.yaml", "wb") as lock:
@@ -421,7 +425,7 @@ def join_signatures(build: Build, signatures: bytes) -> None:
     verify = build.work / "verify"
     if lib.accepts("release", build.out, build.keyring, build.version, verify):
         print(
-            f"Create the GitHub release {build.tag} with ccs-{build.tag}.tar, "
+            f"Create the GitHub release {build.tag} with {release_name(build.version)}, "
             f"SHA256SUMS and SHA256SUMS.asc, from {build.out}/."
         )
     else:
@@ -432,7 +436,7 @@ def join_signatures(build: Build, signatures: bytes) -> None:
         )
 
 
-def open_work(tag: str, version: int, builder: str, keyring: Path, work: Path) -> Build:
+def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
     """Make the scratch folders, and a git repository that later git commands read.
 
     It has only the refs this reads, so no setting or attribute of the checkout
@@ -448,10 +452,10 @@ def open_work(tag: str, version: int, builder: str, keyring: Path, work: Path) -
     refs = lib.run(*each_ref, "refs/tags", ATTESTATIONS_REF, stdout=subprocess.PIPE)
     lib.run("git", f"--git-dir={git}", "update-ref", "--stdin", input=refs.stdout)
     os.environ["GIT_DIR"] = str(git)
-    epoch = lib.output("git", "log", "-1", "--format=%ct", tag).strip()
+    epoch = lib.output("git", "log", "-1", "--format=%ct", tag_for(version)).strip()
     for name in ["src", "lock", "store", "tag", "pnpm", "image", "new", "old"]:
         (work / name).mkdir()
-    return Build(tag, version, builder, keyring, work, epoch)
+    return Build(version, builder, keyring, work, epoch)
 
 
 def take_tag(build: Build) -> None:
@@ -479,14 +483,14 @@ def main() -> int:
     clean_environment()
     lib.line_buffered()
     tag, builder = (sys.argv[1:] + ["", ""])[:2]
-    version = lib.release_tag(tag)
+    version = release_tag(tag)
     if version is None or not BUILDER_NAME.fullmatch(builder):
         raise lib.Stop(USAGE)
     check_gnu_tar()
     if not KEYRING.exists():
         raise lib.Stop("set KEYRING to the release signers' keyring")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-        build = open_work(tag, version, builder, KEYRING.resolve(), Path(work))
+        build = open_work(version, builder, KEYRING.resolve(), Path(work))
         take_tag(build)
         scripts = get_previous_release(build)
         # only release N-1's scripts, which two signers read, build release N

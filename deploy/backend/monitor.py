@@ -179,7 +179,7 @@ def get_verified_release(version: str) -> Path | None:
     download, tree = RUN_DIR / "download", RUN_DIR / "tree"
     download.mkdir(parents=True, exist_ok=True)
     try:
-        lib.get_release(f"site-v{version}", download)
+        lib.get_release(int(version), download)
         lib.checks("release", download, lib.RELEASE_SIGNERS, version, tree, check=True)
     except lib.FAILED:
         return None

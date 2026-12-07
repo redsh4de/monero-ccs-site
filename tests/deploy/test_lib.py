@@ -291,12 +291,3 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     code = "lib.render_values(Path(args[0]), Path(args[1]), Path(args[2]))"
     lib_py(code, values, inputs, verified)
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
-
-
-def test_release_tag_reads_the_version():
-    assert lib_py("print(lib.release_tag(args[0]))", "site-v12").stdout == "12\n"
-
-
-@pytest.mark.parametrize("tag", ["v12", "site-v", "site-v0", "site-v1x", "site-v-1"])
-def test_release_tag_refuses_a_malformed_tag(tag):
-    assert lib_py("print(lib.release_tag(args[0]))", tag).stdout == "None\n"

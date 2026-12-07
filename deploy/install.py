@@ -24,6 +24,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from guards.release import release_tag, tag_for  # noqa: E402
 from guards.values import VALUES_CAP  # noqa: E402
 
 LIB = Path("/usr/local/lib/ccs")
@@ -195,31 +196,31 @@ def install_packages(role: str) -> None:
     lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
 
 
-def verify_release(tag: str, version: int, download: Path) -> None:
+def verify_release(version: int, download: Path) -> None:
     """Download the release into the folder, and have checks.py unpack it as tree."""
     try:
-        lib.get_release(tag, download)
+        lib.get_release(version, download)
     except lib.FAILED as error:
-        raise lib.Stop(f"can't download {tag}") from error
+        raise lib.Stop(f"can't download {tag_for(version)}") from error
     tree = download / "tree"
     if not lib.accepts("release", download, lib.RELEASE_SIGNERS, version, tree):
-        raise lib.Stop(f"{tag} doesn't verify")
+        raise lib.Stop(f"{tag_for(version)} doesn't verify")
 
 
-def download_release(tag: str, version: int, release: Path, old: Path | None) -> None:
+def download_release(version: int, release: Path, old: Path | None) -> None:
     """Download and verify the release, then rename it into place.
 
     A release older than the one installed is refused.
     """
     if old and version < int(old.name):
-        raise lib.Stop(f"{tag} is older than the installed release")
+        raise lib.Stop(f"{tag_for(version)} is older than the installed release")
     (LIB / "releases").mkdir(parents=True, exist_ok=True)
     for killed in LIB.glob("tmp.*"):
         lib.remove(killed)
     # beside releases/, so the move is one rename and leaves no partial release
     download = Path(tempfile.mkdtemp(prefix="tmp.", dir=LIB))
     try:
-        verify_release(tag, version, download)
+        verify_release(version, download)
         lib.rename_synced(download / "tree", release)
     finally:
         lib.remove(download)
@@ -364,12 +365,17 @@ def place(role: str, release: Path, other: Path | None) -> None:
         lib.run("systemd-tmpfiles", "--create", TMPFILES)
 
 
+def folder_tag(release: Path) -> str:
+    """Return the tag of the release in a folder of LIB / "releases"."""
+    return tag_for(int(release.name))
+
+
 def start_role(role: str, release: Path, settings: dict[str, str]) -> None:
     """Start the role on the release in current."""
     if role == "backend":
         start_backend(settings)
     else:
-        start_web(f"site-v{release.name}")
+        start_web(folder_tag(release))
 
 
 @dataclass
@@ -385,7 +391,7 @@ class Install:
 
     @property
     def tag(self) -> str:
-        return f"site-v{self.new.name}"
+        return folder_tag(self.new)
 
 
 def switch(install: Install) -> None:
@@ -433,7 +439,8 @@ def go_back(install: Install, saved: Path) -> None:
         undo(install, install.old, saved)
     except Exception as error:
         log_failure(error)
-        lib.log(f"The undo stopped. To end it, install site-v{install.old.name} again.")
+        tag = folder_tag(install.old)
+        lib.log(f"The undo stopped. To end it, install {tag} again.")
 
 
 def announce(role: str, tag: str) -> None:
@@ -582,7 +589,7 @@ def main() -> None:
     for number in STOPS:
         signal.signal(number, signal.SIG_DFL)
     role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
-    version = lib.release_tag(tag)
+    version = release_tag(tag)
     if role not in ["backend", "web"] or version is None:
         usage()
     settings = check_machine(role, args)
@@ -593,7 +600,7 @@ def main() -> None:
     old = Path(os.readlink(current)) if current.is_symlink() else None
     downloaded = not new.is_dir()
     if downloaded:
-        download_release(tag, version, new, old)
+        download_release(version, new, old)
     switch_over(Install(role, new, old, downloaded, settings, args))
 
 

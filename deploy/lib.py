@@ -4,13 +4,14 @@ import glob
 import hashlib
 import io
 import os
-import re
 import shutil
 import signal
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
+
+from guards.release import release_name, tag_for
 
 DEPLOY = Path(__file__).resolve().parent
 # defaults for ccs.getmonero.org, which /etc/ccs/config overrides
@@ -130,17 +131,11 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def release_tag(tag: str) -> int | None:
-    """Return N for a tag site-vN with no leading zero, and None for any other."""
-    match = re.fullmatch(r"site-v([1-9][0-9]*)", tag)
-    return int(match[1]) if match else None
-
-
-def get_release(tag: str, folder: Path) -> None:
+def get_release(version: int, folder: Path) -> None:
     """Download the release's three files into folder."""
     limits = "--max-time 600 --max-filesize 200000000".split()
-    for name in ["SHA256SUMS", "SHA256SUMS.asc", f"ccs-{tag}.tar"]:
-        url = f"{RELEASES}/download/{tag}/{name}"
+    for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
+        url = f"{RELEASES}/download/{tag_for(version)}/{name}"
         run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
 
 
