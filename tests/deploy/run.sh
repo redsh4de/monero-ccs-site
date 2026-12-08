@@ -14,7 +14,7 @@ IMAGE=localhost/ccs-deploy-tests
 # CI, when set, makes pytest show long assertion diffs whole.
 plain() {
   podman run --rm --network=none -e CI -v "$PWD:/w:ro,z" -w /w "$IMAGE" \
-    python3 -B -m pytest -c tests/deploy/pytest.ini "$1"
+    python3 -B -m pytest "$1"
 }
 
 # rootless: true under rootless podman, where --privileged cannot reach the host.
@@ -41,7 +41,7 @@ booted() {
   status=0
   if [ "$(podman inspect -f '{{.State.Running}}' "$name")" = true ]; then
     podman exec -w /w "$name" \
-      python3 -B -m pytest -c tests/deploy/pytest.ini "$1" || status=$?
+      python3 -B -m pytest "$1" || status=$?
   else
     podman logs "$name" 2>&1 | tail -n 5
     plain "$1" || status=$?
@@ -55,7 +55,7 @@ booted() {
 nested() {
   rootless || { plain "$1"; return; }
   podman run --rm --privileged -e CI -v "$PWD:/w:ro,z" -w /w "$IMAGE" \
-    python3 -B -m pytest -c tests/deploy/pytest.ini "$1"
+    python3 -B -m pytest "$1"
 }
 
 podman build -q -t ccs-render -f dev/Containerfile.render dev >/dev/null

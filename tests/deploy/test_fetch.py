@@ -1,4 +1,4 @@
-"""fetch.sh and mrs.py: the content the web server fetches from GitLab."""
+"""fetch.py and mrs.py: the content the web server fetches from GitLab."""
 
 import json
 import os
@@ -62,6 +62,29 @@ def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
     assert adds(fetcher) == {3: ["idea.md"]}
 
 
+def test_a_curlrc_in_home_changes_no_request_to_gitlab(fetcher, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".curlrc").write_text("proxy = http://127.0.0.1:9\n")
+    fetcher.values(1)
+    fetcher.fetch(HOME=str(home))
+    assert adds(fetcher) == {3: ["idea.md"]}
+
+
+@pytest.mark.parametrize(
+    "variable, path", [("HOME", "."), ("GIT_CONFIG_SYSTEM", ".gitconfig")]
+)
+def test_no_git_config_file_moves_the_proposals_fetch(
+    fetcher, tmp_path, variable, path
+):
+    redirect = '[url "file:///nonexistent"]\n\tinsteadOf = file://\n'
+    (tmp_path / ".gitconfig").write_text(redirect)
+    fetcher.values(1)
+    fetcher.fetch(**{variable: str(tmp_path / path)})
+    repo, _ = fetcher.links()
+    assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
+
+
 def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
     before = requests(fetched)
     fetched.fetch()
@@ -75,6 +98,15 @@ def test_a_new_gitlab_line_calls_the_api_and_reuses_cached_diffs(fetched):
     assert requests(fetched) > before
     assert fetched.links() == links
     assert fetched.server.calls("merge_requests/3/diffs") == 1
+
+
+def test_a_push_with_a_byte_that_isnt_utf_8_still_calls_the_api(fetched):
+    before = requests(fetched)
+    fetched.values(2)
+    with open(fetched.ccs / "in/values", "ab") as push:
+        push.write(b"\xff\n")
+    fetched.fetch()
+    assert requests(fetched) > before
 
 
 def test_fetch_follows_a_new_commit_and_a_force_push(fetched):
@@ -137,19 +169,19 @@ def test_one_failing_merge_request_is_left_out_and_retried(fetched):
     fetched.server.changes(2, [("two.md", True)])
     for cached in (fetched.ccs / "fetch/changes").glob("2.*"):
         cached.unlink()
-    (fetched.server.state / "changes/2.fail").touch()
+    fetched.server.fail_changes(2)
     fetched.values(11)
     fetched.fetch()
     assert adds(fetched) == {3: ["idea.md"]}
     assert not list((fetched.ccs / "fetch/changes").glob("2.*"))
-    (fetched.server.state / "changes/2.fail").unlink()
+    fetched.server.fail_changes(2, False)
     fetched.values(12)
     fetched.fetch()
     assert adds(fetched) == {3: ["idea.md"], 2: ["two.md"]}
 
 
 def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     fetched.values(16)
     links = fetched.links()
     failed = fetched.fetch(refusal="fetch: content failed")
@@ -158,10 +190,10 @@ def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
 
 
 def test_one_500_is_retried(fetched):
-    (fetched.server.state / "fail-once").touch()
+    fetched.server.fail_once()
     fetched.values(40)
     fetched.fetch()
-    assert not (fetched.server.state / "fail-once").exists()
+    assert fetched.server.failed_once()
 
 
 def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
@@ -181,10 +213,14 @@ def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
 def test_a_gitlab_slower_than_the_steps_limit_fails_the_fetch(
     fetched, tmp_path, command, slow
 ):
-    """A stand-in cuts each limit to 1 s, and logs the real ones."""
+    """A stand-in cuts each limit to 1 s, and logs the real ones.
+
+    A new commit makes the run take every step.
+    """
     limits = tmp_path / "limits"
     short = f'#!/bin/sh\necho "$1" >>{limits}\nshift\nexec /usr/bin/timeout 1 "$@"\n'
     stand_in(tmp_path / "bin", "timeout", short)
+    fetched.commit("new-one.md")
     fetched.values(32)
     script = f'case "$*" in {slow}) sleep 60 ;; esac\nexec /usr/bin/{command} "$@"\n'
     path = stand_in(tmp_path / "bin", command, f"#!/bin/sh\n{script}")
@@ -216,14 +252,14 @@ def test_no_fetch_alert_without_a_fetch_attempt(fetched):
 
 
 def test_a_first_failed_fetch_does_not_alert_at_once(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     fetched.values(18)
     fetched.fetch(refusal="fetch: content failed")
     assert fetched.server.alerts() == []
 
 
 def test_fetches_failing_for_50_minutes_alert_once_an_hour_then_resolve(fetched):
-    (fetched.server.state / "fail").touch()
+    fetched.server.fail()
     alert_state(fetched, "fetch", int(time.time()) - 3100, 0, FAILED)
     fetched.values(18)
     fetched.fetch(refusal="fetch: content failed")
@@ -236,7 +272,7 @@ def test_fetches_failing_for_50_minutes_alert_once_an_hour_then_resolve(fetched)
     fetched.values(21)
     fetched.fetch(refusal="fetch: content failed")
     assert len(fetched.server.alerts()) == 2
-    (fetched.server.state / "fail").unlink()
+    fetched.server.fail(False)
     fetched.values(20)
     fetched.fetch()
     assert fetched.server.alerts()[-1] == f"resolved: {FAILED} (fetch)"
@@ -263,7 +299,7 @@ def test_a_full_disk_still_sends_the_alert_that_is_due(fetched):
     (fetched.ccs / "fetch/last-fetch").unlink()
     (fetched.ccs / "fetch/last-fetch").symlink_to("/dev/full")
     fetched.values(40)
-    fetched.fetch(refusal="I/O error")
+    fetched.fetch(refusal="No space left on device")
     assert fetched.server.alerts() == [f"{STALE} (stale-values)"]
 
 
@@ -288,7 +324,7 @@ def stalling():
 def test_a_gitlab_that_stalls_makes_the_fetch_give_up_in_time(fetched, stalling):
     fetched.values(31)
     env = {**fetched.env, "PROPOSALS_GIT": f"http://127.0.0.1:{stalling}/p.git"}
-    command = ["timeout", "150", DEPLOY / "web/fetch.sh"]
+    command = ["timeout", "150", DEPLOY / "web/fetch.py"]
     failed = run(*command, refusal="fetch: content failed", env=env, timeout=200)
-    assert failed.returncode == 1, "fetch.sh did not give up within 150 s"
+    assert failed.returncode == 1, "fetch.py did not give up within 150 s"
     assert (fetched.alerts / "fetch").exists()

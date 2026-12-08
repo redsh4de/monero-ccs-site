@@ -12,8 +12,18 @@ TAR_CAP = 200_000_000
 SUM_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]{1,200})")
 
 
+def tag_for(version: int) -> str:
+    return f"site-v{version}"
+
+
+def version_of(tag: str) -> int | None:
+    """Return N for a tag site-vN with no leading zero, and None for any other."""
+    match = re.fullmatch(r"site-v([1-9][0-9]*)", tag)
+    return int(match[1]) if match else None
+
+
 def release_name(version: int) -> str:
-    return f"ccs-site-v{version}.tar"
+    return f"ccs-{tag_for(version)}.tar"
 
 
 def signed_digest(folder: str, keyring: str, version: int) -> str:
@@ -25,8 +35,9 @@ def signed_digest(folder: str, keyring: str, version: int) -> str:
         raise Reject("release: a release signer's signature is bad")
     if len(who) < 2:
         raise Reject("release: needs good signatures from two release signers")
-    rows = [SUM_LINE.fullmatch(row) for row in lines(sums, "release")]
-    if not rows or not all(rows):
+    texts = lines(sums, "release")
+    rows = [row for row in map(SUM_LINE.fullmatch, texts) if row]
+    if not rows or len(rows) < len(texts):
         raise Reject("release: SHA256SUMS isn't sha256sum's output")
     # the signed name holds the version, so an old release cannot pass as a newer one
     digests = [row[1] for row in rows if row[2] == release_name(version)]

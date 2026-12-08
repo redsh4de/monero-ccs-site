@@ -1,4 +1,4 @@
-"""Test keys, signatures and signed address lists, made fresh for each run."""
+"""Test keys, signatures, signed address lists, and the /etc/ccs that holds them."""
 
 import base64
 import hashlib
@@ -11,6 +11,10 @@ from harness import REPO, fail, run
 
 NAMES = ("signer-a", "signer-b", "outsider", "addresser")
 RELEASE_SIGNERS = ("signer-a", "signer-b")
+ETC = Path("/etc/ccs")
+RELEASE_KEYRING = ETC / "release-signers.gpg"
+ADDRESS_KEYRING = ETC / "address-signers.gpg"
+ADDRESS_LIST = ETC / "addresses.txt"
 # 37 by 37 modules, one bit each: the size of a Monero address's QR code
 CODE = base64.b64encode(bytes(172)).decode()
 GENERAL_FUND = (REPO / "example-data/addresses").read_text().split()[1]
@@ -50,6 +54,10 @@ class Keys:
             )
         )
 
+    def fingerprint(self, name: str) -> str:
+        listing = self.gpg("--with-colons", "--list-keys", name).decode().splitlines()
+        return next(line.split(":")[9] for line in listing if line.startswith("fpr:"))
+
     def keyring(self, path: Path, *names: str) -> Path:
         path.write_bytes(self.gpg("--export", *names))
         return path
@@ -65,12 +73,12 @@ def write_list(
     keys.sign(path, signer)
 
 
-def place_keyrings(etc: Path, keys: Keys) -> list[Path]:
-    """Write both keyrings into etc, as an operator places them; return them."""
-    return [
-        keys.keyring(etc / "release-signers.gpg", *RELEASE_SIGNERS),
-        keys.keyring(etc / "address-signers.gpg", "addresser"),
-    ]
+def make_etc(keys: Keys) -> Path:
+    """Make /etc/ccs, holding both keyrings as an operator places them."""
+    ETC.mkdir()
+    keys.keyring(RELEASE_KEYRING, *RELEASE_SIGNERS)
+    keys.keyring(ADDRESS_KEYRING, "addresser")
+    return ETC
 
 
 def sign_release(tar: Path, keys: Keys, signers: Sequence[str]) -> None:

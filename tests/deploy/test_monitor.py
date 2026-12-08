@@ -1,4 +1,4 @@
-"""monitor.sh: the backend's checks of the live site."""
+"""monitor.py: the backend's checks of the live site."""
 
 import shutil
 import time
@@ -6,8 +6,9 @@ import time
 import pytest
 
 from fetching import git
-from monitoring import ALWAYS, ETC, VALUES, Monitored, SiteServer, page
-from harness import replaced, run
+from monitoring import ALWAYS, VALUES, Monitored, SiteServer, page
+from harness import replaced, run, stand_in
+from signing import ADDRESS_KEYRING, ADDRESS_LIST
 from web import DIST, B, C
 
 
@@ -172,13 +173,28 @@ def test_a_missing_open_merge_request_fails_the_check(monitored):
 
 def test_gitlab_not_answering_leaves_the_merge_requests_unverified(monitored):
     monitored.forget_verification()
-    (monitored.server.state / "fail").touch()
+    monitored.server.fail()
     monitored.failing_for("merge-requests", 5000)
     monitored.monitor()
     assert monitored.server.alerts() == [
         "ccs monitor: GitLab's merge request API doesn't answer, so the site's"
         " merge requests are unverified (merge-requests)"
     ]
+
+
+def test_a_gitlab_that_stalls_leaves_the_merge_requests_unverified(monitored, tmp_path):
+    """A stand-in cuts mrs.py's limit to 1 s, and GitLab's list never comes."""
+    bin_dir = tmp_path / "bin"
+    short = 'case "$2" in */mrs.py) shift; exec /usr/bin/timeout 1 "$@" ;; esac\n'
+    stand_in(bin_dir, "timeout", f'#!/bin/sh\n{short}exec /usr/bin/timeout "$@"\n')
+    stalls = 'case "$*" in */api/graphql*) sleep 600 ;; esac\nexec /usr/bin/curl "$@"\n'
+    path = stand_in(bin_dir, "curl", f"#!/bin/sh\n{stalls}")
+    monitored.forget_verification()
+    monitored.monitor(PATH=path)
+    assert monitored.reason("merge-requests") == (
+        "ccs monitor: GitLab's merge request API doesn't answer, so the site's"
+        " merge requests are unverified"
+    )
 
 
 def test_a_verified_set_is_asked_about_again_only_an_hour_on(monitored):
@@ -215,7 +231,7 @@ def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(
 
 
 def test_an_address_list_that_does_not_verify_alerts(monitored):
-    (ETC / "addresses.txt").write_text("an unsigned line\n")
+    ADDRESS_LIST.write_text("an unsigned line\n")
     monitored.failing_for("addresses", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
@@ -247,7 +263,7 @@ def test_a_render_that_shows_an_unlisted_address_alerts(monitored):
 def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(monitored, keys):
     keys.gpg("--quick-gen-key", "soon-expiring", "ed25519", "sign", "10d")
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
-    keys.keyring(ETC / "address-signers.gpg", "addresser", "soon-expiring")
+    keys.keyring(ADDRESS_KEYRING, "addresser", "soon-expiring")
     monitored.failing_for("key-expiry", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
@@ -305,7 +321,7 @@ def test_an_older_site_release_differing_only_in_backend_signer_files_and_docs_i
     install_newer(
         monitored,
         "deploy/backend/values.py",
-        "deploy/signer/release.sh",
+        "deploy/signer/release.py",
         "deploy/README.md",
     )
     monitored.monitor(release=2)
@@ -316,7 +332,7 @@ def test_an_older_site_release_differing_only_in_backend_signer_files_and_docs_i
 @pytest.mark.parametrize(
     "changed",
     [
-        "deploy/web/update.sh",
+        "deploy/web/update.py",
         "deploy/checks.py",
         "deploy/render/content.py",
         "dist/_astro/*.css",
@@ -338,7 +354,7 @@ def test_a_run_that_cannot_make_its_folders_alerts_as_a_crash(monitored):
     shutil.rmtree(monitored.state / "releases")
     (monitored.state / "releases").symlink_to("/dev/full")
     monitored.failing_for("monitor", 700)
-    monitored.monitor(refusal="cannot create directory")
+    monitored.monitor(refusal="File exists")
     assert monitored.server.alerts() == ["ccs monitor: the monitor crashed (monitor)"]
 
 
@@ -365,7 +381,7 @@ def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
     shutil.rmtree(monitored.state / "releases/1/dist/templates")
     (monitored.state / "rendered").unlink()
     monitored.failing_for("monitor", 700)
-    monitored.monitor(refusal="TemplateNotFound")
+    monitored.monitor(refusal="monitor.py: the render failed, or took more than 300 s")
     assert monitored.server.alerts() == ["ccs monitor: the monitor crashed (monitor)"]
     shutil.rmtree(monitored.state / "releases/1")
     monitored.monitor()

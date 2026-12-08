@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import qr
+from harness import stand_in
 
 ADDRESS = Path("example-data/addresses").read_text().split()[1]
 OTHER = "4" + "B" * 94
@@ -33,12 +34,7 @@ def test_the_served_png_reads_back_as_the_signed_address():
 
 
 def test_planted_qrencode_fails_the_signers_read_back(tmp_path, monkeypatch):
-    planted = tmp_path / "bin" / "qrencode"
-    planted.parent.mkdir()
-    planted.write_text(
-        f'#!/bin/sh\nexec /usr/bin/qrencode -t ASCII -m 0 "monero:{OTHER}"\n'
-    )
-    planted.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{planted.parent}:/usr/bin:/bin")
+    script = f'#!/bin/sh\nexec /usr/bin/qrencode -t ASCII -m 0 "monero:{OTHER}"\n'
+    monkeypatch.setenv("PATH", stand_in(tmp_path / "bin", "qrencode", script))
     with pytest.raises(ValueError, match="doesn't read back"):
         TOOL["code"](ADDRESS)

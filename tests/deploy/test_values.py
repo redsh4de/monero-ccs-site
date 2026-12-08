@@ -7,7 +7,9 @@ from urllib.parse import quote
 
 import pytest
 
+from fetching import new_repository
 from harness import CHECKS, DEPLOY, run
+from installing import proposal
 
 A1 = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
 VALUES_PY = DEPLOY / "backend/values.py"
@@ -19,10 +21,8 @@ class CcsBack:
     def __init__(self, folder):
         self.folder = folder
         checkout = folder / "proposals"
-        run("git", "init", "-q", "-b", "master", checkout)
+        new_repository(checkout)
         self.git = ["git", "-C", checkout, "-c", "safe.directory=*"]
-        self.git += ["-c", "user.email=t@t", "-c", "user.name=t"]
-        run(*self.git, "commit", "-q", "--allow-empty", "-m", "one")
         run("chown", "-R", "1234:1234", checkout)
         self.write()
 
@@ -58,16 +58,6 @@ class CcsBack:
 
     def values(self, out):
         return run(VALUES_PY, out, env={"CCS_BACK": str(self.folder)})
-
-
-def proposal(slug, address, contributions, raised):
-    return {
-        "name": slug,
-        "local-url": f"/proposals/{slug}.html",
-        "donate-address": address,
-        "contributions": contributions,
-        "amount-funded": raised,
-    }
 
 
 @pytest.fixture

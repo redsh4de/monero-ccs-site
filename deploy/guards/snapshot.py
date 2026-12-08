@@ -51,7 +51,8 @@ def check_snapshot(data: bytes) -> None:
     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
         raise Reject("snapshot: not a JSON object") from None
     if not isinstance(snapshot, list) or len(snapshot) > MAX_MERGE_REQUESTS:
-        raise Reject("snapshot: not a list of at most 1,000 merge requests")
+        most = f"{MAX_MERGE_REQUESTS:,}"
+        raise Reject(f"snapshot: not a list of at most {most} merge requests")
     for mr in snapshot:
         check_merge_request(mr)
 

@@ -1,4 +1,4 @@
-"""One container as both servers, for install.sh, and its saved states."""
+"""One container as both servers, for install.py, and its saved states."""
 
 import json
 import os
@@ -10,13 +10,13 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 from harness import DEPLOY, EXAMPLE, REPO, run, stand_in
-from signing import Keys, place_keyrings, publish
+from signing import ADDRESS_KEYRING, ETC, RELEASE_KEYRING, Keys, make_etc, publish
 from web import as_pushed
 
 LIB = Path("/usr/local/lib/ccs")
 CCS_BACK = Path("/srv/ccs-back/storage/app")
-PUSH_KEY = Path("/etc/ccs/push_key")
-MERGE = Path("/etc/ccs/merge-once")
+PUSH_KEY = ETC / "push_key"
+MERGE = ETC / "merge-once"
 SYSTEMCTL_LOG = Path("/run/systemctl.log")
 # each system path the scripts or tests write; one left out leaks into later tests
 STATE = """etc/ccs usr/local/lib/ccs etc/systemd/system etc/tmpfiles.d etc/sysusers.d
@@ -27,7 +27,7 @@ SYSTEMCTL = f"""#!/bin/sh
 echo "$*" >>{SYSTEMCTL_LOG}
 [ "$1 $2" = "start ccs-update.service" ] || exit 0
 if [ -e "{MERGE}" ]; then rm "{MERGE}"; exit 0; fi
-exec runuser -u ccs-update -- /usr/local/lib/ccs/current/deploy/web/update.sh
+exec runuser -u ccs-update -- /usr/local/lib/ccs/current/deploy/web/update.py
 """
 
 
@@ -37,8 +37,21 @@ def values() -> str:
 
 
 def push_key() -> str:
-    """Return the backend's public push key, as install.sh backend prints it."""
+    """Return the backend's public push key, as install.py backend prints it."""
     return Path(f"{PUSH_KEY}.pub").read_text().strip()
+
+
+def proposal(
+    slug: str, address: str | None, contributions: object, raised: object
+) -> dict[str, object]:
+    """Return a proposal as ccs-back lists it in proposals.json."""
+    return {
+        "name": slug,
+        "local-url": f"/proposals/{slug}.html",
+        "donate-address": address,
+        "contributions": contributions,
+        "amount-funded": raised,
+    }
 
 
 def make_certificate() -> Path:
@@ -64,10 +77,9 @@ class Machine:
         Path("/run/sshd").mkdir(exist_ok=True)
         run("/usr/sbin/sshd", "-E", self.sshd_log)
         CCS_BACK.mkdir(parents=True)
-        etc = Path("/etc/ccs")
-        etc.mkdir()
-        for keyring in place_keyrings(etc, keys):
-            keyring.chmod(0o600)
+        make_etc(keys)
+        RELEASE_KEYRING.chmod(0o600)
+        ADDRESS_KEYRING.chmod(0o600)
         self.publish(1)
 
     def publish(self, version: int, edit: Callable[[Path], None] | None = None) -> Path:
@@ -81,22 +93,21 @@ class Machine:
         return publish(self.host, version, self.keys, tree)
 
     def install(
-        self, *args: str | Path, first: bool = False, **env: str
+        self,
+        *args: str | Path,
+        first: bool = False,
+        refusal: str | None = None,
+        **env: str,
     ) -> CompletedProcess[str]:
-        """Run install.sh with args: the installed copy, or with first, the repo's."""
-        return run(*self.script(first), *args, env={**self.env, **env}, timeout=300)
-
-    def refuses(
-        self, *args: str | Path, reason: str, first: bool = False, **env: str
-    ) -> None:
+        """Run install.py with args: the installed copy, or with first, the repo's."""
         env = {**self.env, **env}
-        run(*self.script(first), *args, refusal=reason, env=env, timeout=300)
+        return run(*self.script(first), *args, refusal=refusal, env=env, timeout=300)
 
     def script(self, first: bool) -> list[str | Path]:
         if first:
-            # an operator's strict umask, which install.sh must not pass on
-            return ["sh", "-c", 'umask 077 && exec "$0" "$@"', DEPLOY / "install.sh"]
-        return [LIB / "current/deploy/install.sh"]
+            # an operator's strict umask, which install.py must not pass on
+            return ["sh", "-c", 'umask 077 && exec "$0" "$@"', DEPLOY / "install.py"]
+        return [LIB / "current/deploy/install.py"]
 
     def push(
         self,

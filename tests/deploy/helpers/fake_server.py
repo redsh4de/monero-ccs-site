@@ -10,10 +10,7 @@ PROJECT = "/api/v4/projects/monero-project%2Fccs-proposals"
 
 
 class FakeServer:
-    """Serve merge requests, the alert channel and releases from a state folder.
-
-    A file named fail, fail-once, changes/<iid>.fail or alert.fail makes a request fail.
-    """
+    """Serve merge requests, the alert channel and releases from a state folder."""
 
     def __init__(self, state: Path):
         self.state = state
@@ -36,6 +33,26 @@ class FakeServer:
         diffs = [{"new_path": path, "new_file": new} for path, new in files]
         (self.state / "changes" / f"{iid}.json").write_text(json.dumps(diffs))
 
+    def fail(self, failing: bool = True) -> None:
+        """Answer GitLab's and the release host's requests with a 404; with False, stop."""
+        switch(self.state / "fail", failing)
+
+    def fail_once(self) -> None:
+        """Answer the next request with a 500, which curl waits for and retries."""
+        (self.state / "fail-once").touch()
+
+    def failed_once(self) -> bool:
+        """Return whether the 500 that fail_once() asked for was sent."""
+        return not (self.state / "fail-once").exists()
+
+    def fail_changes(self, iid: int, failing: bool = True) -> None:
+        """Answer requests for merge request iid's diffs with a 404; with False, stop."""
+        switch(self.state / "changes" / f"{iid}.fail", failing)
+
+    def fail_alerts(self, failing: bool = True) -> None:
+        """Answer each post to the alert channel with a 500; with False, stop."""
+        switch(self.state / "alert.fail", failing)
+
     def calls(self, fragment: str) -> int:
         return sum(fragment in line for line in self.log("access.log"))
 
@@ -50,6 +67,13 @@ class FakeServer:
     def stop(self) -> None:
         self.httpd.shutdown()
         self.httpd.server_close()
+
+
+def switch(path: Path, on: bool) -> None:
+    if on:
+        path.touch()
+    else:
+        path.unlink()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -75,8 +99,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def graphql(self, variables):
         """Answer mrs.py's query from mrs.json, 100 nodes a page."""
-        if self.failed(f"/api/graphql after={variables['after']}"):
-            return self.send(500)
+        if status := self.failure(f"/api/graphql after={variables['after']}"):
+            return self.send(status)
         mrs = json.loads((self.server.state / "mrs.json").read_text())
         start = int(variables["after"] or 0)
         nodes = [
@@ -97,20 +121,20 @@ class Handler(BaseHTTPRequestHandler):
         answer = {"data": {"project": {"mergeRequests": found}}}
         self.send(200, json.dumps(answer).encode())
 
-    def failed(self, line):
-        """Log the request, and return True if a fail file says it fails."""
+    def failure(self, line):
+        """Log the request, and return the status a fail file makes it fail with."""
         with open(self.server.state / "access.log", "a") as log:
             log.write(line + "\n")
         if (self.server.state / "fail").exists():
-            return True
+            return 404
         if (self.server.state / "fail-once").exists():
             (self.server.state / "fail-once").unlink()
-            return True
-        return False
+            return 500
+        return None
 
     def do_GET(self):
-        if self.failed(self.path):
-            return self.send(500)
+        if status := self.failure(self.path):
+            return self.send(status)
         url = urlsplit(self.path)
         query = parse_qs(url.query)
         if url.path.startswith(f"{PROJECT}/merge_requests/") and url.path.endswith(
@@ -118,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         ):
             iid = url.path.split("/")[-2]
             if (self.server.state / "changes" / f"{iid}.fail").exists():
-                return self.send(500)
+                return self.send(404)
             path = self.server.state / "changes" / f"{iid}.json"
             diffs = json.loads(path.read_text()) if path.exists() else []
             return self.send(200, json.dumps(page(diffs, query)).encode())

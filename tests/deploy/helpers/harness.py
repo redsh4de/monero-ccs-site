@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-REPO = Path("/w")
+REPO = Path(__file__).resolve().parents[3]
 DEPLOY = REPO / "deploy"
 CHECKS = DEPLOY / "checks.py"
 EXAMPLE = REPO / "example-data"
 TAIL = 40
+GIT_USER = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
 
 
 def run(
@@ -69,17 +70,6 @@ def fail(command: list[str], headline: str, stdout: str, stderr: str) -> None:
     )
 
 
-def lib_sh(
-    snippet: str,
-    *args: str | Path,
-    refusal: str | None = None,
-    env: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Run a shell snippet with lib.sh loaded, its arguments as $1, $2 and on."""
-    lib = f"set -eu; set -o pipefail; DEPLOY={DEPLOY}; . {DEPLOY}/lib.sh"
-    return run("sh", "-c", f"{lib}; {snippet}", "sh", *args, refusal=refusal, env=env)
-
-
 def stand_in(folder: Path, name: str, script: str) -> str:
     """Write a stand-in for a command into folder; return a PATH that finds it first."""
     folder.mkdir(exist_ok=True)
@@ -111,6 +101,5 @@ def bomb(repo: Path, base: str) -> str:
         entry = "040000 tree " + run(*git, "mktree", input=lines).stdout.strip()
     root = run(*git, "ls-tree", base).stdout + f"{entry}\tbomb\n"
     root = run(*git, "mktree", input=root).stdout.strip()
-    user = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-    commit = run(*git, *user, "commit-tree", root, "-p", base, "-m", "bomb")
+    commit = run(*git, *GIT_USER, "commit-tree", root, "-p", base, "-m", "bomb")
     return commit.stdout.strip()

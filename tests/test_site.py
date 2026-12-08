@@ -157,10 +157,15 @@ def test_what_a_proposal_says_and_the_sites_own_links_pass(tmp_path):
 @pytest.mark.parametrize(
     "page",
     [
-        '<div class="prose">BODY</div><a href="https://evil.example">x</a>',
-        '<div class="card prose"><a href="https://evil.example">x</a></div>BODY',
+        pytest.param(
+            '<div class="prose">BODY</div><a href="https://evil.example">x</a>',
+            id="after the text",
+        ),
+        pytest.param(
+            '<div class="card prose"><a href="https://evil.example">x</a></div>BODY',
+            id="before the text",
+        ),
     ],
-    ids=["after the text", "before the text"],
 )
 def test_a_link_outside_a_proposals_text_is_checked(tmp_path, page):
     with pytest.raises(Reject, match="links where it may not"):
@@ -198,19 +203,22 @@ def test_a_value_that_shows_an_unlisted_address_beside_a_listed_one_is_left_out(
     assert text == "<p></p>"
 
 
-def test_the_leave_out_reads_a_page_twice_at_most(monkeypatch):
-    """Each read finds the next value, as a chain of crafted titles would."""
+def test_a_second_find_leaves_out_every_value_that_may_go(monkeypatch):
+    """Leaving out one find joins its neighbours into another, as titles could."""
     reads = []
+    unlisted = safety.unlisted
 
-    def unlisted(text, listed, decodes=1):
-        reads.append(text)
-        start = text.find("v")
-        return [("v", start, start + 1)] if start >= 0 else []
+    def read(page, *args):
+        reads.append(page)
+        return unlisted(page, *args)
 
-    monkeypatch.setattr(render.safety, "unlisted", unlisted)
-    skeleton = "".join(f"<p>{render.HOLE}{i}.</p>" for i in range(10))
-    text, _ = render.kept(skeleton, ["v"] * 10, set())
-    assert len(reads) == 2 and "v" not in text
+    monkeypatch.setattr(safety, "unlisted", read)
+    holes = [f"{render.HOLE}{i}." for i in range(5)]
+    skeleton = f"<p>{''.join(holes[:4])}</p>\n<p>{holes[4]}</p>"
+    texts = ["1" * 50, "-" + "1" * 45, "1" * 45 + "-", "1" * 50, "an idea"]
+    text, _ = render.kept(skeleton, texts, set())
+    assert text == "<p></p>\n<p></p>"
+    assert len(reads) == 2
 
 
 def test_a_run_of_a_million_digits_is_read_in_little_memory():

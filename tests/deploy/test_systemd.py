@@ -10,14 +10,13 @@ from pathlib import Path
 
 import pytest
 
-from fake_server import FakeServer
 from fake_tor import serve_socks
 from fetching import Fetcher
-from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, push_key
+from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, proposal, push_key
 from monitoring import publish_merge_requests
 from harness import DEPLOY, TAIL, run
-from signing import place_keyrings, publish, write_list
-from web import A, B, C
+from signing import ADDRESS_LIST, make_etc, publish, write_list
+from web import CURL_HERE, A, B, C
 
 BOOTED = Path("/proc/1/comm").read_text() == "systemd\n"
 REASON = (
@@ -54,9 +53,8 @@ def start(unit: str) -> None:
 
 def get(path: str) -> tuple[int, str]:
     """Return the status and body of a page, as nginx serves it."""
-    resolve = "ccs.getmonero.org:443:127.0.0.1"
     url = f"https://ccs.getmonero.org/{path}"
-    out = run("curl", "-sk", "--resolve", resolve, "-w", "%{http_code}", url).stdout
+    out = run(*CURL_HERE, "-w", "%{http_code}", url).stdout
     return int(out[-3:]), out[:-3]
 
 
@@ -84,41 +82,24 @@ def text(path: str | Path) -> str:
 
 
 @pytest.fixture(scope="module")
-def gitlab(tmp_path_factory):
-    server = FakeServer(tmp_path_factory.mktemp("gitlab"))
-    yield server
-    server.stop()
-
-
-@pytest.fixture(scope="module")
-def machine(tmp_path_factory, keys, gitlab) -> None:
+def machine(tmp_path_factory, keys, host) -> None:
     """Set up both servers' outside world, nginx and ssh."""
     root = tmp_path_factory.mktemp("machine")
-    fetcher = Fetcher(root, gitlab)
-    publish_merge_requests(gitlab)
+    fetcher = Fetcher(root, host)
+    publish_merge_requests(host)
     shutil.copytree(fetcher.origin, ORIGIN)
     shutil.copytree(fetcher.work, CCS_BACK / "proposals")
     slugs = ["example-funding", "example-funded", "example-no-address"]
-    rows = [
-        {
-            "local-url": f"/proposals/{slug}.html",
-            "amount-funded": 1.5,
-            "contributions": 2,
-            "donate-address": address,
-        }
-        for slug, address in zip(slugs, [A, B, C])
-    ]
+    rows = [proposal(slug, address, 2, 1.5) for slug, address in zip(slugs, [A, B, C])]
     stages = [{"stage": "Funding Required", "proposals": rows}]
     (CCS_BACK / "proposals.json").write_text(json.dumps(stages))
     (CCS_BACK / "complete.json").write_text("[]")
 
-    publish(gitlab.state, 1, keys)
-    etc = Path("/etc/ccs")
-    etc.mkdir()
-    place_keyrings(etc, keys)
-    write_list(etc / "addresses.txt", [A, B, C], keys)
+    publish(host.state, 1, keys)
+    etc = make_etc(keys)
+    write_list(ADDRESS_LIST, [A, B, C], keys)
     config = (DEPLOY / "config.example").read_text()
-    config += f"RELEASES={gitlab.url}\nGITLAB_API={gitlab.api}\n"
+    config += f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()
@@ -128,12 +109,12 @@ def machine(tmp_path_factory, keys, gitlab) -> None:
 @pytest.fixture(scope="module")
 def installed(machine) -> None:
     """Install the backend, then the web server, as an operator does."""
-    run(DEPLOY / "install.sh", "backend", "site-v1", "127.0.0.1", CCS_BACK, timeout=300)
+    run(DEPLOY / "install.py", "backend", "site-v1", "127.0.0.1", CCS_BACK, timeout=300)
     Path("/etc/ssh/sshd_config.d/50-admin.conf").write_text(
         "PasswordAuthentication no\n"
     )
     web = ("web", "site-v1", "127.0.0.1", push_key())
-    run(LIB / "current/deploy/install.sh", *web, timeout=300)
+    run(LIB / "current/deploy/install.py", *web, timeout=300)
     # git refuses a local repository owned by another user; live uses https://
     run("chown", "-R", "ccs-fetch:", ORIGIN)
     # a rootless container sets up no systemd credentials, so bind the key in place

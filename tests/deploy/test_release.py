@@ -1,4 +1,4 @@
-"""release.sh: two identical builds, attestation, the review, and its refusals."""
+"""release.py: two identical builds, attestation, the review, and its refusals."""
 
 import hashlib
 import os
@@ -12,9 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from fake_server import FakeServer
-from harness import CHECKS, REPO, bomb, replaced, run, stand_in, tail
-from signing import RELEASE_SIGNERS, Keys, publish
+from harness import CHECKS, GIT_USER, REPO, bomb, replaced, run, stand_in, tail
+from signing import Keys, publish
 
 CAP_SYS_ADMIN = 21
 CAPABILITIES = re.search(
@@ -49,7 +48,7 @@ PACKAGE = (
 
 @dataclass
 class Build:
-    """One release.sh run of a tag, and the folder it writes, release-<tag>."""
+    """One release.py run of a tag, and the folder it writes, release-<tag>."""
 
     tag: str
     result: subprocess.CompletedProcess[str]
@@ -57,13 +56,13 @@ class Build:
 
     @property
     def review(self) -> str:
-        """Return what release.sh shows in less, from "Changes since" to its question."""
+        """Return what release.py shows in less, from "Changes since" to its question."""
         stdout = self.result.stdout
         return stdout[stdout.index("Changes since ") : stdout.rindex("Sign release-")]
 
     @property
     def said(self) -> str:
-        """Return the end of what release.sh said outside the review, on both streams."""
+        """Return the end of what release.py said outside the review, on both streams."""
         before, _, after = self.result.stdout.partition(self.review)
         return f"{tail(before + after)}\n{tail(self.result.stderr)}"
 
@@ -101,8 +100,8 @@ def release(
     answer: str = "n",
     refusal: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the worktree's release.sh, and answer its question."""
-    script = worktree / "deploy/signer/release.sh"
+    """Run the worktree's release.py, and answer its question."""
+    script = worktree / "deploy/signer/release.py"
     options = {"cwd": worktree, "env": env, "input": f"{answer}\n", "timeout": 600}
     return run(script, *args, refusal=refusal, **options)
 
@@ -128,7 +127,7 @@ def tree(repo: Path, root: Path) -> str:
 
 
 def attest(root: Path, tag: str, builder: str, sums: str, keys: Keys, signer: str):
-    """Write builder's attestation of sums under root, as release.sh writes one."""
+    """Write builder's attestation of sums under root, as release.py writes one."""
     folder = root / "attestations" / tag / builder
     folder.mkdir(parents=True)
     (folder / "SHA256SUMS").write_text(sums)
@@ -218,24 +217,11 @@ def homes(tmp_path_factory, keys) -> dict[str, Path]:
 
 
 @pytest.fixture(scope="module")
-def keyring(tmp_path_factory, keys) -> Path:
-    path = tmp_path_factory.mktemp("keyring") / "release-signers.gpg"
-    return keys.keyring(path, *RELEASE_SIGNERS)
-
-
-@pytest.fixture(scope="module")
-def host(tmp_path_factory):
-    server = FakeServer(tmp_path_factory.mktemp("host"))
-    yield server
-    server.stop()
-
-
-@pytest.fixture(scope="module")
-def env(tmp_path_factory, repo, host, keyring, homes) -> dict[str, str]:
-    """Return release.sh's environment, with no attestations, as signer-a."""
+def env(tmp_path_factory, repo, host, release_keyring, homes) -> dict[str, str]:
+    """Return release.py's environment, with no attestations, as signer-a."""
     return {
         "RELEASES": host.url,
-        "KEYRING": str(keyring),
+        "KEYRING": str(release_keyring),
         "ATTESTATIONS_REF": tree(repo, tmp_path_factory.mktemp("no-attestations")),
         "GNUPGHOME": str(homes["signer-a"]),
     }
@@ -256,7 +242,7 @@ def test_sha256sums_is_sha256sums_own_output(first):
 
 def test_the_first_release_is_reviewed_whole_against_nothing(first):
     assert first.review.startswith("Changes since nothing:\n")
-    assert "new/deploy/install.sh" in first.review
+    assert "new/deploy/install.py" in first.review
     assert "+lockfileVersion: " in first.review
 
 
@@ -295,7 +281,7 @@ def test_a_release_is_not_ready_until_two_release_signers_attest(first):
 def test_an_outsider_can_attest_but_does_not_count(first):
     attestation = first.out / "attestations/site-v1/carol/SHA256SUMS"
     assert attestation.read_text() == first.sums
-    assert "your key isn't in" in first.said, first.said
+    assert "your key isn't a current key in" in first.said, first.said
 
 
 @pytest.fixture(scope="module")
@@ -313,10 +299,16 @@ def bob(tmp_path_factory, repo, env, homes, keys, first) -> Build:
     return build(repo, folder, "site-v1", "bob", bob, answer="y")
 
 
-def test_a_yes_writes_an_attestation_that_verifies(bob, keyring):
+def test_a_yes_writes_an_attestation_that_verifies(bob, release_keyring):
     folder = bob.out / "attestations/site-v1/bob"
     assert (folder / "SHA256SUMS").read_text() == bob.sums
-    run("gpgv", "--keyring", keyring, folder / "SHA256SUMS.asc", folder / "SHA256SUMS")
+    run(
+        "gpgv",
+        "--keyring",
+        release_keyring,
+        folder / "SHA256SUMS.asc",
+        folder / "SHA256SUMS",
+    )
 
 
 def test_the_second_signer_sees_the_first_signers_attestation(bob):
@@ -327,9 +319,11 @@ def test_a_builder_sees_an_outsiders_attestation_too(bob):
     assert "The same bytes as carol." in bob.said, bob.said
 
 
-def test_two_release_signers_make_a_release_that_verifies(bob, keyring, tmp_path):
+def test_two_release_signers_make_a_release_that_verifies(
+    bob, release_keyring, tmp_path
+):
     assert "Create the GitHub release site-v1" in bob.said, bob.said
-    run(CHECKS, "release", bob.out, keyring, "1", tmp_path / "files")
+    run(CHECKS, "release", bob.out, release_keyring, "1", tmp_path / "files")
 
 
 def test_two_builds_of_a_tag_give_the_same_sha256sums(bob, first):
@@ -362,7 +356,7 @@ def test_no_attestation_without_a_yes(second):
 
 def test_the_review_shows_only_what_changed_since_the_release_before(second):
     assert second.review.startswith("Changes since site-v1:\n")
-    assert "new/deploy/install.sh" not in second.review
+    assert "new/deploy/install.py" not in second.review
 
 
 def test_a_changed_page_shows_in_the_review(second):
@@ -374,8 +368,8 @@ def test_a_planted_css_rule_shows_word_by_word(second):
 
 
 def test_a_brace_or_semicolon_that_moved_shows(tmp_path):
-    script = (REPO / "deploy/signer/release.sh").read_text()
-    words = re.search(r"--word-diff-regex='[^']+'", script)[0].replace("'", "")
+    script = (REPO / "deploy/signer/release.py").read_text()
+    words = re.search(r'"(--word-diff-regex=[^"]+)"', script)[1]
     old, new = tmp_path / "old.css", tmp_path / "new.css"
     old.write_text("a{b:c}d{e:f}")
     new.write_text("a{b:c;d{e:f}}")
@@ -558,13 +552,16 @@ def copies(size: int, count: int) -> Callable[[Path], None]:
 @pytest.mark.parametrize(
     "plant, refusal",
     [
-        (submodule, "more than plain files"),
-        (attributes, "more than plain files"),
-        (odd_name, "more than plain files"),
-        (copies(10**6, 101), "holds more than 10000 entries or 100000000 bytes"),
-        (tarball, "is not YAML as pnpm writes it"),
+        pytest.param(submodule, "more than plain files", id="submodule"),
+        pytest.param(attributes, "more than plain files", id="attributes"),
+        pytest.param(odd_name, "more than plain files", id="odd name"),
+        pytest.param(
+            copies(10**6, 101),
+            "holds more than 10000 entries or 100000000 bytes",
+            id="big",
+        ),
+        pytest.param(tarball, "is not YAML as pnpm writes it", id="tarball"),
     ],
-    ids=["submodule", "attributes", "odd name", "big", "tarball"],
 )
 def test_a_tag_holding_what_a_release_may_not_is_refused(
     tmp_path, repo, env, plant, refusal
@@ -573,8 +570,7 @@ def test_a_tag_holding_what_a_release_may_not_is_refused(
     run("git", "clone", "-q", "--no-hardlinks", repo, hostile)
     run("git", "-C", hostile, "checkout", "-q", "--detach", "site-v1")
     plant(hostile)
-    user = ["-c", "user.name=t", "-c", "user.email=t@example.org"]
-    run("git", "-C", hostile, *user, "commit", "-q", "-m", "hostile")
+    run("git", "-C", hostile, *GIT_USER, "commit", "-q", "-m", "hostile")
     run("git", "-C", hostile, "tag", "-f", "site-v1")
     refused = release(hostile, "site-v1", "tester", env=env, refusal=refusal)
     assert "\x1b" not in refused.stderr
@@ -642,9 +638,9 @@ def test_a_tampered_release_before_stops_the_build(
         pytest.param(("site-v1",), id="no builder name"),
     ],
 )
-def test_release_sh_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
+def test_release_py_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
     worktree = checkout(repo, "site-v1", tmp_path)
-    release(worktree, *args, env=env, refusal="usage: release.sh")
+    release(worktree, *args, env=env, refusal="usage: release.py")
 
 
 def test_a_tar_that_is_not_gnu_tar_stops_it(tmp_path, repo, env):
@@ -668,7 +664,7 @@ def test_release_1_runs_only_from_a_checkout_of_its_tag(tmp_path, repo, env, nam
 
 def test_older_scripts_hand_over_to_the_release_befores(tmp_path, repo, env, published):
     worktree = checkout(repo, "site-v5", tmp_path)
-    script = worktree / "deploy/signer/release.sh"
+    script = worktree / "deploy/signer/release.py"
     script.write_text(replaced(script.read_text(), "the packageManager", "older"))
     refusal = "the packageManager of site-v5"
     refused = release(worktree, "site-v5", "tester", env=env, refusal=refusal)

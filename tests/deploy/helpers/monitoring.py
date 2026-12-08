@@ -13,12 +13,11 @@ from urllib.parse import unquote, urlsplit
 from fake_server import FakeServer
 from fetching import Fetcher
 from harness import EXAMPLE, replaced, run
-from signing import Keys, place_keyrings, publish, write_list
+from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
 from web import A, B, as_pushed
 
-ETC = Path("/etc/ccs")
 VALUES = Path("/var/lib/ccs-backend/values")
-# monitor.sh's list_always, without the QR codes
+# monitor.py's ALWAYS
 ALWAYS = """index.html ideas/index.html funding-required/index.html
     work-in-progress/index.html completed-proposals/index.html donate/index.html
     index.php/projects feed.xml""".split()
@@ -88,9 +87,8 @@ class Monitored:
         built.publish_release(keys)
 
         shutil.rmtree(ETC, ignore_errors=True)
-        ETC.mkdir()
-        place_keyrings(ETC, keys)
-        write_list(ETC / "addresses.txt", [A, B], keys)
+        make_etc(keys)
+        write_list(ADDRESS_LIST, [A, B], keys)
         shutil.copytree(ETC, root / "etc")
         # as live, every proposal that takes donations has a listed address
         values = replaced(
@@ -105,7 +103,7 @@ class Monitored:
 
         fetcher.fetch()
         env = {"CCS_DIR": str(fetcher.ccs), "SITE": site_server.url}
-        run(built.release(1) / "deploy/web/update.sh", env=env)
+        run(built.release(1) / "deploy/web/update.py", env=env)
         shutil.copytree((fetcher.ccs / "current").resolve(), built.site)
         site_server.serve(built.site)
         built.monitor()
@@ -135,7 +133,7 @@ class Monitored:
         return self.root / "lib/releases" / str(version)
 
     def monitor(self, release: int = 1, refusal: str | None = None, **env: str):
-        script = self.release(release) / "deploy/backend/monitor.sh"
+        script = self.release(release) / "deploy/backend/monitor.py"
         return run(script, refusal=refusal, env={**self.env, **env})
 
     def failures(self) -> list[str]:
