@@ -213,10 +213,14 @@ def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
 def test_a_gitlab_slower_than_the_steps_limit_fails_the_fetch(
     fetched, tmp_path, command, slow
 ):
-    """A stand-in cuts each limit to 1 s, and logs the real ones."""
+    """A stand-in cuts each limit to 1 s, and logs the real ones.
+
+    A new commit makes the run take every step.
+    """
     limits = tmp_path / "limits"
     short = f'#!/bin/sh\necho "$1" >>{limits}\nshift\nexec /usr/bin/timeout 1 "$@"\n'
     stand_in(tmp_path / "bin", "timeout", short)
+    fetched.commit("new-one.md")
     fetched.values(32)
     script = f'case "$*" in {slow}) sleep 60 ;; esac\nexec /usr/bin/{command} "$@"\n'
     path = stand_in(tmp_path / "bin", command, f"#!/bin/sh\n{script}")

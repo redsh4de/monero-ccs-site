@@ -20,4 +20,4 @@ RuntimeDirectory=ccs-fetch
 RuntimeDirectoryPreserve=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 MemoryMax=512M
-TimeoutStartSec=900
+TimeoutStartSec=1200
