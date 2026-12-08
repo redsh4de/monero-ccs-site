@@ -100,6 +100,15 @@ def test_a_new_gitlab_line_calls_the_api_and_reuses_cached_diffs(fetched):
     assert fetched.server.calls("merge_requests/3/diffs") == 1
 
 
+def test_a_push_with_a_byte_that_isnt_utf_8_still_calls_the_api(fetched):
+    before = requests(fetched)
+    fetched.values(2)
+    with open(fetched.ccs / "in/values", "ab") as push:
+        push.write(b"\xff\n")
+    fetched.fetch()
+    assert requests(fetched) > before
+
+
 def test_fetch_follows_a_new_commit_and_a_force_push(fetched):
     fetched.commit("new-one.md")
     fetched.values(3)

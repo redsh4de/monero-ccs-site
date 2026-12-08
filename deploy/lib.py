@@ -109,9 +109,12 @@ def accepts(*arguments: object, **options) -> bool:
 
 
 def read(path: Path) -> str:
-    """Return a small state file's text without its last newline, or "" without one."""
+    """Return a small file's text without its last newline, or "" without one.
+
+    A byte that isn't UTF-8 reads as U+FFFD, so an unchecked file can't crash a reader.
+    """
     try:
-        return path.read_text().removesuffix("\n")
+        return path.read_text(errors="replace").removesuffix("\n")
     except OSError:
         return ""
 
