@@ -164,3 +164,7 @@ def render(markdown: str) -> str:
     if status in (OVER, -signal.SIGKILL):
         return TOO_LONG
     raise RuntimeError(f"a body's render ended with status {status}")
+
+
+# rendered once in the parent, so each child inherits what the first parse builds
+rendered("www.example.com 4" + "1" * 94)
