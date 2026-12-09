@@ -91,7 +91,7 @@ def read_addresses(path: Path) -> tuple[str, dict[str, str]]:
     return general_fund, qr_codes
 
 
-def read_pairs(path: Path) -> Iterator[tuple[str, str]]:
+def read_merged(path: Path) -> Iterator[tuple[str, str]]:
     """Yield the number and file name from each line of merged.tsv."""
     for line in read_text(path).splitlines():
         number, _, name = line.partition("\t")
@@ -136,7 +136,7 @@ def read(folder: Path) -> Inputs:
         },
         wallets=read_wallets(folder / "values"),
         merged={
-            name: number for number, name in read_pairs(folder / "mr" / "merged.tsv")
+            name: number for number, name in read_merged(folder / "mr" / "merged.tsv")
         },
         merge_requests=read_merge_requests(folder / "mr"),
         general_fund=general_fund,

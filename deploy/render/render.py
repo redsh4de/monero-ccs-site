@@ -126,7 +126,7 @@ class Render:
 
     # so Jinja calls this as it renders, for constants too
     @jinja2.pass_eval_context
-    def printable(self, _: object, value: object) -> object:
+    def hole_for(self, _: object, value: object) -> object:
         """Return a hole for what a template prints, or stop on anything else."""
         # an object's text holds its place in memory, so two renders would differ
         if not isinstance(value, (str, int, float, jinja2.Undefined)):
@@ -348,7 +348,7 @@ def main() -> None:
     site = content.build(given)
     run = Render(set(given.qr_codes))
     names = ["home", "proposal", "donate", *site.stage_pages]
-    pages = templates(template_dir, names, run.printable)
+    pages = templates(template_dir, names, run.hole_for)
     used = write_proposals(run, pages["proposal"], site.proposals, out, cache)
     write_lists(run, pages, site, out)
     proposals = site.in_stage("funding-required")

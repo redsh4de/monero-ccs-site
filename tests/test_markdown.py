@@ -152,7 +152,7 @@ def test_a_body_that_takes_too_long_shows_a_notice(monkeypatch):
 
 def test_a_body_the_parser_fails_on_shows_a_notice(monkeypatch):
     """As ^[[^1]]\n[^1]:[^1] fails the footnote plugin: one proposal never stops all."""
-    monkeypatch.setattr(bodies, "rendered", lambda markdown: 1 / 0)
+    monkeypatch.setattr(bodies, "to_html", lambda markdown: 1 / 0)
     assert bodies.render("x") == bodies.TOO_LONG
 
 

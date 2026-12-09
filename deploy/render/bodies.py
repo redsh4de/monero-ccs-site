@@ -113,7 +113,7 @@ def narrow(tokens: list[Token]) -> None:
             token.attrs["class"] = f"align-{align}"
 
 
-def rendered(markdown: str) -> str:
+def to_html(markdown: str) -> str:
     tokens = MARKDOWN.parse(markdown)
     narrow(tokens)
     page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
@@ -143,7 +143,7 @@ def render(markdown: str) -> str:
             resource.setrlimit(resource.RLIMIT_CPU, (BODY_SECONDS,) * 2)
             # from here a failure is the body's, a parser bug it trips included
             status = OVER
-            page = rendered(markdown)
+            page = to_html(markdown)
             if len(page) <= PAGE_CAP:
                 with open(write, "wb") as pipe:
                     pipe.write(page.encode())
@@ -166,4 +166,4 @@ def render(markdown: str) -> str:
 
 
 # rendered once in the parent, so each child inherits what the first parse builds
-rendered("www.example.com 4" + "1" * 94)
+to_html("www.example.com 4" + "1" * 94)
