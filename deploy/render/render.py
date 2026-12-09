@@ -32,6 +32,7 @@ import linkify_it  # type: ignore[import-untyped]
 import markdown_it
 import mdit_py_plugins
 import mdurl
+import uc_micro  # type: ignore[import-untyped]
 from markupsafe import Markup
 
 # python3 -I leaves this folder off the import path
@@ -72,7 +73,17 @@ def source_hash(*modules: ModuleType) -> bytes:
     return digest.digest()
 
 
-BODY_CODE = source_hash(bodies, safety, markdown_it, mdit_py_plugins, linkify_it, mdurl)
+BODY_MODULES = (
+    bodies,
+    safety,
+    markdown_it,
+    mdit_py_plugins,
+    linkify_it,
+    mdurl,
+    uc_micro,
+)
+# and Python's version, for the standard library's entities and Unicode tables
+BODY_CODE = sys.version.encode() + source_hash(*BODY_MODULES)
 
 
 def check_template(template: nodes.Template, name: str) -> None:
@@ -168,7 +179,6 @@ def body_html(markdown: str, cache: Path | None, used: set[str]) -> str:
         return path.read_bytes().decode()
     html = bodies.render(markdown)
     # synced, then renamed, as a later render trusts the name
-    cache.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".tmp"), "w", encoding="utf-8") as file:
         file.write(html)
         os.fsync(file.fileno())
@@ -327,6 +337,8 @@ def main() -> None:
         sys.exit(__doc__)
     in_dir, template_dir, out = (Path(arg) for arg in sys.argv[1:4])
     cache = Path(sys.argv[4]) if len(sys.argv) == 5 else None
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
 
     given = inputs.read(in_dir)
     site = content.build(given)

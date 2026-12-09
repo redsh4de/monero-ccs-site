@@ -113,9 +113,13 @@ def clean(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    """Clean the text, and replace it with REMOVED if it shows an address."""
+    """Clean the text, and replace it with REMOVED if it shows an address.
+
+    It is read both as is and decoded, as the projects JSON escapes it once more.
+    """
     text = clean(text)
-    return REMOVED if any(unlisted(text, set())) else text
+    shows = any(unlisted(text, set(), 0)) or any(unlisted(text, set()))
+    return REMOVED if shows else text
 
 
 def php_escape(text: str) -> str:

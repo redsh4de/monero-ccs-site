@@ -4,6 +4,8 @@ import html
 import os
 import re
 import resource
+import signal
+import traceback
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -13,6 +15,7 @@ from safety import REMOVED, unlisted
 
 TAGS = "details|summary|sup"
 ESCAPED_TAG = re.compile(rf"&lt;(/?({TAGS}))&gt;")
+ALLOWED_TAG = re.compile(rf"</?({TAGS})>")
 ALLOWED_SCHEMES = ("http", "https", "mailto")
 SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.I)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -26,6 +29,9 @@ PAGE_CAP = 3 * BODY_CAP
 BODY_MEMORY = 300_000_000
 BODY_SECONDS = 10
 TOO_LONG = "<p>This proposal's text is too long to show here.</p>\n"
+# how a child ends when its body fails: this status for memory, PAGE_CAP or an
+# error, SIGKILL for CPU
+OVER = 3
 
 
 def safe_target(url: str) -> bool:
@@ -49,7 +55,10 @@ def allow_tags(raw: str) -> str:
 def image_as_link(image: Token, inside_link: bool) -> list[Token]:
     """Turn an image into a link to it, or just its text inside another link."""
     src = image.attrs["src"]
-    text = Token("text", "", 0, content=f"Image: {image.content or src}")
+    # its text as parsed: its source still holds escapes, entities and markup
+    parts = image.children or []
+    alt = "".join("\n" if p.type.endswith("break") else p.content for p in parts)
+    text = Token("text", "", 0, content=f"Image: {alt or src}")
     if inside_link:
         return [text]
     return [
@@ -72,8 +81,9 @@ def narrow_inline(token: Token) -> None:
             child.attrs.pop("title", None)
         elif child.type == "link_close":
             links -= 1
-        elif child.type == "html_inline":
-            child.content = allow_tags(child.content)
+        elif child.type == "html_inline" and not ALLOWED_TAG.fullmatch(child.content):
+            # shown as text, so the check below reads it
+            child = Token("text", "", 0, content=COMMENT.sub("", child.content))
         children.append(child)
     # Check the text as shown: markup and the allowed tags add no characters.
     shown = "".join(child.content for child in children if child.type != "html_inline")
@@ -116,25 +126,41 @@ def rendered(markdown: str) -> str:
 
 
 def render(markdown: str) -> str:
-    """Return the body as HTML, made in a child held to its own limits, or TOO_LONG."""
+    """Return the body as HTML, made in a child held to its own limits, or TOO_LONG.
+
+    A child that cannot set its limits raises: shown as too long, every body would
+    stay cached that way.
+    """
     if len(markdown) > BODY_CAP:
         return TOO_LONG
     read, write = os.pipe()
     child = os.fork()
     if child == 0:
+        status = 1
         try:
             with open("/proc/self/statm", encoding="ascii") as file:
                 held = int(file.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
             resource.setrlimit(resource.RLIMIT_AS, (held + BODY_MEMORY,) * 2)
             resource.setrlimit(resource.RLIMIT_CPU, (BODY_SECONDS,) * 2)
+            # from here a failure is the body's, a parser bug it trips included
+            status = OVER
             page = rendered(markdown)
             if len(page) <= PAGE_CAP:
                 with open(write, "wb") as pipe:
                     pipe.write(page.encode())
-                os._exit(0)
+                status = 0
+        except MemoryError:
+            pass
+        except BaseException:
+            traceback.print_exc()
         finally:
-            os._exit(1)
+            os._exit(status)
     os.close(write)
     with open(read, "rb") as pipe:
         data = pipe.read()
-    return data.decode() if os.waitpid(child, 0)[1] == 0 else TOO_LONG
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    if status == 0:
+        return data.decode()
+    if status in (OVER, -signal.SIGKILL):
+        return TOO_LONG
+    raise RuntimeError(f"a body's render ended with status {status}")

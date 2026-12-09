@@ -47,6 +47,56 @@ def test_a_change_to_safety_py_starts_the_body_cache_afresh(tmp_path):
     run("diff", "-r", tmp_path / "cached", tmp_path / "fresh")
 
 
+def test_a_body_that_fails_to_render_stops_the_render(tmp_path):
+    """As a limit the child cannot set: shown as too long, it would stay cached."""
+    script = shutil.copytree(
+        DEPLOY / "render", tmp_path / "render", ignore=shutil.ignore_patterns("*.pyc")
+    )
+    bodies = script / "bodies.py"
+    bodies.write_text(
+        replaced(bodies.read_text(), "BODY_MEMORY = 300_000_000", "BODY_MEMORY = 2**64")
+    )
+    out, cache = tmp_path / "out", tmp_path / "cache"
+    render(EXAMPLE, out, cache, script=script / "render.py", refusal="OverflowError")
+
+
+# prints each library a body loads that the body cache's key leaves out
+UNKEYED = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import bodies
+loaded = {
+    name.split(".")[0]
+    for name, module in sys.modules.items()
+    if "-packages" in str(getattr(module, "__file__", ""))
+}
+import render
+print(*sorted(loaded - {module.__name__ for module in render.BODY_MODULES}))
+"""
+
+
+def test_the_body_cache_is_keyed_on_every_library_a_body_loads():
+    """A patched library can change a body, so it must start the cache afresh."""
+    unkeyed = run(*lib.RENDER_PYTHON, "-c", UNKEYED, DEPLOY / "render").stdout
+    assert unkeyed == "\n"
+
+
+KEY = """
+import sys
+sys.path.insert(0, sys.argv[1])
+sys.version += sys.argv[2]
+import render
+print(render.BODY_CODE.hex())
+"""
+
+
+def test_the_body_cache_is_keyed_on_pythons_version():
+    """Its standard library decodes a body's entities and classes its characters."""
+    command = [*lib.RENDER_PYTHON, "-c", KEY, DEPLOY / "render"]
+    keys = {run(*command, patch).stdout for patch in ("", " patched")}
+    assert len(keys) == 2
+
+
 def refused(tmp_path, planted, refusal):
     """Render with planted in place of the proposal's title, which must fail."""
     templates = shutil.copytree(TEMPLATES, tmp_path / "templates")
@@ -144,6 +194,27 @@ def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(
     checked(inputs, tmp_path / "out")
 
 
+# a valid address, its every t written as &lt;, so neither side of one is a run.
+# The projects JSON escapes it to &amp;lt;, which checks.py decodes once to &lt;,
+# whose t completes the address.
+ADDRESS_AS_ENTITY = (
+    "43ueUhkcCAi4rmtBLuuenfjSouoZBntz9aKFP3B7r9Xz29GR2KpLPCt85TXi6pyXaRdSiKVPe6"
+    "dyLHeKfpszJiPXUG4EaWj"
+).replace("t", "&lt;")
+
+
+@pytest.mark.parametrize("field", ["title", "author", "date"])
+def test_a_proposal_cannot_show_an_address_in_the_projects_json(
+    inputs, tmp_path, field
+):
+    proposal = inputs / "proposals/example-funding.md"
+    text = re.sub(
+        f"(?m)^{field}: .*$", f"{field}: '{ADDRESS_AS_ENTITY}'", proposal.read_text()
+    )
+    proposal.write_text(text)
+    checked(inputs, tmp_path / "out")
+
+
 def test_a_proposal_named_to_end_an_address_with_its_page_is_left_out(inputs, tmp_path):
     """The h of .html ends it."""
     name = f"{ADDRESS_ENDING_IN_H[:47]}-{ADDRESS_ENDING_IN_H[47:94]}"
@@ -201,12 +272,37 @@ def test_a_cached_body_renders_as_a_fresh_one(inputs, tmp_path):
     assert b"\r" in fresh and (tmp_path / "cached" / page).read_bytes() == fresh
 
 
+def test_a_cache_folder_not_made_yet_is_made_with_no_proposals(inputs, tmp_path):
+    shutil.rmtree(inputs / "proposals")
+    (inputs / "proposals").mkdir()
+    render(inputs, tmp_path / "out", tmp_path / "cache")
+
+
 def test_a_proposal_whose_name_does_not_print_is_left_out(inputs, tmp_path):
     """A newline in it would split it in two in the monitor's list of pages."""
     proposals = inputs / "proposals"
     shutil.copy(proposals / "example-funding.md", proposals / "two\nlines.md")
     out = checked(inputs, tmp_path / "out")
     assert not list((out / "proposals").glob("two*"))
+
+
+@pytest.mark.parametrize(
+    "path, text, refusal",
+    [
+        pytest.param("mr/open.json", "{}", "open.json: not a list", id="an object"),
+        pytest.param("mr/open.json", "[1]", "open.json: not a list", id="a number"),
+        pytest.param(
+            "values",
+            "proposal example-funding raised=1 contributions=1\n",
+            "KeyError: 'address'",
+            id="a value without its address",
+        ),
+    ],
+)
+def test_a_malformed_input_stops_the_render(inputs, tmp_path, path, text, refusal):
+    """Its writers write nothing else, so it is corrupt, not empty."""
+    (inputs / path).write_text(text)
+    render(inputs, tmp_path / "out", refusal=refusal)
 
 
 @pytest.mark.parametrize(

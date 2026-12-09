@@ -55,14 +55,18 @@ def proposal_files(folder: Path) -> list[Path]:
 
 
 def read_wallets(path: Path) -> dict[str, Wallet]:
-    """Read the values file's proposal lines."""
+    """Read the values file's proposal lines, each field by its name."""
     wallets = {}
     for line in read_text(path).splitlines():
-        parts = line.split(" ")
-        if len(parts) == 5 and parts[0] == "proposal":
-            raised, contributions, address = (p.partition("=")[2] for p in parts[2:])
-            wallets[parts[1]] = Wallet(
-                raised, contributions, address if is_address(address) else ""
+        kind, _, rest = line.partition(" ")
+        if kind == "proposal":
+            name, *pairs = rest.split(" ")
+            fields = dict(pair.split("=", 1) for pair in pairs)
+            address = fields["address"]
+            wallets[name] = Wallet(
+                fields["raised"],
+                fields["contributions"],
+                address if is_address(address) else "",
             )
     return wallets
 
@@ -92,13 +96,12 @@ def read_pairs(path: Path) -> Iterator[tuple[str, str]]:
 def read_merge_requests(folder: Path) -> list[dict]:
     """Return what the render reads of each open merge request, in GitLab's order."""
     entries = json.loads(read_text(folder / "open.json"))
-    if not isinstance(entries, list):
-        return []
+    # mrs.py writes nothing else, so anything else is corrupt, not no ideas
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError("open.json: not a list of merge requests")
     mrs = []
     # anyone can open a merge request, so its text is redacted
     for mr in entries:
-        if not isinstance(mr, dict):
-            continue
         adds = mr.get("adds")
         name = str(adds[0]) if isinstance(adds, list) and len(adds) == 1 else ""
         name = redact(name)
