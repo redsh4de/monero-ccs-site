@@ -20,7 +20,7 @@ from pathlib import Path
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
-from guards.common import signers  # noqa: E402
+from guards.keys import signers  # noqa: E402
 from guards.release import release_name, tag_for, version_of  # noqa: E402
 
 # the signer's environment must change neither the build nor the review

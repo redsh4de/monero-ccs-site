@@ -6,6 +6,8 @@ from collections.abc import Iterator
 from guards.common import Reject, lines, read_capped
 
 
+LOCKFILE_CAP = 10_000_000
+
 # the sections, and each entry's fields, that pnpm writes in a lockfile
 LOCK_SECTIONS = set(
     "lockfileVersion settings overrides importers packages snapshots"
@@ -114,7 +116,7 @@ def check_lockfile(path: str) -> None:
     pnpm's supply-chain policies judge a package only by its name and version.
     The file is read only as the YAML pnpm writes, so no parser reads it otherwise.
     """
-    rows = lines(read_capped(path, 10_000_000, "lockfile"), "lockfile")
+    rows = lines(read_capped(path, LOCKFILE_CAP, "lockfile"), "lockfile")
     for document in lock_documents(rows):
         stray = next(lock_strays(as_map(lock_tree(document))), None)
         if stray is not None:

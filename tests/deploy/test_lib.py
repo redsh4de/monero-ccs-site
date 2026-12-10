@@ -250,7 +250,7 @@ def test_an_unsigned_list_counts_as_empty(etc_ccs, tmp_path):
 
 def test_render_values_writes_only_the_renders_inputs(tmp_path):
     values, inputs, verified = tmp_path / "values", tmp_path / "in", tmp_path / "list"
-    values.write_text("updated 1\n")
+    values.write_text("updated 1000000000\n")
     inputs.mkdir()
     verified.write_text("")
     lib.render_values(values, inputs, verified)

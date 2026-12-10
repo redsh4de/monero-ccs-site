@@ -6,15 +6,9 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from guards.common import (
-    BINARY_SUFFIXES,
-    LIST_CAP,
-    Reject,
-    lines,
-    loose_ampersand,
-    read_capped,
-    read_hosts,
-)
+from guards.common import JSON_ERRORS, Reject
+from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
+from guards.values import read_list
 from safety import BIDI_CONTROLS, unlisted
 
 
@@ -116,10 +110,9 @@ def check_tag_links(
 
 
 def check_site(site: str, list_path: str, hosts_path: str) -> None:
-    """Refuse a rendered site that holds an address the signed list lacks."""
+    """Refuse a rendered site with an unlisted address, odd markup or a stray link."""
     allowed = read_hosts(hosts_path)
-    rows = lines(read_capped(list_path, LIST_CAP, "address list"), "address list")
-    listed = {row.removeprefix("general-fund ").split(" ")[0] for row in rows}
+    listed = {row["address"] for row in read_list(list_path)}
     spans_file = Path(f"{Path(site)}.spans")
     spans = json.loads(spans_file.read_text()) if spans_file.exists() else {}
     bodies = {page: range(*span) for page, span in spans.items()}
@@ -152,7 +145,7 @@ def check_page(
     if JSON_SERVED.fullmatch(name):
         try:
             texts = list(json_texts(json.loads(page)))
-        except (ValueError, RecursionError):
+        except JSON_ERRORS:
             raise Reject(f"site: {name} isn't JSON") from None
         text = "".join(texts)
     if text.translate(BIDI_CONTROLS) != text:

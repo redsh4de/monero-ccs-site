@@ -92,10 +92,11 @@ goes out once two release signers have attested the same bytes.
    ```sh
    scripts="deploy/signer/release.py deploy/modules.py deploy/lib.py deploy/alerts.py
      deploy/gittree.py deploy/checks.py
-     deploy/guards/__init__.py deploy/guards/common.py deploy/guards/style.py
-     deploy/guards/values.py deploy/guards/snapshot.py deploy/guards/build.py
-     deploy/guards/lockfile.py deploy/guards/site.py deploy/guards/keys.py
-     deploy/guards/release.py deploy/render/safety.py deploy/render/qr.py"
+     deploy/guards/__init__.py deploy/guards/common.py deploy/guards/markup.py
+     deploy/guards/style.py deploy/guards/values.py deploy/guards/snapshot.py
+     deploy/guards/build.py deploy/guards/lockfile.py deploy/guards/site.py
+     deploy/guards/keys.py deploy/guards/release.py deploy/render/safety.py
+     deploy/render/qr.py"
    cat -v $scripts | less
    ```
 

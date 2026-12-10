@@ -5,7 +5,8 @@ import os
 import re
 import tarfile
 
-from guards.common import Reject, lines, read_capped, signers
+from guards.common import Reject, lines, read_capped
+from guards.keys import signers
 
 SUMS_CAP = 10_000
 TAR_CAP = 200_000_000

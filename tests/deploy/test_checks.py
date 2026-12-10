@@ -864,14 +864,12 @@ def test_values_leaves_an_unlisted_address_for_apply(applied, verified_list, tmp
     assert values(path, applied, verified_list).stdout == path.read_text()
 
 
-def test_a_tab_cannot_hide_an_address_from_apply(verified_list, tmp_path):
+def test_apply_refuses_a_line_values_never_prints(verified_list, tmp_path):
     path = tmp_path / "values"
     path.write_text(
         f"proposal x raised=1\tcontributions=2 address={UNLISTED}\nupdated {PUSHED}\n"
     )
-    assert run(CHECKS, "apply", path, verified_list).stdout == (
-        f"proposal x raised=1\tcontributions=2 address=-\nupdated {PUSHED}\n"
-    )
+    run(CHECKS, "apply", path, verified_list, refusal="values: a line doesn't match")
 
 
 def test_a_values_file_renamed_in_during_the_check_never_leaks(verified_list, tmp_path):
@@ -1009,3 +1007,10 @@ def test_a_push_its_pins_take_over_the_cap_is_refused(applied, verified_list, tm
     assert path.stat().st_size <= 1_000_000
     refusal = "values: over 1,000,000 bytes with their pins"
     run(CHECKS, "values", path, applied, verified_list, refusal=refusal)
+
+
+def test_a_list_row_it_doesnt_match_is_refused(applied, tmp_path):
+    malformed = tmp_path / "malformed-list"
+    malformed.write_text(f"{A1}\n{FUND}\n")
+    path = values_file(tmp_path, *GOOD)
+    values(path, applied, malformed, refusal="address list: malformed")

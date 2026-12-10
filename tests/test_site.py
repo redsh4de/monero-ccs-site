@@ -46,7 +46,7 @@ def site(tmp_path, page, body=""):
     span = [len(before), len(before) + len(body)]
     (tmp_path / "site.spans").write_text(json.dumps({name: span}))
     signed, hosts = tmp_path / "addresses", tmp_path / "hosts"
-    signed.write_text(f"{LISTED}\ngeneral-fund {LISTED}\n")
+    signed.write_text(f"{LISTED} AAAA\ngeneral-fund {LISTED} AAAA\n")
     hosts.write_text("getmonero.org\n")
     return folder, signed, hosts
 
