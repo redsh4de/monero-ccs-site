@@ -6,6 +6,8 @@ from collections.abc import Iterator
 from guards.common import Reject, lines, read_capped
 
 
+LOCKFILE_CAP = 10_000_000
+
 # the sections, and each entry's fields, that pnpm writes in a lockfile
 LOCK_SECTIONS = set(
     "lockfileVersion settings overrides importers packages snapshots"
@@ -23,7 +25,7 @@ LOCK_FIELDS = {
 SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 PACKAGE = rf"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@{SEMVER}"
 PEERS = r"(?:\(.*\))?"
-LOCK_ROW = re.compile(r"( *)(?:- (.+)|('[^']*'|[^']+?):(?: (.+))?)")
+LOCK_ROW = re.compile(r"( *+)(?:- (.+)|('[^']*'|[^']+?):(?: (.+))?)")
 
 
 def lock_scalar(text: str, flow: bool = False) -> str:
@@ -75,7 +77,12 @@ def lock_block(rows: list, start: int, indent: int) -> tuple[object, int]:
 
 
 def as_map(value: object) -> dict:
-    return value if isinstance(value, dict) else {}
+    """Return a map, or {} for no value; refuse a list or a scalar."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise Reject(f"lockfile: {str(value)[:80]} stands where pnpm writes a map")
+    return value
 
 
 def lock_strays(tree: dict) -> Iterator[str]:
@@ -109,7 +116,7 @@ def check_lockfile(path: str) -> None:
     pnpm's supply-chain policies judge a package only by its name and version.
     The file is read only as the YAML pnpm writes, so no parser reads it otherwise.
     """
-    rows = lines(read_capped(path, 10_000_000, "lockfile"), "lockfile")
+    rows = lines(read_capped(path, LOCKFILE_CAP, "lockfile"), "lockfile")
     for document in lock_documents(rows):
         stray = next(lock_strays(as_map(lock_tree(document))), None)
         if stray is not None:
@@ -155,4 +162,6 @@ def lock_tree(document: list) -> object:
             raise ValueError(document[end][0])
     except ValueError as error:
         raise Reject(f"lockfile: row {error} is not YAML as pnpm writes it") from None
+    except RecursionError:
+        raise Reject("lockfile: nested deeper than pnpm writes") from None
     return tree

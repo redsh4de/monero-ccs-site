@@ -72,7 +72,7 @@ updated 1762600000
 The web server pins each donation address to the first proposal that shows it:
 
 - No other proposal can show a pinned address.
-- A pinned proposal cannot change to a different address from the list.
+- A pinned proposal cannot change to a listed address it is not pinned to.
 
 `checks.py values` refuses a push that breaks a pin. The site then keeps its last good
 values.

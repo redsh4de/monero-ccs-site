@@ -7,21 +7,26 @@ from collections import Counter
 
 import qr
 import safety
-from guards.common import LIST_CAP, Reject, lines, read_capped, signers
+from guards.common import LIST_CAP, Reject, lines, read_capped
+from guards.keys import signers
 
 
 VALUES_CAP = 1_000_000
+AHEAD = 300  # seconds a push's time may run ahead of this clock
 
 ADDRESS = safety.ADDRESS.pattern
 NAME = r"[A-Za-z0-9._~%-]{1,750}"
 VALUE = re.compile(
-    rf"proposal {NAME} raised=[0-9]{{1,12}}(\.[0-9]{{1,12}})?"
-    rf" contributions=[0-9]{{1,9}} address=({ADDRESS}|-)"
+    rf"proposal (?P<name>{NAME}) raised=[0-9]{{1,12}}(\.[0-9]{{1,12}})?"
+    rf" contributions=[0-9]{{1,9}} address=(?P<address>{ADDRESS}|-)"
 )
 GITLAB = re.compile(r"gitlab sha256=[0-9a-f]{64}")
 UPDATED = re.compile(r"updated ([0-9]{10})")
-PIN = re.compile(rf"pin {NAME} {ADDRESS}")
-LISTED = re.compile(rf"(general-fund )?{ADDRESS} [A-Za-z0-9+/=]+")
+ROWS = (VALUE, GITLAB, UPDATED)
+PIN = re.compile(rf"pin (?P<name>{NAME}) (?P<address>{ADDRESS})")
+LISTED = re.compile(
+    rf"(?P<fund>general-fund )?(?P<address>{ADDRESS}) (?P<code>[A-Za-z0-9+/=]+)"
+)
 
 
 def checked(path: str, applied: str, list_path: str) -> str:
@@ -31,8 +36,12 @@ def checked(path: str, applied: str, list_path: str) -> str:
     last, pins = read_applied(read_capped(applied, VALUES_CAP, "applied values"))
     data = read_capped(path, VALUES_CAP, "values")
     text = check_values(data, last, int(time.time()))
-    kept = keep_pins(text, read_listed(list_path), pins)
-    return text + "".join(sorted(f"pin {n} {a}\n" for a, n in kept.items()))
+    kept = keep_pins(text, proposal_addresses(list_path), pins)
+    text += "".join(sorted(f"pin {n} {a}\n" for a, n in kept.items()))
+    # apply reads them back with the same cap
+    if len(text) > VALUES_CAP:
+        raise Reject(f"values: over {VALUES_CAP:,} bytes with their pins")
+    return text
 
 
 def check_values(data: bytes, last: int, now: int) -> str:
@@ -42,18 +51,18 @@ def check_values(data: bytes, last: int, now: int) -> str:
     """
     rows = lines(data, "values")
     updated = UPDATED.fullmatch(rows[-1]) if rows else None
-    if not updated or int(updated[1]) > now + 300:
+    if not updated or int(updated[1]) > now + AHEAD:
         raise Reject("values: the updated line is missing or in the future")
     if int(updated[1]) <= last:
         raise Reject(None)
-    patterns = (VALUE, GITLAB, UPDATED)
-    matched = all(any(p.fullmatch(row) for p in patterns) for row in rows)
+    matched = all(any(p.fullmatch(row) for p in ROWS) for row in rows)
     gitlab = sum(row.startswith("gitlab ") for row in rows)
     times = sum(row.startswith("updated ") for row in rows)
     if not matched or gitlab > 1 or times != 1:
         raise Reject("values: a line doesn't match")
-    names = Counter(row.split(" ")[1] for row in rows if VALUE.fullmatch(row))
-    kept = [r for r in rows if not VALUE.fullmatch(r) or names[r.split(" ")[1]] == 1]
+    values = [VALUE.fullmatch(row) for row in rows]
+    names = Counter(value["name"] for value in values if value)
+    kept = [r for r, v in zip(rows, values) if not v or names[v["name"]] == 1]
     return "".join(row + "\n" for row in kept)
 
 
@@ -62,29 +71,42 @@ def check_addresses(keyring: str, path: str) -> str:
     data = read_capped(path, LIST_CAP, "address list")
     if not signers(keyring, path + ".asc", data):
         raise Reject("address list: a signature is bad or missing")
-    rows = lines(data, "address list")
-    funds = sum(row.startswith("general-fund ") for row in rows)
-    if not all(LISTED.fullmatch(row) for row in rows) or funds != 1:
+    listed = list_rows(data)
+    if sum(bool(row["fund"]) for row in listed) != 1:
         raise Reject("address list: malformed")
-    if not all(qr.modules(row.rpartition(" ")[2]) for row in rows):
+    if not all(qr.modules(row["code"]) for row in listed):
         raise Reject("address list: a QR code is malformed")
     return data.decode("ascii")
 
 
-def read_listed(path: str) -> set[str]:
+def list_rows(data: bytes) -> list[re.Match[str]]:
+    """Return the address list's rows, refusing a malformed one."""
+    rows = lines(data, "address list")
+    listed = [row for row in map(LISTED.fullmatch, rows) if row]
+    if len(listed) < len(rows):
+        raise Reject("address list: malformed")
+    return listed
+
+
+def read_list(path: str) -> list[re.Match[str]]:
+    """Return the verified list's rows."""
+    return list_rows(read_capped(path, LIST_CAP, "address list"))
+
+
+def proposal_addresses(path: str) -> set[str]:
     """Return the verified list's addresses for proposals."""
-    rows = lines(read_capped(path, LIST_CAP, "address list"), "address list")
-    return {row.split(" ")[0] for row in rows} - {"general-fund"}
+    return {row["address"] for row in read_list(path) if not row["fund"]}
 
 
 def read_applied(data: bytes) -> tuple[int, dict[str, str]]:
     """Return the applied values' time, and each pinned address with its proposal."""
     rows = lines(data, "applied values")
     times = [int(m[1]) for m in map(UPDATED.fullmatch, rows) if m]
-    pins = [row.split(" ") for row in rows if row.startswith("pin ")]
-    if not all(PIN.fullmatch(" ".join(pin)) for pin in pins):
+    pin_rows = [row for row in rows if row.startswith("pin ")]
+    pins = [pin for pin in map(PIN.fullmatch, pin_rows) if pin]
+    if len(pins) < len(pin_rows):
         raise Reject("applied values: a pin is malformed")
-    return (times or [0])[-1], {address: name for _, name, address in pins}
+    return (times or [0])[-1], {pin["address"]: pin["name"] for pin in pins}
 
 
 def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[str, str]:
@@ -92,35 +114,35 @@ def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[st
 
     Refuse values that show:
     - a pinned address for another proposal
-    - another listed address for a pinned proposal
+    - for a pinned proposal, a listed address it isn't pinned to
 
     A pin counts only while the list holds its address, but it stays in the file.
     """
     kept = dict(pins)
-    held = {name: address for address, name in pins.items() if address in addresses}
-    for row in values.split("\n"):
-        fields = row.split(" ")
-        address = fields[-1].removeprefix("address=")
-        if fields[0] != "proposal" or address not in addresses:
+    held = {name for address, name in pins.items() if address in addresses}
+    for value in map(VALUE.fullmatch, values.split("\n")):
+        if not value or value["address"] not in addresses:
             continue
-        name = fields[1]
+        name, address = value["name"], value["address"]
         if kept.setdefault(address, name) != name:
             raise Reject(f"values: {name} shows the address of {kept[address]}")
-        if held.setdefault(name, address) != address:
+        if name in held and pins.get(address) != name:
             raise Reject(f"values: {name} moves off its address")
     return kept
 
 
-def apply_list(values: str, addresses: set[str]) -> str:
-    """Return the values without pins, with each unlisted proposal address as -."""
-    rows = []
-    for row in values.split("\n"):
-        # single spaces only, so a tab cannot hide an address
-        fields = row.split(" ")
-        if fields[0] == "pin":
-            continue
-        address = fields[-1].removeprefix("address=")
-        if fields[0] == "proposal" and address not in addresses:
-            fields[-1] = "address=-"
-        rows.append(" ".join(fields))
-    return "\n".join(rows)
+def apply_list(data: bytes, addresses: set[str]) -> str:
+    """Return checked values without pins, with each unlisted proposal address as -.
+
+    Refuse a line that checks.py values never prints.
+    """
+    shown = ""
+    for row in lines(data, "values"):
+        value = VALUE.fullmatch(row)
+        if value and value["address"] not in addresses:
+            row = row[: value.start("address")] + "-"
+        elif not value and not any(p.fullmatch(row) for p in (*ROWS, PIN)):
+            raise Reject("values: a line doesn't match")
+        if not row.startswith("pin "):
+            shown += row + "\n"
+    return shown

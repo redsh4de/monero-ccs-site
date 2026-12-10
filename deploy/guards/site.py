@@ -6,15 +6,9 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-from guards.common import (
-    BINARY_SUFFIXES,
-    LIST_CAP,
-    Reject,
-    lines,
-    loose_ampersand,
-    read_capped,
-    read_hosts,
-)
+from guards.common import JSON_ERRORS, Reject
+from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
+from guards.values import read_list
 from safety import BIDI_CONTROLS, unlisted
 
 
@@ -62,7 +56,7 @@ def json_texts(value: object) -> Iterator[str]:
         yield str(value)
 
 
-def check_links(
+def check_markup(
     name: str, page: str, allowed: set[str], listed: set[str], body: range
 ) -> None:
     """Refuse a page that is not plain, or that links where it may not.
@@ -116,10 +110,9 @@ def check_tag_links(
 
 
 def check_site(site: str, list_path: str, hosts_path: str) -> None:
-    """Refuse a rendered site that holds an address the signed list lacks."""
+    """Refuse a rendered site with an unlisted address, odd markup or a stray link."""
     allowed = read_hosts(hosts_path)
-    rows = lines(read_capped(list_path, LIST_CAP, "address list"), "address list")
-    listed = {row.removeprefix("general-fund ").split(" ")[0] for row in rows}
+    listed = {row["address"] for row in read_list(list_path)}
     spans_file = Path(f"{Path(site)}.spans")
     spans = json.loads(spans_file.read_text()) if spans_file.exists() else {}
     bodies = {page: range(*span) for page, span in spans.items()}
@@ -142,15 +135,17 @@ def check_page(
 ) -> None:
     """Refuse a rendered page, feed or JSON file that shows what it may not."""
     page = path.read_bytes().decode(errors="replace")
-    texts, text = [page], html.unescape(page)
     if path.suffix == ".html" and loose_ampersand(page):
         raise Reject(f"site: {name} holds an & that starts no character reference")
     # a feed reader decodes the XML, then shows the description as HTML
     decodes = 2 if path.suffix == ".xml" else 1
+    texts, text = [page], page
+    for _ in range(decodes):
+        text = html.unescape(text)
     if JSON_SERVED.fullmatch(name):
         try:
             texts = list(json_texts(json.loads(page)))
-        except ValueError:
+        except JSON_ERRORS:
             raise Reject(f"site: {name} isn't JSON") from None
         text = "".join(texts)
     if text.translate(BIDI_CONTROLS) != text:
@@ -160,4 +155,4 @@ def check_page(
         message = f"{name} shows {shown[0][:12]}..."
         raise Reject(f"site: {message}, which isn't on the signed list")
     if path.suffix == ".html":
-        check_links(name, page, allowed, listed, body)
+        check_markup(name, page, allowed, listed, body)

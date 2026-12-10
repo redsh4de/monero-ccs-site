@@ -12,7 +12,7 @@ Usage:
       print the address list, once a key in <keyring> signed it in <list>.asc
   checks.py apply <values> <verified-list>
       print the checked values without pins, with each address not on the
-      verified list as -
+      verified list as -. Refuse a line that values never prints
   checks.py status <status.json>
       print the release and commit that the site's status.json names
   checks.py snapshot <status.json>
@@ -44,9 +44,9 @@ Usage:
       - SHA256SUMS gives the tar's hash on one line, and the tar matches it
       - the tar holds only files and folders, of 200 MB at most in all
 
-checks.py reads each pushed or signed input once, with a size cap, and decides
-on those bytes:
-- gpgv checks the signatures over the same bytes
+checks.py reads each pushed or signed input with a size cap, and decides on
+the bytes it read:
+- gpgv checks the signatures over the same bytes, and reads each .asc itself
 - a release unpacks through the same open file that was hashed
 
 Lines split on newlines only and must be ASCII.
@@ -74,8 +74,11 @@ def main(argv: list[str]) -> int:
                     raise Reject(None)
                 print(values.check_addresses(keyring, path), end="")
             case ["apply", path, list_path]:
-                text = read_capped(path, values.VALUES_CAP, "values").decode("ascii")
-                print(values.apply_list(text, values.read_listed(list_path)), end="")
+                data = read_capped(path, values.VALUES_CAP, "values")
+                print(
+                    values.apply_list(data, values.proposal_addresses(list_path)),
+                    end="",
+                )
             case ["status", path]:
                 status = read_capped(path, snapshot.STATUS_CAP, "status")
                 print(snapshot.check_status(status))
@@ -91,7 +94,7 @@ def main(argv: list[str]) -> int:
             case ["expiring", *keyrings] if keyrings:
                 keys.expiring(keyrings)
             case ["release", folder, keyring, version, dest]:
-                release.install_release(folder, keyring, int(version), dest)
+                release.unpack_release(folder, keyring, int(version), dest)
             case _:
                 print(__doc__, file=sys.stderr, end="")
                 return 2

@@ -3,9 +3,11 @@
 import json
 import re
 
-from guards.common import Reject
+from guards.common import JSON_ERRORS, Reject
 
 STATUS_CAP = 50_000_000
+MAX_RELEASE = 999_999
+MAX_IID = MAX_VOTES = 999_999_999
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 GITLAB_URL = re.compile(r"https://[!-~]{1,500}")
@@ -15,21 +17,22 @@ GITLAB_TIME = re.compile(
 VOTES = ("upvotes", "downvotes")
 SNAPSHOT_FIELDS = {"iid", "title", "author", "web_url", "created_at", "adds", *VOTES}
 MAX_MERGE_REQUESTS = 1_000  # mrs.py reads at most 1,000
-MAX_TEXT = 1_000  # GitLab allows 255 characters for a title or a username
+# GitLab allows a title or a username 255 characters, and status.py a file name 253
+MAX_TEXT = 1_000
 
 
 def check_status(data: bytes) -> str:
     """Return status.json's release and commit, each checked."""
     try:
         status = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except JSON_ERRORS:
         raise Reject("status: not JSON") from None
     if not isinstance(status, dict):
         raise Reject("status: not an object")
     release, commit = status.get("release"), status.get("commit")
     if (
         type(release) is not int
-        or not 1 <= release <= 999_999
+        or not 1 <= release <= MAX_RELEASE
         or not isinstance(commit, str)
         or not COMMIT.fullmatch(commit)
     ):
@@ -48,7 +51,7 @@ def check_snapshot(data: bytes) -> None:
     """
     try:
         snapshot = json.loads(data.decode("utf-8")).get("merge_requests")
-    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+    except (*JSON_ERRORS, AttributeError):
         raise Reject("snapshot: not a JSON object") from None
     if not isinstance(snapshot, list) or len(snapshot) > MAX_MERGE_REQUESTS:
         most = f"{MAX_MERGE_REQUESTS:,}"
@@ -57,16 +60,17 @@ def check_snapshot(data: bytes) -> None:
         check_merge_request(mr)
 
 
-def check_merge_request(mr: dict) -> None:
+def check_merge_request(mr: object) -> None:
     """Refuse a merge request in a form GitLab never sends."""
     if not isinstance(mr, dict) or set(mr) != SNAPSHOT_FIELDS:
         raise Reject("snapshot: a merge request has other fields")
-    if type(mr["iid"]) is not int or not 1 <= mr["iid"] <= 999_999_999:
+    if type(mr["iid"]) is not int or not 1 <= mr["iid"] <= MAX_IID:
         raise Reject("snapshot: a merge request number is malformed")
-    if not all(type(mr[k]) is int and 0 <= mr[k] <= 999_999_999 for k in VOTES):
+    if not all(type(mr[k]) is int and 0 <= mr[k] <= MAX_VOTES for k in VOTES):
         raise Reject("snapshot: a vote count is malformed")
     adds = mr["adds"]
-    if not isinstance(adds, list) or len(adds) > MAX_MERGE_REQUESTS:
+    # status.py names a merge request's file only when it adds one
+    if not isinstance(adds, list) or len(adds) > 1:
         raise Reject("snapshot: a merge request's files are malformed")
     texts = [mr["title"], mr["author"], *adds]
     if not all(isinstance(text, str) and len(text) <= MAX_TEXT for text in texts):

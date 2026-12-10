@@ -55,6 +55,7 @@ def test_status_prints_the_release_and_commit_on_one_line(tmp_path):
         pytest.param(
             {"release": 1_000_000, "commit": COMMIT}, id="release over 999999"
         ),
+        pytest.param("[" * 100_000, id="nested past Python's recursion limit"),
         pytest.param({"release": 7, "commit": "abc"}, id="a short commit"),
         pytest.param({"release": 7}, id="a missing field"),
         pytest.param("nope", id="not JSON"),
@@ -63,6 +64,10 @@ def test_status_prints_the_release_and_commit_on_one_line(tmp_path):
 )
 def test_status_refuses_a_malformed_file(tmp_path, data):
     run(CHECKS, "status", status(tmp_path, data), refusal="status: ")
+
+
+def test_snapshot_refuses_json_nested_past_pythons_recursion_limit(tmp_path):
+    run(CHECKS, "snapshot", status(tmp_path, "[" * 100_000), refusal="snapshot: ")
 
 
 def test_an_unknown_command_exits_2():
@@ -426,6 +431,25 @@ def test_a_lockfile_that_could_take_a_package_from_elsewhere_is_refused(
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
     run(CHECKS, "lockfile", lockfile, refusal=refusal)
+
+
+def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    lockfile.write_text("---\nlockfileVersion: '9.0'\n" + " " * 200_000 + "\n")
+    run(CHECKS, "lockfile", lockfile, refusal=NOT_PNPMS, timeout=10)
+
+
+def test_a_lockfile_nested_past_pythons_recursion_limit_is_refused(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    rows = "".join(f"{'  ' * depth}a:\n" for depth in range(1_100))
+    lockfile.write_text(f"---\n{rows}")
+    run(CHECKS, "lockfile", lockfile, refusal="lockfile: nested deeper")
+
+
+def test_a_list_where_pnpm_writes_a_map_is_refused(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    lockfile.write_text("---\nlockfileVersion: '9.0'\npackages:\n  - x\n")
+    run(CHECKS, "lockfile", lockfile, refusal="where pnpm writes a map")
 
 
 def test_a_file_with_more_than_a_plain_name_is_refused(site, tag_files):
@@ -840,14 +864,12 @@ def test_values_leaves_an_unlisted_address_for_apply(applied, verified_list, tmp
     assert values(path, applied, verified_list).stdout == path.read_text()
 
 
-def test_a_tab_cannot_hide_an_address_from_apply(verified_list, tmp_path):
+def test_apply_refuses_a_line_values_never_prints(verified_list, tmp_path):
     path = tmp_path / "values"
     path.write_text(
         f"proposal x raised=1\tcontributions=2 address={UNLISTED}\nupdated {PUSHED}\n"
     )
-    assert run(CHECKS, "apply", path, verified_list).stdout == (
-        f"proposal x raised=1\tcontributions=2 address=-\nupdated {PUSHED}\n"
-    )
+    run(CHECKS, "apply", path, verified_list, refusal="values: a line doesn't match")
 
 
 def test_a_values_file_renamed_in_during_the_check_never_leaks(verified_list, tmp_path):
@@ -949,6 +971,16 @@ def test_a_pin_whose_address_left_the_list_holds_nothing_but_stays(
     assert f"pin example-funding {A2}" in checked
 
 
+def test_a_proposal_pinned_to_two_listed_addresses_may_show_either(
+    verified_list, tmp_path
+):
+    """As after a list without A1 brought A2, and a later list holds both."""
+    pins = pinned(tmp_path, f"p {A1}", f"p {A2}")
+    for address in (A1, A2):
+        path = values_file(tmp_path, proposal("p", address), f"updated {PUSHED}")
+        values(path, pins, verified_list)
+
+
 def test_an_unlisted_address_is_never_pinned(applied, verified_list, tmp_path):
     path = values_file(tmp_path, proposal("x", UNLISTED), f"updated {PUSHED}")
     assert "pin " not in values(path, applied, verified_list).stdout
@@ -965,3 +997,20 @@ def test_a_pin_line_in_the_push_is_refused(applied, verified_list, tmp_path):
     path = values_file(tmp_path, f"pin example-funding {A1}", f"updated {PUSHED}")
     refusal = "values: a line doesn't match"
     run(CHECKS, "values", path, applied, verified_list, refusal=refusal)
+
+
+def test_a_push_its_pins_take_over_the_cap_is_refused(applied, verified_list, tmp_path):
+    shown = [proposal("p", A1), f"updated {PUSHED}"]
+    room = 1_000_000 - sum(len(row) + 1 for row in shown)
+    filler = [proposal(f"f{i:06d}", "-") for i in range(room // 52)]
+    path = values_file(tmp_path, shown[0], *filler, shown[1])
+    assert path.stat().st_size <= 1_000_000
+    refusal = "values: over 1,000,000 bytes with their pins"
+    run(CHECKS, "values", path, applied, verified_list, refusal=refusal)
+
+
+def test_a_list_row_it_doesnt_match_is_refused(applied, tmp_path):
+    malformed = tmp_path / "malformed-list"
+    malformed.write_text(f"{A1}\n{FUND}\n")
+    path = values_file(tmp_path, *GOOD)
+    values(path, applied, malformed, refusal="address list: malformed")

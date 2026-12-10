@@ -41,7 +41,7 @@ def value_line(draw):
 def test_no_unlisted_address_reaches_a_page(lines):
     pushed = "".join(f"{line}\n" for line in lines) + f"updated {NOW}\n"
     values = check_values(pushed.encode(), last=0, now=NOW)
-    shown = apply_list(values, {LISTED})
+    shown = apply_list(values.encode(), {LISTED})
     assert set(ADDRESS.findall(shown)) <= {LISTED}
 
 

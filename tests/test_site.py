@@ -46,7 +46,7 @@ def site(tmp_path, page, body=""):
     span = [len(before), len(before) + len(body)]
     (tmp_path / "site.spans").write_text(json.dumps({name: span}))
     signed, hosts = tmp_path / "addresses", tmp_path / "hosts"
-    signed.write_text(f"{LISTED}\ngeneral-fund {LISTED}\n")
+    signed.write_text(f"{LISTED} AAAA\ngeneral-fund {LISTED} AAAA\n")
     hosts.write_text("getmonero.org\n")
     return folder, signed, hosts
 
@@ -112,6 +112,13 @@ def test_json_is_read_value_by_value(tmp_path):
         check_site(folder, signed, hosts)
 
 
+def test_json_nested_past_pythons_recursion_limit_is_refused(tmp_path):
+    folder, signed, hosts = site(tmp_path, "")
+    (folder / "status.json").write_text("[" * 100_000 + "]" * 100_000)
+    with pytest.raises(Reject, match="status.json isn't JSON"):
+        check_site(folder, signed, hosts)
+
+
 @pytest.mark.parametrize(
     "page",
     ['<p title="a&gt6b">x</p>', '<p title="a&gt6b;">x</p>'],
@@ -141,6 +148,14 @@ def test_a_feed_is_read_as_its_reader_decodes_it(tmp_path):
 def test_a_bidi_control_is_refused(tmp_path):
     with pytest.raises(Reject, match="holds a bidi control"):
         check_site(*site(tmp_path, "<p>&#x202E;</p>"))
+
+
+def test_a_bidi_control_a_feed_reader_decodes_twice_is_refused(tmp_path):
+    folder, signed, hosts = site(tmp_path, "")
+    feed = "<rss><description>&amp;#x202E;</description></rss>"
+    (folder / "feed.xml").write_text(feed)
+    with pytest.raises(Reject, match="holds a bidi control"):
+        check_site(folder, signed, hosts)
 
 
 def test_what_a_proposal_says_and_the_sites_own_links_pass(tmp_path):
