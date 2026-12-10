@@ -286,10 +286,9 @@ def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:
 
 def piped(first: subprocess.Popen, *command: object) -> None:
     """Run the command on the output of first, and fail when either fails."""
-    run(*command, stdin=first.stdout)
-    if first.stdout:
-        first.stdout.close()
-    if first.wait() != 0:
+    with first:
+        run(*command, stdin=first.stdout)
+    if first.returncode != 0:
         raise subprocess.CalledProcessError(first.returncode, first.args)
 
 

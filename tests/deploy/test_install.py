@@ -8,7 +8,7 @@ import select
 import shutil
 import time
 from pathlib import Path
-from subprocess import CompletedProcess
+from subprocess import CompletedProcess, Popen
 
 import pytest
 
@@ -133,6 +133,9 @@ def test_without_the_release_signers_keyring_nothing_is_installed(fresh):
             ("backend", "site-v1", "127.0.0.1", "storage|x"),
             id="a ccs-back folder that is not a plain path",
         ),
+        pytest.param(
+            ("backend", "site-v1", "127.0.0.1", str(CCS_BACK), "x"), id="an extra word"
+        ),
     ],
 )
 def test_a_malformed_command_is_refused_with_the_usage(fresh, args):
@@ -148,18 +151,47 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
     assert ownership(config) == "root 600"
 
 
-def test_the_public_name_as_web_host_is_refused(fresh):
-    args = ("backend", "site-v1", "ccs.getmonero.org", CCS_BACK)
+@pytest.mark.parametrize(
+    "host, site",
+    [
+        ("ccs.getmonero.org", "https://ccs.getmonero.org"),
+        ("STAGING.example.", "staging.example"),
+    ],
+)
+def test_the_public_name_as_web_host_is_refused(fresh, host, site):
+    Path("/etc/ccs/config").write_text(f"SITE={site}\n")
+    args = ("backend", "site-v1", host, CCS_BACK)
     reason = "set WEB_HOST to the web server's own address, not the public name"
     fresh.install(*args, refusal=reason, first=True)
 
 
-def test_a_config_value_in_quotes_is_refused(fresh):
-    """systemd strips the quotes that install.py would keep, so the two would differ."""
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param('SITE="https://x.org"', id="quotes, which systemd strips"),
+        pytest.param("  SITE=https://x.org", id="an indent, which systemd skips"),
+        pytest.param("SITE=x\fWEB_HOST=y", id="a form feed, where systemd splits not"),
+    ],
+)
+def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
+    """install.py and the services would read two different configs."""
     Path("/etc/ccs").mkdir(exist_ok=True)
-    Path("/etc/ccs/config").write_text('SITE="https://ccs.getmonero.org"\n')
-    reason = 'with no quotes: SITE="https://ccs.getmonero.org"'
-    fresh.install(*BACKEND, refusal=reason, first=True)
+    Path("/etc/ccs/config").write_text(f"{line}\n")
+    fresh.install(*BACKEND, refusal=f"with no quotes: {line!r}", first=True)
+
+
+def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
+    Path("/etc/ccs").mkdir(exist_ok=True)
+    Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
+    reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
+    fresh.install("backend", "site-v1", refusal=reason, first=True)
+
+
+def test_the_backend_adds_a_setting_its_config_lacks(fresh):
+    Path("/etc/ccs").mkdir(exist_ok=True)
+    Path("/etc/ccs/config").write_text(f"RELEASES=file://{fresh.host}\n")
+    fresh.install(*BACKEND, first=True)
+    assert "WEB_HOST=127.0.0.1" in Path("/etc/ccs/config").read_text().splitlines()
 
 
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
@@ -236,6 +268,29 @@ def test_the_web_servers_host_key_is_recorded_and_its_fingerprint_shown(
     assert recorded[1:3] == host_key.read_text().split()[:2]
     fingerprint = run("ssh-keygen", "-lf", host_key).stdout.split()[1]
     assert fingerprint in backend_install.stdout
+
+
+def test_a_new_web_hosts_key_is_recorded(installed_backend):
+    installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK)
+    run("ssh-keygen", "-F", "127.0.0.2", "-f", "/etc/ccs/known_hosts")
+
+
+def test_a_failed_switch_to_a_new_web_host_keeps_the_known_host_keys(installed_backend):
+    known_hosts = Path("/etc/ccs/known_hosts")
+    kept = known_hosts.read_text() + "# checked by hand\n"
+    known_hosts.write_text(kept)
+    args = ("backend", "site-v1", "192.0.2.1", CCS_BACK)
+    installed_backend.install(*args, refusal="Back on release 1")
+    assert known_hosts.read_text() == kept
+
+
+def test_the_backends_alert_ignores_the_operators_proxy_settings(
+    installed_backend, server
+):
+    """No Tor runs here, so an alert that arrives went around it."""
+    shutil.copy(server.credentials / "alert_url", "/etc/ccs/alert_url")
+    installed_backend.install("backend", "site-v1", NO_PROXY="*", http_proxy=server.url)
+    assert server.alerts() == []
 
 
 def test_the_values_path_watches_ccs_backs_json(installed_backend):
@@ -568,6 +623,17 @@ def test_a_hangup_during_a_switch_that_works_still_ends_the_install(upgraded, tm
     assert sorted(os.listdir(LIB / "releases")) == ["14", "2"]
     said = "/etc/ccs/alert_url is empty, so no alert reaches anyone yet."
     assert said in Path("/var/log/ccs-install.log").read_text()
+
+
+def test_a_second_install_is_refused_while_one_runs(upgraded, tmp_path):
+    switching = tmp_path / "switching"
+    stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\ntouch {switching}\nsleep 5\n")
+    env = {**os.environ, **upgraded.env, "PATH": f"{tmp_path}:{upgraded.env['PATH']}"}
+    with Popen([LIB / "current/deploy/install.py", "web", "site-v2"], env=env) as first:
+        while not switching.exists() and first.poll() is None:
+            time.sleep(0.1)
+        upgraded.install("web", "site-v2", refusal="another install is running")
+    assert first.returncode == 0
 
 
 def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_path):

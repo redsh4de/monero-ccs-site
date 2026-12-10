@@ -8,6 +8,7 @@ Exit: 0 installed, 1 refused or failed, 2 usage.
 """
 
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -34,6 +35,7 @@ ALERT_URL = lib.ETC / "alert_url"
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
 CERT = Path("/etc/ssl/ccs/fullchain.pem")
 INSTALL_LOG = Path("/var/log/ccs-install.log")
+LOCK = Path("/run/ccs-install.lock")
 TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
 ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
 USAGE = """usage: install.py backend site-vN [<web server address> <ccs-back folder>]
@@ -69,12 +71,13 @@ def read_config() -> dict[str, str]:
 
     A quote or a space would mean one thing here and another to systemd.
     """
-    lines = CONFIG.read_text().splitlines()
-    pattern = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-    settings = [line for line in lines if pattern.match(line)]
+    lines = CONFIG.read_text().split("\n")
+    settings = [line for line in lines if line and not line.startswith("#")]
     for line in settings:
-        if re.search(r"[\s'\"\\]", line):
-            raise lib.Stop(f"write {CONFIG} as KEY=value lines, with no quotes: {line}")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=[^\s'\"\\]*", line):
+            raise lib.Stop(
+                f"write {CONFIG} as KEY=value lines, with no quotes: {line!r}"
+            )
     return dict(line.split("=", 1) for line in settings)
 
 
@@ -148,22 +151,18 @@ def unreadable(ccs_back: str) -> list[str]:
     return found
 
 
-def check_backend_config(
-    settings: dict[str, str], web_host: str, ccs_back: str
-) -> None:
-    """Check the two settings, given or from the config; given ones win."""
-    if web_host or ccs_back:
-        if not re.fullmatch(r"[A-Za-z0-9.:-]+", web_host):
+def check_backend_config(settings: dict[str, str]) -> None:
+    """Check the two settings, given or from the config."""
+    patterns = {"WEB_HOST": r"[A-Za-z0-9.:-]+", "CCS_BACK": r"/[A-Za-z0-9._/-]+"}
+    for name, pattern in patterns.items():
+        value = settings.get(name, "")
+        if not re.fullmatch(pattern, value):
+            print(f"{name} is missing or malformed: {value!r}", file=sys.stderr)
             usage()
-        if not re.fullmatch(r"/[A-Za-z0-9._/-]+", ccs_back):
-            usage()
-        settings.update(WEB_HOST=web_host, CCS_BACK=ccs_back)
-    if not settings.get("WEB_HOST") or not settings.get("CCS_BACK"):
-        usage()
 
     # the public name can point at the old site, and ssh would trust its key
     public = lib.SITE.split("://", 1)[-1].split("/", 1)[0]
-    if settings["WEB_HOST"] == public:
+    if settings["WEB_HOST"].lower().rstrip(".") == public.lower().rstrip("."):
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
@@ -292,7 +291,8 @@ def start_backend(settings: dict[str, str]) -> None:
     push_key.chmod(0o600)
     heartbeat_url.chmod(0o600)
     known_hosts, web_host = lib.ETC / "known_hosts", settings["WEB_HOST"]
-    if not lib.has_data(known_hosts):
+    found = ["ssh-keygen", "-F", web_host, "-f", known_hosts]
+    if not lib.succeeds(*found, capture_output=True):
         with open(known_hosts, "w") as file:
             lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
         if not lib.has_data(known_hosts):
@@ -321,8 +321,10 @@ def write_backend_config(settings: dict[str, str]) -> None:
     """Write WEB_HOST and CCS_BACK into the config lines that set them."""
     text = CONFIG.read_text()
     for name in ["WEB_HOST", "CCS_BACK"]:
-        # neither value allows a \, so both are safe as re.sub's replacement
-        text = re.sub(f"^{name}=.*", f"{name}={settings[name]}", text, flags=re.M)
+        line = f"{name}={settings[name]}"
+        text, found = re.subn(f"^{name}=.*", lambda _: line, text, flags=re.M)
+        if not found:
+            text += f"\n{line}\n"
     CONFIG.write_text(text)
 
 
@@ -404,7 +406,7 @@ def switch(install: Install) -> None:
 def undo(install: Install, old: Path, saved: Path) -> None:
     """Put back the saved files and the old release; delete a release this run made."""
     lib.log(f"Going back to release {old.name}.")
-    for path in [CONFIG, AUTHORIZED_KEYS]:
+    for path in [CONFIG, AUTHORIZED_KEYS, lib.ETC / "known_hosts"]:
         if (saved / path.name).exists():
             shutil.copy2(saved / path.name, path)
         else:
@@ -446,6 +448,7 @@ def announce(role: str, tag: str) -> None:
         return
     env = {**os.environ, "CREDENTIALS_DIRECTORY": str(lib.ETC)}
     if role == "backend":
+        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
         # the backend posts through Tor, so the alert service never learns its address
         env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
     with tempfile.TemporaryDirectory() as folder:
@@ -491,7 +494,9 @@ def check_machine(role: str, args: list[str]) -> dict[str, str]:
     # first, as the config can name another release host
     settings = load_config()
     if role == "backend":
-        check_backend_config(settings, *args)
+        if any(args):
+            settings.update(WEB_HOST=args[0], CCS_BACK=args[1])
+        check_backend_config(settings)
     else:
         if any(args) or not AUTHORIZED_KEYS.exists():
             check_push_key_args(*args)
@@ -504,9 +509,9 @@ def check_machine(role: str, args: list[str]) -> dict[str, str]:
 
 
 def save_settings() -> Path:
-    """Copy the config and the push key into a new folder, for an undo."""
+    """Copy the config, the push key and the known host keys, for an undo."""
     saved = Path(tempfile.mkdtemp())
-    for path in [CONFIG, AUTHORIZED_KEYS]:
+    for path in [CONFIG, AUTHORIZED_KEYS, lib.ETC / "known_hosts"]:
         if path.exists():
             shutil.copy2(path, saved)
     return saved
@@ -584,8 +589,13 @@ def main() -> None:
         signal.signal(number, signal.SIG_DFL)
     role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
     version = version_of(tag)
-    if role not in ["backend", "web"] or version is None:
+    if role not in ["backend", "web"] or version is None or len(sys.argv) > 5:
         usage()
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise lib.Stop(f"another install is running; its log is {INSTALL_LOG}")
     settings = check_machine(role, args)
 
     # a release already on disk was checked when it arrived
