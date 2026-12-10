@@ -34,17 +34,16 @@ TOO_LONG = "<p>This proposal's text is too long to show here.</p>\n"
 OVER = 3
 
 
-def safe_target(url: str) -> bool:
-    """Return True if links may go to this URL."""
-    # browsers ignore whitespace and control characters in a scheme
-    probe = "".join(ch for ch in url if ch.isprintable() and not ch.isspace())
-    scheme = SCHEME.match(probe)
-    return scheme is None or scheme.group(1).lower() in ALLOWED_SCHEMES
+class Markdown(MarkdownIt):
+    def validateLink(self, url: str) -> bool:
+        """Return True if links may go to this URL; a link that fails stays text."""
+        # browsers ignore whitespace and control characters in a scheme
+        probe = "".join(ch for ch in url if ch.isprintable() and not ch.isspace())
+        scheme = SCHEME.match(probe)
+        return scheme is None or scheme.group(1).lower() in ALLOWED_SCHEMES
 
 
-MARKDOWN = MarkdownIt("gfm-like", {"html": True}).use(footnote_plugin)
-# a link or image that fails this stays plain text
-MARKDOWN.validateLink = safe_target  # type: ignore[method-assign]
+MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
 
 
 def allow_tags(raw: str) -> str:

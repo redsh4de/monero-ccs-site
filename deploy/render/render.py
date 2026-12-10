@@ -19,7 +19,6 @@ import secrets
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from email.utils import format_datetime
 from hashlib import sha256
 from html import escape
@@ -55,6 +54,11 @@ NODES = tuple(
 # render knows where it lies. No template or value can guess a hole.
 HOLE = secrets.token_hex(16)
 HOLES = re.compile(f"{HOLE}([0-9]+)[.]")
+
+
+def hole_at(index: int) -> str:
+    return f"{HOLE}{index}."
+
 
 # bytes, about seven times the whole site, so a template cannot fill the disk
 OUTPUT_CAP = 100_000_000
@@ -129,7 +133,7 @@ class Render:
             raise TypeError(f"a template prints a {type(value).__name__}")
         self.spend(len(shown(value).encode()))
         self.printed.append(value)
-        return Markup(f"{HOLE}{len(self.printed) - 1}.")
+        return Markup(hole_at(len(self.printed) - 1))
 
     def fill(
         self, template: jinja2.Template, values: Mapping[str, object]
@@ -208,7 +212,7 @@ def kept(
     A text that shows an address the list lacks, alone or with the text near it,
     is left out, so no data makes checks.py site refuse a file.
     """
-    stay = stays(texts, listed, decodes)
+    texts, stay = list(texts), stays(texts, listed, decodes)
     for passes in range(2):
         text, spans = filled(skeleton, texts)
         out = touched(spans, safety.unlisted(text, listed, decodes), stay)
@@ -255,7 +259,7 @@ def feed(proposals: list[content.Proposal], site_url: str, listed: set[str]) -> 
 
     def hole(value: str) -> str:
         texts.append(shown(value))
-        return f"{HOLE}{len(texts) - 1}."
+        return hole_at(len(texts) - 1)
 
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
@@ -291,7 +295,7 @@ def write_proposals(
     Path(f"{out}.spans").unlink(missing_ok=True)
     for proposal in proposals:
         body = Markup(body_html(proposal.markdown, cache, used))
-        text, values = run.fill(template, {"it": replace(proposal, body=body)})
+        text, values = run.fill(template, {"it": proposal, "body": body})
         # where the body went in, so nothing a template writes can widen it
         at = next((at for value, at in values if value is body), range(0))
         spans[proposal.file] = [at.start, at.stop]

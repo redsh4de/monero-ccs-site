@@ -1,4 +1,4 @@
-"""Address checks, redaction and escaping, kept in one file to audit."""
+"""Address checks and redaction, shared by the render, checks.py and the signer."""
 
 import hashlib
 import html
@@ -120,8 +120,3 @@ def redact(text: str) -> str:
     text = clean(text)
     shows = any(unlisted(text, set(), 0)) or any(unlisted(text, set()))
     return REMOVED if shows else text
-
-
-def php_escape(text: str) -> str:
-    """Escape text the way ccs-back's htmlspecialchars(ENT_QUOTES) does."""
-    return html.escape(text).replace("&#x27;", "&#039;")

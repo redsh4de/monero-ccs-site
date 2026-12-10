@@ -32,13 +32,19 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def page_file(slug: str) -> str:
+    """Return where a proposal's page goes in the site."""
+    return f"proposals/{slug}.html"
+
+
 def usable_name(stem: str) -> bool:
     """Return True if the name prints, fits a file system, and ends no address."""
-    path = f"proposals/{stem}.html"
+    path = page_file(stem)
     return (
         # on one line, so every list of files can hold it
         stem.isprintable()
-        and len(stem.encode()) <= 250
+        # the longest file name Linux file systems take, in bytes, with .html
+        and len(stem.encode()) <= 255 - len(".html")
         # as checks.py site reads the path, so .html cannot complete an address
         and not any(unlisted(path, set(), 0))
     )

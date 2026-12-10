@@ -8,7 +8,7 @@ import Prose from "@/components/ui/Prose.astro";
 import SectionTabs from "@/components/ui/tabs/SectionTabs.astro";
 import Layout from "@/layouts/Layout.astro";
 
-// a template: the render passes one proposal as `it`
+// a template: the render passes one proposal as `it`, and its text as `body`
 const meta = [
   { icon: "user", text: "[[ it.author ]]", when: "it.author" },
   { icon: "calendar", text: "[[ it.date ]]", when: "it.date" },
@@ -43,7 +43,7 @@ const tabs = [
 
       <SectionTabs {tabs}>
         <Fragment slot="panel-0">
-          <Prose>[[ it.body ]]</Prose>
+          <Prose>[[ body ]]</Prose>
           <div class="discussion">
             <h2>Community discussion and updates</h2>
             <a
