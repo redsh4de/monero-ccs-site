@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from guards.release import TAR_CAP, release_name, tag_for
+from guards.values import UPDATED
 
 DEPLOY = Path(__file__).resolve().parent
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
@@ -49,8 +50,7 @@ class Stop(Exception):
     """A failure that ends the script with its message and exit 1."""
 
 
-# what a failed step raises: a command that fails, a file it cannot read or
-# write, or a Stop
+# what a failed step raises
 FAILED = (OSError, subprocess.SubprocessError, Stop)
 
 
@@ -146,12 +146,12 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def get_release(version: int, folder: Path) -> None:
-    """Download the release's three files into folder, or raise Stop."""
+def get_release(version: int, folder: Path, host: str = RELEASES) -> None:
+    """Download the release's three files from host into folder, or raise Stop."""
     limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
     try:
         for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
-            url = f"{RELEASES}/download/{tag_for(version)}/{name}"
+            url = f"{host}/download/{tag_for(version)}/{name}"
             run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
     except FAILED as error:
         raise Stop(f"can't download {tag_for(version)}") from error
@@ -188,7 +188,7 @@ def render_values(values: Path, in_dir: Path, verified: Path) -> str:
         line
         for name in ["values", "addresses", "site"]
         for line in (in_dir / name).read_text().splitlines(keepends=True)
-        if not line.startswith("updated ")
+        if not UPDATED.fullmatch(line.rstrip("\n"))
     )
     return sha256(lines.encode())
 

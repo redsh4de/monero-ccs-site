@@ -27,15 +27,15 @@ from harness import DEPLOY, REPO, replaced, run, stand_in
 from signing import publish
 from web import lay_out
 
-USAGE = "usage: install.py"
-INSTALL = (DEPLOY / "install.py").read_text()
+USAGE = "  install.py backend site-vN"
 
 
 def test_install_names_every_package_of_the_render_image():
     image = (REPO / "dev/Containerfile.render").read_text()
     packages = re.findall(r"python3-[a-z0-9-]+", image)
     assert packages
-    assert [name for name in packages if name not in INSTALL.split()] == []
+    install = (DEPLOY / "install.py").read_text().split()
+    assert [name for name in packages if name not in install] == []
 
 
 BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK)
@@ -493,29 +493,26 @@ def test_an_upgrade_is_announced_on_the_alert_channel(installed_web, server):
 
 
 @pytest.fixture
-def curl_log(tmp_path) -> Path:
-    """Write a curl in tmp_path that logs its arguments, and return the log."""
+def curl_log(installed_web, tmp_path) -> str:
+    """Install release 2 with a curl that logs its arguments; return the log."""
     log = tmp_path / "curl.log"
     script = f'#!/bin/sh\necho "$*" >>{log}\nexec /usr/bin/curl "$@"\n'
     stand_in(tmp_path, "curl", script)
-    return log
+    installed_web.install(
+        "web", "site-v2", PATH=f"{tmp_path}:{installed_web.env['PATH']}"
+    )
+    return log.read_text()
 
 
-def test_the_download_goes_beside_releases_and_leaves_nothing_behind(
-    installed_web, curl_log
-):
-    path = f"{curl_log.parent}:{installed_web.env['PATH']}"
-    installed_web.install("web", "site-v2", PATH=path)
-    folders = re.findall(r" -o (\S+)/[^/ ]+ ", curl_log.read_text())
+def test_the_download_goes_beside_releases_and_leaves_nothing_behind(curl_log):
+    folders = re.findall(r" -o (\S+)/[^/ ]+ ", curl_log)
     assert len(folders) == 3
     assert {Path(folder).parent for folder in folders} == {LIB}
     assert list(LIB.glob("tmp.*")) == []
 
 
-def test_a_release_download_leaves_room_for_tars_headers(installed_web, curl_log):
-    path = f"{curl_log.parent}:{installed_web.env['PATH']}"
-    installed_web.install("web", "site-v2", PATH=path)
-    caps = re.findall(r"--max-filesize (\S+)", curl_log.read_text())
+def test_a_release_download_leaves_room_for_tars_headers(curl_log):
+    caps = re.findall(r"--max-filesize (\S+)", curl_log)
     assert caps == ["261451264"] * 3
 
 
