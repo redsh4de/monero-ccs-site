@@ -460,7 +460,7 @@ def finish(install: Install) -> None:
     print_next_steps(install.role, tag)
 
 
-def check_machine(role: str, args: list[str]) -> dict[str, str]:
+def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
     """Check the keyring, the config and the machine, and install the role's packages.
 
     Return the settings: the config's, with the backend's given ones.
@@ -573,7 +573,7 @@ def main() -> None:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise lib.Stop(f"another install is running; its log is {INSTALL_LOG}")
-    settings = check_machine(role, args)
+    settings = prepare_machine(role, args)
 
     # a release already on disk was checked when it arrived
     new = LIB / "releases" / str(version)
