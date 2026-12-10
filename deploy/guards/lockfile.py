@@ -23,7 +23,7 @@ LOCK_FIELDS = {
 SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 PACKAGE = rf"(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@{SEMVER}"
 PEERS = r"(?:\(.*\))?"
-LOCK_ROW = re.compile(r"( *)(?:- (.+)|('[^']*'|[^']+?):(?: (.+))?)")
+LOCK_ROW = re.compile(r"( *+)(?:- (.+)|('[^']*'|[^']+?):(?: (.+))?)")
 
 
 def lock_scalar(text: str, flow: bool = False) -> str:
@@ -75,7 +75,12 @@ def lock_block(rows: list, start: int, indent: int) -> tuple[object, int]:
 
 
 def as_map(value: object) -> dict:
-    return value if isinstance(value, dict) else {}
+    """Return a map, or {} for no value; refuse a list or a scalar."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise Reject(f"lockfile: {str(value)[:80]} stands where pnpm writes a map")
+    return value
 
 
 def lock_strays(tree: dict) -> Iterator[str]:
@@ -155,4 +160,6 @@ def lock_tree(document: list) -> object:
             raise ValueError(document[end][0])
     except ValueError as error:
         raise Reject(f"lockfile: row {error} is not YAML as pnpm writes it") from None
+    except RecursionError:
+        raise Reject("lockfile: nested deeper than pnpm writes") from None
     return tree

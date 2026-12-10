@@ -220,6 +220,10 @@ def test_votes_cast_since_the_sites_fetch_are_no_mismatch(monitored):
     [
         (lambda mrs: mrs[0].clear(), "snapshot: a merge request has other fields"),
         (lambda mrs: mrs[0].update(upvotes="7"), "snapshot: a vote count is malformed"),
+        (
+            lambda mrs: mrs[0].update(adds=["a.md", "b.md"]),
+            "snapshot: a merge request's files are malformed",
+        ),
     ],
 )
 def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(

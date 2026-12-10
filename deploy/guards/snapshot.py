@@ -22,7 +22,7 @@ def check_status(data: bytes) -> str:
     """Return status.json's release and commit, each checked."""
     try:
         status = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         raise Reject("status: not JSON") from None
     if not isinstance(status, dict):
         raise Reject("status: not an object")
@@ -48,7 +48,7 @@ def check_snapshot(data: bytes) -> None:
     """
     try:
         snapshot = json.loads(data.decode("utf-8")).get("merge_requests")
-    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, AttributeError):
         raise Reject("snapshot: not a JSON object") from None
     if not isinstance(snapshot, list) or len(snapshot) > MAX_MERGE_REQUESTS:
         most = f"{MAX_MERGE_REQUESTS:,}"
@@ -66,7 +66,8 @@ def check_merge_request(mr: dict) -> None:
     if not all(type(mr[k]) is int and 0 <= mr[k] <= 999_999_999 for k in VOTES):
         raise Reject("snapshot: a vote count is malformed")
     adds = mr["adds"]
-    if not isinstance(adds, list) or len(adds) > MAX_MERGE_REQUESTS:
+    # status.py names a merge request's file only when it adds one
+    if not isinstance(adds, list) or len(adds) > 1:
         raise Reject("snapshot: a merge request's files are malformed")
     texts = [mr["title"], mr["author"], *adds]
     if not all(isinstance(text, str) and len(text) <= MAX_TEXT for text in texts):

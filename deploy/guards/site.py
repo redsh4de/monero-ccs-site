@@ -142,15 +142,17 @@ def check_page(
 ) -> None:
     """Refuse a rendered page, feed or JSON file that shows what it may not."""
     page = path.read_bytes().decode(errors="replace")
-    texts, text = [page], html.unescape(page)
     if path.suffix == ".html" and loose_ampersand(page):
         raise Reject(f"site: {name} holds an & that starts no character reference")
     # a feed reader decodes the XML, then shows the description as HTML
     decodes = 2 if path.suffix == ".xml" else 1
+    texts, text = [page], page
+    for _ in range(decodes):
+        text = html.unescape(text)
     if JSON_SERVED.fullmatch(name):
         try:
             texts = list(json_texts(json.loads(page)))
-        except ValueError:
+        except (ValueError, RecursionError):
             raise Reject(f"site: {name} isn't JSON") from None
         text = "".join(texts)
     if text.translate(BIDI_CONTROLS) != text:

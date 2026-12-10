@@ -32,7 +32,11 @@ def checked(path: str, applied: str, list_path: str) -> str:
     data = read_capped(path, VALUES_CAP, "values")
     text = check_values(data, last, int(time.time()))
     kept = keep_pins(text, read_listed(list_path), pins)
-    return text + "".join(sorted(f"pin {n} {a}\n" for a, n in kept.items()))
+    text += "".join(sorted(f"pin {n} {a}\n" for a, n in kept.items()))
+    # apply reads them back with the same cap
+    if len(text) > VALUES_CAP:
+        raise Reject(f"values: over {VALUES_CAP:,} bytes with their pins")
+    return text
 
 
 def check_values(data: bytes, last: int, now: int) -> str:
@@ -92,12 +96,12 @@ def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[st
 
     Refuse values that show:
     - a pinned address for another proposal
-    - another listed address for a pinned proposal
+    - for a pinned proposal, a listed address it isn't pinned to
 
     A pin counts only while the list holds its address, but it stays in the file.
     """
     kept = dict(pins)
-    held = {name: address for address, name in pins.items() if address in addresses}
+    held = {name for address, name in pins.items() if address in addresses}
     for row in values.split("\n"):
         fields = row.split(" ")
         address = fields[-1].removeprefix("address=")
@@ -106,7 +110,7 @@ def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[st
         name = fields[1]
         if kept.setdefault(address, name) != name:
             raise Reject(f"values: {name} shows the address of {kept[address]}")
-        if held.setdefault(name, address) != address:
+        if name in held and pins.get(address) != name:
             raise Reject(f"values: {name} moves off its address")
     return kept
 
