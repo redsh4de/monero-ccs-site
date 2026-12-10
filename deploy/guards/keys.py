@@ -60,12 +60,12 @@ def expiring(keyrings: list[str]) -> None:
         raise Reject("keys: gpg can't read the keyrings")
     blocks = re.split(r"\n(?=pub:)", run.stdout)
     now = time.time()
-    soon = [key for key in (expiry(b, now) for b in blocks) if key]
+    soon = [key for key in (expiring_key(b, now) for b in blocks) if key]
     if soon:
         raise Reject("keys expire: " + "; ".join(soon))
 
 
-def expiry(block: str, now: float) -> str | None:
+def expiring_key(block: str, now: float) -> str | None:
     """Return "owner: day" if the key's signatures could stop verifying within 30 days."""
     rows = [line.split(":") for line in block.splitlines()]
     if not rows or rows[0][KIND] != "pub" or rows[0][VALIDITY] == "r":

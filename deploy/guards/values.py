@@ -36,7 +36,7 @@ def checked(path: str, applied: str, list_path: str) -> str:
     last, pins = read_applied(read_capped(applied, VALUES_CAP, "applied values"))
     data = read_capped(path, VALUES_CAP, "values")
     text = check_values(data, last, int(time.time()))
-    kept = keep_pins(text, read_listed(list_path), pins)
+    kept = keep_pins(text, proposal_addresses(list_path), pins)
     text += "".join(sorted(f"pin {n} {a}\n" for a, n in kept.items()))
     # apply reads them back with the same cap
     if len(text) > VALUES_CAP:
@@ -93,7 +93,7 @@ def read_list(path: str) -> list[re.Match[str]]:
     return list_rows(read_capped(path, LIST_CAP, "address list"))
 
 
-def read_listed(path: str) -> set[str]:
+def proposal_addresses(path: str) -> set[str]:
     """Return the verified list's addresses for proposals."""
     return {row["address"] for row in read_list(path) if not row["fund"]}
 

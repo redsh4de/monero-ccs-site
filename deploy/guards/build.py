@@ -44,7 +44,7 @@ def check_build(dist: str, hosts_path: str, tag_files: str) -> None:
     """Refuse a built site that holds anything a release may not."""
     allowed = read_hosts(hosts_path)
     files = Path(tag_files).rglob("*")
-    tag = {sha256(p) for p in files if p.is_file() and not p.is_symlink()}
+    tag_hashes = {sha256(p) for p in files if p.is_file() and not p.is_symlink()}
     paths = sorted(Path(dist).rglob("*"))
     built = {f"/{p.relative_to(dist).as_posix()}" for p in paths}
     for path in paths:
@@ -53,11 +53,11 @@ def check_build(dist: str, hosts_path: str, tag_files: str) -> None:
             raise Reject("build: a name holds more than A-Z a-z 0-9 . _ - /")
         if path.is_dir() and not path.is_symlink():
             continue
-        check_built_file(path, name, tag, built, allowed)
+        check_built_file(path, name, tag_hashes, built, allowed)
 
 
 def check_built_file(
-    path: Path, name: Path, tag: set[str], built: set[str], allowed: set[str]
+    path: Path, name: Path, tag_hashes: set[str], built: set[str], allowed: set[str]
 ) -> None:
     """Refuse a file of the build that the site does not serve, or a swapped one."""
     if not path.is_file() or path.is_symlink():
@@ -66,7 +66,7 @@ def check_built_file(
         raise Reject(f"build: {name} isn't a file type the site serves")
     # a dependency could swap a font or image for a picture of another address
     if path.suffix in BINARY_SUFFIXES:
-        if sha256(path) not in tag:
+        if sha256(path) not in tag_hashes:
             raise Reject(f"build: {name} isn't byte for byte a file of the tag")
         return
     raw = path.read_text(encoding="utf-8", errors="replace")

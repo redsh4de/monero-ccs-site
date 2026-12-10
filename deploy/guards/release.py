@@ -59,7 +59,7 @@ def refuse_unsafe_members(members: list[tarfile.TarInfo]) -> None:
         raise Reject("release: the archive is too big")
 
 
-def install_release(folder: str, keyring: str, version: int, dest: str) -> None:
+def unpack_release(folder: str, keyring: str, version: int, dest: str) -> None:
     """Verify that the folder holds release `version`, and unpack it into dest.
 
     The caller must:

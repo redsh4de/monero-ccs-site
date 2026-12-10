@@ -56,7 +56,7 @@ def json_texts(value: object) -> Iterator[str]:
         yield str(value)
 
 
-def check_links(
+def check_markup(
     name: str, page: str, allowed: set[str], listed: set[str], body: range
 ) -> None:
     """Refuse a page that is not plain, or that links where it may not.
@@ -155,4 +155,4 @@ def check_page(
         message = f"{name} shows {shown[0][:12]}..."
         raise Reject(f"site: {message}, which isn't on the signed list")
     if path.suffix == ".html":
-        check_links(name, page, allowed, listed, body)
+        check_markup(name, page, allowed, listed, body)

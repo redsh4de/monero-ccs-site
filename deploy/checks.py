@@ -75,7 +75,10 @@ def main(argv: list[str]) -> int:
                 print(values.check_addresses(keyring, path), end="")
             case ["apply", path, list_path]:
                 data = read_capped(path, values.VALUES_CAP, "values")
-                print(values.apply_list(data, values.read_listed(list_path)), end="")
+                print(
+                    values.apply_list(data, values.proposal_addresses(list_path)),
+                    end="",
+                )
             case ["status", path]:
                 status = read_capped(path, snapshot.STATUS_CAP, "status")
                 print(snapshot.check_status(status))
@@ -91,7 +94,7 @@ def main(argv: list[str]) -> int:
             case ["expiring", *keyrings] if keyrings:
                 keys.expiring(keyrings)
             case ["release", folder, keyring, version, dest]:
-                release.install_release(folder, keyring, int(version), dest)
+                release.unpack_release(folder, keyring, int(version), dest)
             case _:
                 print(__doc__, file=sys.stderr, end="")
                 return 2
