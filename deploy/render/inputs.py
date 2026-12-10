@@ -32,13 +32,19 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def page_file(slug: str) -> str:
+    """Return where a proposal's page goes in the site."""
+    return f"proposals/{slug}.html"
+
+
 def usable_name(stem: str) -> bool:
     """Return True if the name prints, fits a file system, and ends no address."""
-    path = f"proposals/{stem}.html"
+    path = page_file(stem)
     return (
         # on one line, so every list of files can hold it
         stem.isprintable()
-        and len(stem.encode()) <= 250
+        # the longest file name Linux file systems take, in bytes, with .html
+        and len(stem.encode()) <= 255 - len(".html")
         # as checks.py site reads the path, so .html cannot complete an address
         and not any(unlisted(path, set(), 0))
     )
@@ -55,14 +61,18 @@ def proposal_files(folder: Path) -> list[Path]:
 
 
 def read_wallets(path: Path) -> dict[str, Wallet]:
-    """Read the values file's proposal lines."""
+    """Read the values file's proposal lines, each field by its name."""
     wallets = {}
     for line in read_text(path).splitlines():
-        parts = line.split(" ")
-        if len(parts) == 5 and parts[0] == "proposal":
-            raised, contributions, address = (p.partition("=")[2] for p in parts[2:])
-            wallets[parts[1]] = Wallet(
-                raised, contributions, address if is_address(address) else ""
+        kind, _, rest = line.partition(" ")
+        if kind == "proposal":
+            name, *pairs = rest.split(" ")
+            fields = dict(pair.split("=", 1) for pair in pairs)
+            address = fields["address"]
+            wallets[name] = Wallet(
+                fields["raised"],
+                fields["contributions"],
+                address if is_address(address) else "",
             )
     return wallets
 
@@ -81,7 +91,7 @@ def read_addresses(path: Path) -> tuple[str, dict[str, str]]:
     return general_fund, qr_codes
 
 
-def read_pairs(path: Path) -> Iterator[tuple[str, str]]:
+def read_merged(path: Path) -> Iterator[tuple[str, str]]:
     """Yield the number and file name from each line of merged.tsv."""
     for line in read_text(path).splitlines():
         number, _, name = line.partition("\t")
@@ -92,13 +102,12 @@ def read_pairs(path: Path) -> Iterator[tuple[str, str]]:
 def read_merge_requests(folder: Path) -> list[dict]:
     """Return what the render reads of each open merge request, in GitLab's order."""
     entries = json.loads(read_text(folder / "open.json"))
-    if not isinstance(entries, list):
-        return []
+    # mrs.py writes nothing else, so anything else is corrupt, not no ideas
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        raise ValueError("open.json: not a list of merge requests")
     mrs = []
     # anyone can open a merge request, so its text is redacted
     for mr in entries:
-        if not isinstance(mr, dict):
-            continue
         adds = mr.get("adds")
         name = str(adds[0]) if isinstance(adds, list) and len(adds) == 1 else ""
         name = redact(name)
@@ -127,7 +136,7 @@ def read(folder: Path) -> Inputs:
         },
         wallets=read_wallets(folder / "values"),
         merged={
-            name: number for number, name in read_pairs(folder / "mr" / "merged.tsv")
+            name: number for number, name in read_merged(folder / "mr" / "merged.tsv")
         },
         merge_requests=read_merge_requests(folder / "mr"),
         general_fund=general_fund,

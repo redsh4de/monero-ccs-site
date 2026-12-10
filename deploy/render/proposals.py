@@ -1,5 +1,6 @@
 """Proposals, and ccs-back's rules for them."""
 
+import html
 import math
 import re
 from dataclasses import dataclass
@@ -9,8 +10,8 @@ from urllib.parse import quote
 
 import yaml  # type: ignore[import-untyped]
 
-from inputs import Wallet
-from safety import php_escape, redact
+from inputs import Wallet, page_file
+from safety import redact
 
 GITLAB = "https://repo.getmonero.org/"
 REPO = f"{GITLAB}monero-project/ccs-proposals"
@@ -80,7 +81,6 @@ class Proposal:
     payouts: list[Payout]
     merge_request: str | None
     markdown: str
-    body: str = ""  # Rendered Markdown, set by render.py
 
     @classmethod
     def from_file(
@@ -118,11 +118,11 @@ class Proposal:
 
     @property
     def url(self) -> str:
-        return f"/proposals/{quote(self.slug)}.html"
+        return f"/{quote(self.file)}"
 
     @property
     def file(self) -> str:
-        return f"proposals/{self.slug}.html"
+        return page_file(self.slug)
 
     @property
     def gitlab_url(self) -> str:
@@ -273,6 +273,11 @@ def payout(item: dict) -> Payout:
     return Payout(
         date=redact(field(item, "date")), amount=redact(field(item, "amount"))
     )
+
+
+def php_escape(text: str) -> str:
+    """Escape text the way ccs-back's htmlspecialchars(ENT_QUOTES) does."""
+    return html.escape(text).replace("&#x27;", "&#039;")
 
 
 def number(text: str) -> float:

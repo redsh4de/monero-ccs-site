@@ -4,7 +4,10 @@ import base64
 import struct
 import zlib
 
+# the light border the QR standard requires, in modules
 QUIET = 4
+# a code's side in modules, for each of the standard's versions, 1 to 40
+SIDES = [17 + 4 * version for version in range(1, 41)]
 
 
 def modules(code: str) -> list[list[bool]] | None:
@@ -13,7 +16,7 @@ def modules(code: str) -> list[list[bool]] | None:
         data = base64.b64decode(code, validate=True)
     except ValueError:
         return None
-    for size in range(21, 178, 4):
+    for size in SIDES:
         if (size * size + 7) // 8 == len(data):
             bits = [bool(byte >> (7 - i) & 1) for byte in data for i in range(8)]
             return [bits[row * size : (row + 1) * size] for row in range(size)]

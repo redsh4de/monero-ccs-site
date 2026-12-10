@@ -1,4 +1,4 @@
-"""Address checks, redaction and escaping, kept in one file to audit."""
+"""Address checks and redaction, shared by the render, checks.py and the signer."""
 
 import hashlib
 import html
@@ -113,11 +113,10 @@ def clean(text: str) -> str:
 
 
 def redact(text: str) -> str:
-    """Clean the text, and replace it with REMOVED if it shows an address."""
+    """Clean the text, and replace it with REMOVED if it shows an address.
+
+    It is read both as is and decoded, as the projects JSON escapes it once more.
+    """
     text = clean(text)
-    return REMOVED if any(unlisted(text, set())) else text
-
-
-def php_escape(text: str) -> str:
-    """Escape text the way ccs-back's htmlspecialchars(ENT_QUOTES) does."""
-    return html.escape(text).replace("&#x27;", "&#039;")
+    shows = any(unlisted(text, set(), 0)) or any(unlisted(text, set()))
+    return REMOVED if shows else text

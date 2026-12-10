@@ -2,13 +2,8 @@
 
 `render.py` fills the templates with an input folder, and writes the pages that show
 proposal data. These are the home, stage, proposal and donate pages,
-`/index.php/projects`, and the RSS feed of Funding Required, `/feed.xml`.
-
-```sh
-python3 deploy/render/render.py <input-dir> <templates-dir> <out-dir> [<cache-dir>]
-```
-
-The cache folder is optional, and speeds up later renders. The input folder holds:
+`/index.php/projects`, and the RSS feed of Funding Required, `/feed.xml`. Its
+docstring gives its arguments. The input folder holds:
 
 | Path             | Contents                                                    | Source                   |
 | :--------------- | :---------------------------------------------------------- | :----------------------- |

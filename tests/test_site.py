@@ -185,7 +185,7 @@ def test_a_listed_address_stays_when_the_data_beside_it_is_left_out(tmp_path):
     listed, data = "4" + "A" * 34 + CHECKSUMMED[:60], CHECKSUMMED[60:]
     (tmp_path / "page.html").write_text("<p>[[ link ]][[ data ]]</p>")
     run = render.Render({listed})
-    template = render.templates(tmp_path, ["page"], run.printable)["page"]
+    template = render.templates(tmp_path, ["page"], run.hole_for)["page"]
     values = {"link": f"monero:{listed}", "data": data}
     text, _ = run.fill(template, values)
     assert text == f"<p>monero:{listed}</p>"
@@ -197,7 +197,7 @@ def test_a_value_that_shows_an_unlisted_address_beside_a_listed_one_is_left_out(
     listed = "4" + "A" * 34 + CHECKSUMMED[:60]
     (tmp_path / "page.html").write_text("<p>[[ value ]]</p>")
     run = render.Render({listed})
-    template = render.templates(tmp_path, ["page"], run.printable)["page"]
+    template = render.templates(tmp_path, ["page"], run.hole_for)["page"]
     value = f"monero:{listed} {CHECKSUMMED}"
     text, _ = run.fill(template, {"value": value})
     assert text == "<p></p>"

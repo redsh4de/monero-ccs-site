@@ -19,7 +19,6 @@ import secrets
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
-from dataclasses import replace
 from email.utils import format_datetime
 from hashlib import sha256
 from html import escape
@@ -32,6 +31,7 @@ import linkify_it  # type: ignore[import-untyped]
 import markdown_it
 import mdit_py_plugins
 import mdurl
+import uc_micro  # type: ignore[import-untyped]
 from markupsafe import Markup
 
 # python3 -I leaves this folder off the import path
@@ -55,6 +55,11 @@ NODES = tuple(
 HOLE = secrets.token_hex(16)
 HOLES = re.compile(f"{HOLE}([0-9]+)[.]")
 
+
+def hole_at(index: int) -> str:
+    return f"{HOLE}{index}."
+
+
 # bytes, about seven times the whole site, so a template cannot fill the disk
 OUTPUT_CAP = 100_000_000
 
@@ -72,7 +77,17 @@ def source_hash(*modules: ModuleType) -> bytes:
     return digest.digest()
 
 
-BODY_CODE = source_hash(bodies, safety, markdown_it, mdit_py_plugins, linkify_it, mdurl)
+BODY_MODULES = (
+    bodies,
+    safety,
+    markdown_it,
+    mdit_py_plugins,
+    linkify_it,
+    mdurl,
+    uc_micro,
+)
+# and Python's version, for the standard library's entities and Unicode tables
+BODY_CODE = sys.version.encode() + source_hash(*BODY_MODULES)
 
 
 def check_template(template: nodes.Template, name: str) -> None:
@@ -111,14 +126,14 @@ class Render:
 
     # so Jinja calls this as it renders, for constants too
     @jinja2.pass_eval_context
-    def printable(self, _: object, value: object) -> object:
+    def hole_for(self, _: object, value: object) -> object:
         """Return a hole for what a template prints, or stop on anything else."""
         # an object's text holds its place in memory, so two renders would differ
         if not isinstance(value, (str, int, float, jinja2.Undefined)):
             raise TypeError(f"a template prints a {type(value).__name__}")
         self.spend(len(shown(value).encode()))
         self.printed.append(value)
-        return Markup(f"{HOLE}{len(self.printed) - 1}.")
+        return Markup(hole_at(len(self.printed) - 1))
 
     def fill(
         self, template: jinja2.Template, values: Mapping[str, object]
@@ -168,7 +183,6 @@ def body_html(markdown: str, cache: Path | None, used: set[str]) -> str:
         return path.read_bytes().decode()
     html = bodies.render(markdown)
     # synced, then renamed, as a later render trusts the name
-    cache.mkdir(parents=True, exist_ok=True)
     with open(path.with_suffix(".tmp"), "w", encoding="utf-8") as file:
         file.write(html)
         os.fsync(file.fileno())
@@ -198,7 +212,7 @@ def kept(
     A text that shows an address the list lacks, alone or with the text near it,
     is left out, so no data makes checks.py site refuse a file.
     """
-    stay = stays(texts, listed, decodes)
+    texts, stay = list(texts), stays(texts, listed, decodes)
     for passes in range(2):
         text, spans = filled(skeleton, texts)
         out = touched(spans, safety.unlisted(text, listed, decodes), stay)
@@ -245,7 +259,7 @@ def feed(proposals: list[content.Proposal], site_url: str, listed: set[str]) -> 
 
     def hole(value: str) -> str:
         texts.append(shown(value))
-        return f"{HOLE}{len(texts) - 1}."
+        return hole_at(len(texts) - 1)
 
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
@@ -281,7 +295,7 @@ def write_proposals(
     Path(f"{out}.spans").unlink(missing_ok=True)
     for proposal in proposals:
         body = Markup(body_html(proposal.markdown, cache, used))
-        text, values = run.fill(template, {"it": replace(proposal, body=body)})
+        text, values = run.fill(template, {"it": proposal, "body": body})
         # where the body went in, so nothing a template writes can widen it
         at = next((at for value, at in values if value is body), range(0))
         spans[proposal.file] = [at.start, at.stop]
@@ -327,12 +341,14 @@ def main() -> None:
         sys.exit(__doc__)
     in_dir, template_dir, out = (Path(arg) for arg in sys.argv[1:4])
     cache = Path(sys.argv[4]) if len(sys.argv) == 5 else None
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
 
     given = inputs.read(in_dir)
     site = content.build(given)
     run = Render(set(given.qr_codes))
     names = ["home", "proposal", "donate", *site.stage_pages]
-    pages = templates(template_dir, names, run.printable)
+    pages = templates(template_dir, names, run.hole_for)
     used = write_proposals(run, pages["proposal"], site.proposals, out, cache)
     write_lists(run, pages, site, out)
     proposals = site.in_stage("funding-required")
