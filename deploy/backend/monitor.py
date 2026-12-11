@@ -148,7 +148,8 @@ def read_status(circuit: str) -> tuple[int, str]:
         fetched = fetch_url(url, STATUS, circuit, "-w", "%{certs}", stdout=certs)
     if fetched:
         check_certificate()
-    data = fetched and lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "status")
+    cap = snapshot.STATUS_CAP
+    data = lib.checked(read_capped, STATUS, cap, "status") if fetched else None
     names = lib.checked(snapshot.check_status, data) if data else None
     return require("status", names, "status.json is missing or malformed")
 
@@ -201,7 +202,10 @@ def take_release(version: int) -> Path:
 
 
 def check_stall(commit: str) -> None:
-    """Alert when the site's commit differs from ccs-back's for over an hour."""
+    """Alert when the site's commit differs from ccs-back's for over an hour.
+
+    The web server fetches at least hourly, so a commit older than that is stalled.
+    """
     head = lib.output(*GIT, "rev-parse", "HEAD").strip()
     check(
         "stall",
