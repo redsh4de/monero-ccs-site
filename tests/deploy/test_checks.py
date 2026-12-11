@@ -64,7 +64,7 @@ def test_status_returns_the_release_and_commit():
             {"release": 1_000_000, "commit": COMMIT}, id="release over 999999"
         ),
         pytest.param("[" * 100_000, id="nested past Python's recursion limit"),
-        pytest.param({"release": 7, "commit": "abc"}, id="a short commit"),
+        pytest.param({"release": 7, "commit": COMMIT[:39]}, id="a short commit"),
         pytest.param({"release": 7, "commit": COMMIT + "~1"}, id="more after a commit"),
         pytest.param({"release": 7}, id="a missing field"),
         pytest.param("nope", id="not JSON"),

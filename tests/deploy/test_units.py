@@ -62,6 +62,12 @@ def test_the_services_that_need_no_network_have_none(installed, service):
 @pytest.mark.parametrize(
     "unit, setting",
     [
+        ("ccs-monitor.service", "RuntimeDirectoryPreserve=yes"),
+        (
+            "ccs-monitor.service",
+            "Environment=ALL_PROXY=socks5h://localhost/run/tor/socks",
+        ),
+        ("ccs-monitor.service", "LoadCredential=heartbeat_url:/etc/ccs/heartbeat_url"),
         ("ccs-monitor.service", "MemoryMax=1G"),
         ("ccs-monitor.service", "LimitFSIZE=300M"),
         ("ccs-monitor.service", "RestrictAddressFamilies=AF_UNIX"),
