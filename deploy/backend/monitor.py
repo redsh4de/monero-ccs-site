@@ -78,26 +78,10 @@ def require[T](name: str, value: T | None, text: str) -> T:
     return value
 
 
-def new_circuit() -> str:
-    """Return a new SOCKS user name, for a Tor circuit of its own.
-
-    The web server then cannot tie one set of requests to another by their exit.
-    """
-    return secrets.token_hex(8)
-
-
 def fetch_url(url: str, file: Path, circuit: str, *curl: str, **options) -> bool:
-    """Download one file on that Tor circuit, through the proxy in ALL_PROXY."""
+    """Download one file through Tor, on a circuit of its own for each proxy user."""
     proxy = ["--proxy-user", f"{circuit}:x"]
     return lib.succeeds("curl", *DOWNLOAD, *proxy, *curl, "-o", file, url, **options)
-
-
-def fetch_page(url: str, file: Path, circuit: str) -> bool:
-    """Download one page as Tor Browser asks for it.
-
-    The web server then cannot single out the monitor by its requests.
-    """
-    return fetch_url(url, file, circuit, *BROWSER)
 
 
 def status_py(release: Path, *arguments: str | Path) -> bytes:
@@ -399,7 +383,8 @@ def compare_page(path: str, circuit: str) -> None:
     """
     page = RUN_DIR / "page"
     url = f"{lib.SITE}/{urllib.parse.quote(path)}"
-    same = fetch_page(url, page, circuit) and is_same(page, EXPECTED_DIR / path)
+    fetched = fetch_url(url, page, circuit, *BROWSER)
+    same = fetched and is_same(page, EXPECTED_DIR / path)
     name = lib.sha256(path.encode())[:16]
     check(f"page-{name}", not same, f"page {path}{PAGE_DIFFERS}")
 
@@ -426,7 +411,7 @@ def monitor() -> None:
     check_keys()
     # two new circuits, so the web server cannot tie the pages to the request
     # for status.json, which marks the monitor
-    status_circuit, page_circuit = new_circuit(), new_circuit()
+    status_circuit, page_circuit = secrets.token_hex(8), secrets.token_hex(8)
     version, commit = read_status(status_circuit)
     release = take_release(version)
     check_site_commit(commit)
