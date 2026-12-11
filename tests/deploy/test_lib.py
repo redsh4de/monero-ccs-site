@@ -40,6 +40,14 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
     assert not (out / "mr/log").exists()
 
 
+def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path):
+    """A merge request's description can quote another's line."""
+    quoted = "monero-project/ccs-proposals!7\n\nSee merge request "
+    merge(merged, "five", "g.md", "x\n", quoted + "monero-project/ccs-proposals!12")
+    lib.export_tree(merged / ".git", "master", tmp_path / "out")
+    assert "12\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
+
+
 def test_check_tree_size_refuses_a_tree_one_entry_past_its_cap(merged):
     """The four files of the tip count against a cap of three."""
     lib.check_tree_size(merged / ".git", "master", 4, 1000000)

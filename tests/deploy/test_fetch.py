@@ -328,3 +328,17 @@ def test_a_gitlab_that_stalls_makes_the_fetch_give_up_in_time(fetched, stalling)
     failed = run(*command, refusal="fetch: content failed", env=env, timeout=200)
     assert failed.returncode == 1, "fetch.py did not give up within 150 s"
     assert (fetched.alerts / "fetch").exists()
+
+
+def test_the_same_gitlab_line_calls_the_api_after_55_minutes(fetched):
+    before = requests(fetched)
+    (fetched.ccs / "fetch/last-fetch").write_text(f"{int(time.time()) - 3300}\n")
+    fetched.fetch()
+    assert requests(fetched) > before
+
+
+def test_a_head_sha_that_is_no_hash_names_no_cache_file(fetched):
+    fetched.server.set_merge_requests([{"iid": 3, "sha": "/../../../in/values"}])
+    fetched.values(8)
+    fetched.fetch()
+    assert adds(fetched) == {}
