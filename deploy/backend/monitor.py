@@ -249,9 +249,9 @@ def is_recently_verified(snapshot_sum: str) -> bool:
     return verified_sum == snapshot_sum and fresh
 
 
-def verify_merge_requests(release: Path, snapshot: bytes) -> str:
+def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
     """Return why the site's merge requests are unverified, or "" when GitLab's match."""
-    snapshot_sum = lib.sha256(snapshot)
+    snapshot_sum = lib.sha256(site_mrs)
     if is_recently_verified(snapshot_sum):
         return ""
     gitlab = RUN_DIR / "gitlab"
@@ -260,7 +260,7 @@ def verify_merge_requests(release: Path, snapshot: bytes) -> str:
         lib.get_merge_requests(gitlab / "mr", STATE_DIR / "changes")
     except subprocess.CalledProcessError:
         return NO_GITLAB
-    if status_py(release, "mrs", gitlab) != snapshot:
+    if status_py(release, "mrs", gitlab) != site_mrs:
         return MRS_DIFFER
     lib.write(STATE_DIR / "mrs-verified", f"{snapshot_sum} {NOW}")
     return ""
@@ -269,9 +269,9 @@ def verify_merge_requests(release: Path, snapshot: bytes) -> str:
 def check_snapshot(release: Path) -> None:
     """Restore the site's merge requests, and compare them with GitLab's."""
     text = "status.json's merge requests are malformed"
-    snapshot = require("snapshot", read_snapshot(release), text)
+    site_mrs = require("snapshot", read_snapshot(release), text)
     try:
-        text = verify_merge_requests(release, snapshot)
+        text = verify_merge_requests(release, site_mrs)
     except lib.FAILED as error:
         lib.log_failed(error)
         text = "the site's merge requests can't be compared with GitLab's"
@@ -334,8 +334,8 @@ def check_render(release: Path, commit: str) -> None:
     render_expected(release, commit, inputs_hash)
     check_addresses()
     hosts = release / "deploy/site-hosts"
-    listed = lib.accepts(site.check_site, EXPECTED_DIR, RUN_DIR / "addresses", hosts)
-    check("unlisted", not listed, "the render shows an address or a link it may not")
+    allowed = lib.accepts(site.check_site, EXPECTED_DIR, RUN_DIR / "addresses", hosts)
+    check("unlisted", not allowed, "the render shows an address or a link it may not")
 
 
 def list_always() -> set[str]:
