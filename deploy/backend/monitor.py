@@ -108,8 +108,7 @@ def check_keys() -> None:
     try:
         keys.expiring([str(lib.RELEASE_SIGNERS), str(lib.ADDRESS_SIGNERS)])
     except Reject as reason:
-        # a refusal may quote an input, so it is escaped
-        text, expiring = ascii(str(reason))[1:-1] or text, True
+        text, expiring = str(reason) or text, True
     # a check that crashes alerts too
     except Exception:
         traceback.print_exc()
@@ -176,7 +175,7 @@ def get_verified_release(version: str) -> Path | None:
     keyring = lib.RELEASE_SIGNERS
     if not lib.accepts(unpack_release, download, keyring, int(version), tree):
         return None
-    tree.rename(release)
+    lib.rename_synced(tree, release)
     return release
 
 

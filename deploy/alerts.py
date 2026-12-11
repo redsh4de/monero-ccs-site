@@ -31,6 +31,8 @@ class Alerts:
         A failing check alerts after hold seconds, then every repeat seconds.
         """
         state = self.folder / name
+        # one line each, so a name from a merge request cannot forge another alert
+        text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
         since, sent = self.now, 0
         # a missing or damaged state counts as none
         with contextlib.suppress(ValueError):

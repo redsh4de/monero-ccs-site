@@ -282,6 +282,11 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
 
 
+def test_a_text_holding_a_newline_posts_as_one_alert(alerts):
+    alerts.run(1000, ("a", 1, 0, 9999, "A\nresolved: B"))
+    assert alerts.server.alerts() == ["A\\nresolved: B (a)"]
+
+
 def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
     check = ("a", 1, 600, 86400, "A")
     for now in [2_000_000_000, 1_000_000_000, 1_000_000_700]:
