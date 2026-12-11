@@ -65,6 +65,7 @@ def test_status_returns_the_release_and_commit():
         ),
         pytest.param("[" * 100_000, id="nested past Python's recursion limit"),
         pytest.param({"release": 7, "commit": "abc"}, id="a short commit"),
+        pytest.param({"release": 7, "commit": COMMIT + "~1"}, id="more after a commit"),
         pytest.param({"release": 7}, id="a missing field"),
         pytest.param("nope", id="not JSON"),
         pytest.param([1, 2], id="a list, not an object"),
@@ -114,6 +115,11 @@ def test_a_merge_request_with_any_field_value_is_read_or_refused_never_a_crash(
 
 def test_the_fuzzed_merge_request_is_read():
     check_snapshot(status({"merge_requests": [MERGE_REQUEST]}))
+
+
+def test_a_merge_request_with_another_field_is_refused():
+    with pytest.raises(Reject, match="other fields"):
+        check_snapshot(status({"merge_requests": [{**MERGE_REQUEST, "x": 1}]}))
 
 
 def test_a_snapshot_of_more_merge_requests_than_mrs_py_reads_is_refused():
