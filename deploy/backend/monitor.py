@@ -269,7 +269,7 @@ def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
     return ""
 
 
-def check_snapshot(release: Path) -> None:
+def check_merge_requests(release: Path) -> None:
     """Restore the site's merge requests, and compare them with GitLab's."""
     text = "status.json's merge requests are malformed"
     site_mrs = require("snapshot", read_snapshot(release), text)
@@ -282,8 +282,8 @@ def check_snapshot(release: Path) -> None:
     check("merge-requests", bool(text), text, hold=4500)
 
 
-def build_values() -> str:
-    """Build the render's values from the backend's latest file, and return their hash.
+def check_values() -> str:
+    """Check the backend's latest values, build the render's, and return their hash.
 
     The web server builds them the same way. A site with other values fails the
     page compare, index.php/projects first.
@@ -331,7 +331,7 @@ def check_addresses() -> None:
 
 def check_render(release: Path, commit: str) -> None:
     """Render the site as it should be, and check it."""
-    values_sum = build_values()
+    values_sum = check_values()
     status_sum = lib.sha256(STATUS.read_bytes())
     inputs_hash = lib.sha256(f"{status_sum}\n{values_sum}\n".encode())
     render_expected(release, commit, inputs_hash)
@@ -424,7 +424,7 @@ def monitor() -> None:
     version, commit = read_status(status_circuit)
     release = take_release(version)
     check_site_commit(commit)
-    check_snapshot(release)
+    check_merge_requests(release)
     check_render(release, commit)
     compare_pages(page_circuit)
 
