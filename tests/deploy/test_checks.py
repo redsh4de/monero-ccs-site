@@ -1,5 +1,6 @@
 """The guards' checks, as the deploy scripts call them."""
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -14,6 +15,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import lib
 from guards import values
@@ -22,7 +25,7 @@ from guards.common import Reject
 from guards.lockfile import check_lockfile
 from guards.release import unpack_release
 from guards.site import check_site
-from guards.snapshot import check_snapshot, check_status
+from guards.snapshot import SNAPSHOT_FIELDS, check_snapshot, check_status
 from harness import DEPLOY, REPO, replaced, run
 from signing import (
     CODE,
@@ -75,6 +78,42 @@ def test_status_refuses_a_malformed_file(data):
 def test_snapshot_refuses_json_nested_past_pythons_recursion_limit():
     with pytest.raises(Reject, match="snapshot: "):
         check_snapshot(status("[" * 100_000))
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats() | st.text(),
+    lambda inner: st.lists(inner) | st.dictionaries(st.text(), inner),
+)
+MERGE_REQUEST = {
+    "iid": 1,
+    "title": "t",
+    "author": "a",
+    "web_url": "https://gitlab.example/mr/1",
+    "created_at": "2026-01-01T00:00:00Z",
+    "adds": ["p.md"],
+    "upvotes": 0,
+    "downvotes": 0,
+}
+
+
+@given(st.binary() | JSON.map(lambda value: json.dumps(value).encode()))
+def test_any_status_json_is_read_or_refused_never_a_crash(data):
+    for check in (check_status, check_snapshot):
+        with contextlib.suppress(Reject):
+            check(data)
+
+
+@given(st.sampled_from(sorted(SNAPSHOT_FIELDS)), JSON)
+def test_a_merge_request_with_any_field_value_is_read_or_refused_never_a_crash(
+    field, value
+):
+    mrs = [{**MERGE_REQUEST, field: value}]
+    with contextlib.suppress(Reject):
+        check_snapshot(status({"merge_requests": mrs}))
+
+
+def test_the_fuzzed_merge_request_is_read():
+    check_snapshot(status({"merge_requests": [MERGE_REQUEST]}))
 
 
 @pytest.fixture
