@@ -8,7 +8,13 @@ import pytest
 from fetching import git
 from monitoring import ALWAYS, VALUES, Monitored, SiteServer, certificate, page
 from harness import replaced, stand_in
-from signing import ADDRESS_KEYRING, ADDRESS_LIST, publish
+from signing import (
+    ADDRESS_KEYRING,
+    ADDRESS_LIST,
+    RELEASE_KEYRING,
+    RELEASE_SIGNERS,
+    publish,
+)
 from web import DIST, B, C
 
 
@@ -126,6 +132,7 @@ def test_each_page_is_asked_for_as_tor_browser_asks(monitored):
     for path in ALWAYS:
         headers = monitored.site_server.headers[path]
         assert {name: headers[name] for name in TOR_BROWSER_16} == TOR_BROWSER_16
+        assert "gzip" in headers["Accept-Encoding"]
 
 
 def test_each_run_asks_for_status_json_and_the_pages_on_two_new_circuits(
@@ -372,14 +379,21 @@ def test_a_render_that_shows_an_unlisted_address_alerts(monitored):
     ]
 
 
-def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(monitored, keys):
-    keys.gpg("--quick-gen-key", "soon-expiring", "ed25519", "sign", "10d")
+@pytest.mark.parametrize(
+    "keyring, signers",
+    [(ADDRESS_KEYRING, ["addresser"]), (RELEASE_KEYRING, RELEASE_SIGNERS)],
+)
+def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(
+    monitored, keys, keyring, signers
+):
+    name = f"{keyring.stem}-soon"
+    keys.gpg("--quick-gen-key", name, "ed25519", "sign", "10d")
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
-    keys.keyring(ADDRESS_KEYRING, "addresser", "soon-expiring")
+    keys.keyring(keyring, *signers, name)
     monitored.failing_for("key-expiry", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
-        f"ccs monitor: keys expire: soon-expiring: {day} (key-expiry)"
+        f"ccs monitor: keys expire: {name}: {day} (key-expiry)"
     ]
 
 

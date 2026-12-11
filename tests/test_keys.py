@@ -11,9 +11,14 @@ def export(keys, tmp_path, name):
 
 
 def test_key_expiring_within_30_days_is_named(keys, tmp_path):
-    keys.gpg("--quick-gen-key", "soon-expiring", "ed25519", "sign", "10d")
+    keys.gpg("--quick-gen-key", "soon-expiring", "ed25519", "sign", "29d")
     with pytest.raises(Reject, match="soon-expiring: 20"):
         expiring([export(keys, tmp_path, "soon-expiring")])
+
+
+def test_key_expiring_after_30_days_passes(keys, tmp_path):
+    keys.gpg("--quick-gen-key", "later", "ed25519", "sign", "31d")
+    expiring([export(keys, tmp_path, "later")])
 
 
 def test_primary_key_expiring_ends_its_subkeys_signing(keys, tmp_path):

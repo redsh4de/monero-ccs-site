@@ -1,6 +1,5 @@
 """A site the monitor checks: its pages, ccs-back's checkout, and the backend."""
 
-import ast
 import hashlib
 import json
 import shutil
@@ -13,17 +12,21 @@ from urllib.parse import unquote, urlsplit
 
 from fake_server import FakeServer
 from fetching import Fetcher
-from harness import DEPLOY, EXAMPLE, replaced, run
+from harness import EXAMPLE, replaced, run
 from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
 from web import A, B, as_pushed
 
 VALUES = Path("/var/lib/ccs-backend/values")
-# monitor.py reads its unit's environment on import, so its ALWAYS is read from source
-ALWAYS = next(
-    ast.literal_eval(node.value)
-    for node in ast.parse((DEPLOY / "backend/monitor.py").read_text()).body
-    if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ALWAYS"
-)
+ALWAYS = [
+    "index.html",
+    "ideas/index.html",
+    "funding-required/index.html",
+    "work-in-progress/index.html",
+    "completed-proposals/index.html",
+    "donate/index.html",
+    "index.php/projects",
+    "feed.xml",
+]
 
 
 def certificate(path: Path, days: int) -> Path:
