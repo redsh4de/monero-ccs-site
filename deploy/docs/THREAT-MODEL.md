@@ -62,8 +62,9 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | The web server                                        | Show wrong vote counts on the Ideas page                   | Not detected: the monitor compares the merge requests with GitLab's without their vote counts, which change faster than the site fetches them                                                                                          | `status.py mrs`                                  |
 
 **The web server can tell the monitor apart from a visitor.** The monitor fetches
-`status.json` and the pages over two new Tor circuits each run, and asks for each page
-as Tor Browser does. But curl's TLS still differs from a browser's.
+`status.json` and the pages over two new Tor circuits each run. It asks for each page
+with Tor Browser's user agent and `Accept` headers. But curl's TLS and its other
+headers still differ from a browser's.
 
 The alert URL reaches only the two units that send alerts, as a systemd credential, and
 `install.py`, which posts each install. The web server's render never sees it, but the
