@@ -116,6 +116,12 @@ def test_the_fuzzed_merge_request_is_read():
     check_snapshot(status({"merge_requests": [MERGE_REQUEST]}))
 
 
+def test_a_snapshot_of_more_merge_requests_than_mrs_py_reads_is_refused():
+    check_snapshot(status({"merge_requests": [MERGE_REQUEST] * 1_000}))
+    with pytest.raises(Reject, match="at most 1,000 merge requests"):
+        check_snapshot(status({"merge_requests": [MERGE_REQUEST] * 1_001}))
+
+
 @pytest.fixture
 def deploy(tmp_path) -> Path:
     """Return a copy of deploy/, for a test to plant files beside its scripts."""

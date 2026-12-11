@@ -50,7 +50,7 @@ class SiteServer:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def serve(self, root: Path) -> None:
-        self.root, self.requested = root, []
+        self.root, self.requested, self.headers = root, [], {}
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -62,7 +62,9 @@ class SiteHandler(SimpleHTTPRequestHandler):
         super().__init__(request, address, server, directory=server.site.root)
 
     def log_request(self, *args):
-        self.server.site.requested.append(unquote(urlsplit(self.path).path)[1:])
+        path = unquote(urlsplit(self.path).path)[1:]
+        self.server.site.requested.append(path)
+        self.server.site.headers[path] = self.headers
 
 
 class Monitored:

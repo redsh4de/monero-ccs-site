@@ -103,6 +103,64 @@ def test_every_page_with_a_template_of_its_own_is_always_checked():
     assert pages and pages <= set(ALWAYS)
 
 
+def test_a_file_whose_name_needs_quoting_in_a_url_is_compared(monitored):
+    name = "a b#c.txt"
+    for root in (monitored.site, monitored.state / "expected"):
+        (root / name).write_text("x")
+    offset = monitored.expected().index(name)
+    (monitored.state / "sample-offset").write_text(f"{offset}\n")
+    monitored.monitor()
+    assert name in monitored.site_server.requested
+    assert monitored.failures() == []
+
+
+TOR_BROWSER_16 = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/153.0",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.5",
+}
+
+
+def test_each_page_is_asked_for_as_tor_browser_asks(monitored):
+    monitored.monitor()
+    for path in ALWAYS:
+        headers = monitored.site_server.headers[path]
+        assert {name: headers[name] for name in TOR_BROWSER_16} == TOR_BROWSER_16
+
+
+def test_each_run_asks_for_status_json_and_the_pages_on_two_new_circuits(
+    monitored, tmp_path
+):
+    """Each request to the site is bounded in time and size, too."""
+    log = tmp_path / "curl.log"
+    curl = f'#!/bin/sh\nprintf "%s\\n" "$@" @@ >>{log}\nexec /usr/bin/curl "$@"\n'
+    path = stand_in(tmp_path / "bin", "curl", curl)
+
+    def circuits() -> tuple[set[str], set[str]]:
+        """Return the proxy users of the last run's site requests: status.json's, pages'."""
+        status, pages = set(), set()
+        for call in log.read_text().split("@@\n")[:-1]:
+            args = call.splitlines()
+            if args[-1].startswith(monitored.site_server.url):
+                assert "--max-time" in args and "--max-filesize" in args
+                user = args[args.index("--proxy-user") + 1]
+                (status if args[-1].endswith("/status.json") else pages).add(user)
+        log.unlink()
+        return status, pages
+
+    monitored.monitor(PATH=path)
+    status, pages = circuits()
+    assert len(status) == len(pages) == 1 and status != pages
+    monitored.monitor(PATH=path)
+    assert circuits()[0].isdisjoint(status | pages)
+
+
+def test_a_run_deletes_the_releases_the_site_no_longer_runs(monitored):
+    (monitored.state / "releases/7").mkdir()
+    monitored.monitor()
+    assert sorted(p.name for p in (monitored.state / "releases").iterdir()) == ["1"]
+
+
 def test_values_unlike_the_backends_show_in_the_projects_page(monitored):
     VALUES.write_text(replaced(VALUES.read_text(), "raised=10 ", "raised=11 "))
     monitored.monitor()
@@ -339,11 +397,17 @@ def test_a_damaged_state_file_counts_as_none(monitored, path, damaged):
 def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     monitored, tmp_path
 ):
-    pem = certificate(tmp_path / "site.pem", 10)
-    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
+    pem = certificate(tmp_path / "site.pem", 13)
+    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 13 * 86400))
     monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
     text = f"ccs monitor: the site's certificate expires on {day}"
     assert monitored.reason("cert-expiry") == text
+
+
+def test_a_site_certificate_valid_for_over_14_days_does_not_alert(monitored, tmp_path):
+    pem = certificate(tmp_path / "site.pem", 15)
+    monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
+    assert "cert-expiry" not in monitored.failures()
 
 
 def test_a_site_certificate_whose_date_curl_does_not_give_alerts(monitored):
@@ -402,6 +466,8 @@ def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
 def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     trust = ("-c", "safe.directory=*")
     git(monitored.checkout, *trust, "commit", "-q", "--allow-empty", "-m", "newer")
+    monitored.monitor()
+    monitored.age("stall", 700)
     monitored.monitor()
     assert monitored.server.alerts() == []
     monitored.age("stall", 3700)
