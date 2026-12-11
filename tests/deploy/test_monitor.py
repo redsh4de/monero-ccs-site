@@ -132,11 +132,11 @@ def test_an_always_checked_page_missing_from_the_render_alerts(monitored):
 
 
 def test_a_failing_page_that_left_the_site_resolves(monitored):
-    name, text = "page-ffffffffffffffff", "ccs monitor: page gone/away.html"
-    state = f"{int(time.time())} 1 {text} differs from the expected render\n"
-    (monitored.alerts / name).write_text(state)
+    name = "page-ffffffffffffffff"
+    (monitored.alerts / name).write_text(f"{int(time.time())} 1 -\n")
     monitored.monitor()
-    assert monitored.server.alerts() == [f"resolved: {text} left the site ({name})"]
+    text = "ccs monitor: a failing page left the site"
+    assert monitored.server.alerts() == [f"resolved: {text} ({name})"]
 
 
 def test_every_file_is_compared_within_the_sample_rotation(monitored):

@@ -26,10 +26,10 @@ from guards.common import read_capped  # noqa: E402
 
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
+STATUS = RUN_DIR / "status.json"
 EXPECTED_DIR = STATE_DIR / "expected"
 CHECKOUT = Path(os.environ["CCS_BACK"], "proposals")
 BACKEND_VALUES = Path("/var/lib/ccs-backend/values")
-MESSAGE_PREFIX = "ccs monitor:"
 # what Tor Browser asks for a page, so the web server cannot single out the monitor by
 # its requests; keep it to each Tor Browser major release
 BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/153.0"
@@ -38,7 +38,6 @@ BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}
 BROWSER += ["-H", "Accept-Language: en-US,en;q=0.5"]
 DOWNLOAD = "--disable -fsS -L --max-time 60 --max-filesize 200000000".split()
 GIT = ["git", "-C", str(CHECKOUT)]
-PAGE_DIFFERS = " differs from the expected render"
 MRS_DIFFER = "the site's merge requests differ from GitLab's"
 NO_GITLAB = (
     "GitLab's merge request API doesn't answer, so the site's merge requests are"
@@ -54,6 +53,8 @@ ALWAYS = [
     "index.php/projects",
     "feed.xml",
 ]
+# files compared in turn on each run, beside those compared on every run
+SAMPLE = 10
 NOW = int(time.time())
 ALERTS = Alerts.in_memory(NOW)
 
@@ -67,7 +68,7 @@ def check(name: str, failing: bool, text: str, hold: int = 600) -> None:
 
     The default hold of 10 minutes is the second failing run.
     """
-    ALERTS.check(name, failing, hold, repeat=86400, text=f"{MESSAGE_PREFIX} {text}")
+    ALERTS.check(name, failing, hold, repeat=86400, text=f"ccs monitor: {text}")
 
 
 def require[T](name: str, value: T | None, text: str) -> T:
@@ -106,20 +107,6 @@ def check_keys() -> None:
     check("key-expiry", expiring, text)
 
 
-def read_site_status(circuit: str) -> str | None:
-    """Return the "<release> <commit>" that the site's status.json names, or None.
-
-    The web server is not trusted, so guards/snapshot.py checks both fields.
-    """
-    status = RUN_DIR / "status.json"
-    with open(RUN_DIR / "certs", "w") as certs:
-        url = f"{lib.SITE}/status.json"
-        if not fetch_url(url, status, circuit, "-w", "%{certs}", stdout=certs):
-            return None
-    data = lib.checked(read_capped, status, snapshot.STATUS_CAP, "status")
-    return lib.checked(snapshot.check_status, data) if data else None
-
-
 def read_expiry() -> bytes:
     """Return when the certificate that served status.json expires, as curl says.
 
@@ -147,11 +134,20 @@ def check_certificate() -> None:
     check("cert-expiry", expiring, f"the site's certificate expires on {day}")
 
 
-def read_status(circuit: str) -> list[str]:
-    """Read the site's status.json, and return its release and commit."""
-    status = read_site_status(circuit)
+def read_status(circuit: str) -> tuple[str, str]:
+    """Return the release and commit that the site's status.json names.
+
+    The web server is not trusted, so guards/snapshot.py checks both fields.
+    """
+    with open(RUN_DIR / "certs", "w") as certs:
+        url = f"{lib.SITE}/status.json"
+        fetched = fetch_url(url, STATUS, circuit, "-w", "%{certs}", stdout=certs)
     check_certificate()
-    return require("status", status, "status.json is missing or malformed").split()
+    data = fetched and lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "status")
+    names: str | None = lib.checked(snapshot.check_status, data) if data else None
+    text = "status.json is missing or malformed"
+    version, commit = require("status", names, text).split()
+    return version, commit
 
 
 def get_verified_release(version: str) -> Path | None:
@@ -188,7 +184,7 @@ def is_recent_enough(version: int, release: Path) -> bool:
 
 
 def take_release(version: str) -> Path:
-    """Verify the site's release, and return its folder."""
+    """Verify the site's release, delete the others, and return its folder."""
     text = f"release {version} doesn't download or verify"
     release = require("release", get_verified_release(version), text)
     lib.keep(f"{STATE_DIR}/releases/", release, release)
@@ -225,12 +221,11 @@ def read_snapshot(release: Path) -> bytes | None:
 
     Return None when status.json's merge requests are malformed.
     """
-    status = RUN_DIR / "status.json"
-    data = lib.checked(read_capped, status, snapshot.STATUS_CAP, "snapshot")
+    data = lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "snapshot")
     if not data or not lib.accepts(snapshot.check_snapshot, data):
         return None
     try:
-        status_py(release, "restore", status, RUN_DIR / "in")
+        status_py(release, "restore", STATUS, RUN_DIR / "in")
         return status_py(release, "mrs", RUN_DIR / "in")
     except lib.FAILED:
         return None
@@ -323,7 +318,7 @@ def check_addresses() -> None:
 def check_render(release: Path, commit: str) -> None:
     """Render the site as it should be, and check it."""
     values_sum = build_values()
-    status_sum = lib.sha256((RUN_DIR / "status.json").read_bytes())
+    status_sum = lib.sha256(STATUS.read_bytes())
     inputs_hash = lib.sha256(f"{status_sum}\n{values_sum}\n".encode())
     render_expected(release, commit, inputs_hash)
     check_addresses()
@@ -344,29 +339,30 @@ def list_always() -> set[str]:
 
 
 def list_sample(files: list[str]) -> list[str]:
-    """Return the next ten files, from where the last run stopped."""
+    """Return the next SAMPLE files, from where the last run stopped."""
     if not files:
         return []
     offset_file = STATE_DIR / "sample-offset"
     offset = int(lib.read(offset_file) or 0)
     if offset >= len(files):
         offset = 0
-    lib.write(offset_file, str((offset + 10) % len(files)))
-    return [files[(offset + i) % len(files)] for i in range(min(10, len(files)))]
+    lib.write(offset_file, str((offset + SAMPLE) % len(files)))
+    return [files[(offset + i) % len(files)] for i in range(min(SAMPLE, len(files)))]
+
+
+def page_check(path: str) -> str:
+    """Return the name of the check that compares the file at path."""
+    return f"page-{lib.sha256(path.encode())[:16]}"
 
 
 def list_failing(listed: set[str]) -> list[str]:
     """Return each failing page still listed, so it is compared again until it passes."""
-    again = []
-    for state in sorted(ALERTS.folder.glob("page-*")):
-        # compare_page records "<MESSAGE_PREFIX> page <path><PAGE_DIFFERS>"
-        _, _, text = lib.read(state).split(" ", 2)
-        path = text.removeprefix(f"{MESSAGE_PREFIX} page ").removesuffix(PAGE_DIFFERS)
-        if path in listed:
-            again.append(path)
-        else:
-            check(state.name, False, f"page {path} left the site")
-    return again
+    checks = {page_check(path): path for path in listed}
+    failing = ALERTS.names("page-")
+    for name in failing:
+        if name not in checks:
+            check(name, False, "a failing page left the site")
+    return [checks[name] for name in failing if name in checks]
 
 
 def is_same(fetched: Path, expected: Path) -> bool:
@@ -386,8 +382,7 @@ def compare_page(path: str, circuit: str) -> None:
     url = f"{lib.SITE}/{urllib.parse.quote(path)}"
     fetched = fetch_url(url, page, circuit, *BROWSER)
     same = fetched and is_same(page, EXPECTED_DIR / path)
-    name = lib.sha256(path.encode())[:16]
-    check(f"page-{name}", not same, f"page {path}{PAGE_DIFFERS}")
+    check(page_check(path), not same, f"page {path} differs from the expected render")
 
 
 def compare_pages(circuit: str) -> None:
@@ -405,7 +400,6 @@ def compare_pages(circuit: str) -> None:
 
 
 def monitor() -> None:
-    """Clear the last run's files, then run each check in turn."""
     shutil.rmtree(RUN_DIR, ignore_errors=True)
     RUN_DIR.mkdir(parents=True)
     (STATE_DIR / "releases").mkdir(exist_ok=True)

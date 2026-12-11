@@ -5,6 +5,7 @@ last alerted (0 for never), and its newest text. A state changes only once its
 message is posted, so no alert is lost.
 """
 
+import glob
 import os
 from pathlib import Path
 
@@ -44,6 +45,10 @@ class Alerts:
         due = since + hold if sent == 0 else sent + repeat
         if self.now >= due:
             self.queue(f"{text} ({name})", "sent", name)
+
+    def names(self, prefix: str) -> list[str]:
+        """Return each check name that starts with prefix and has a state."""
+        return sorted(path.name for path in self.folder.glob(glob.escape(prefix) + "*"))
 
     def queue(self, message: str, action: str, name: str) -> None:
         self.messages.append(message)
