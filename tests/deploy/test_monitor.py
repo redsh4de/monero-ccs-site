@@ -7,7 +7,7 @@ import pytest
 
 from fetching import git
 from monitoring import ALWAYS, VALUES, Monitored, SiteServer, certificate, page
-from harness import replaced, stand_in
+from harness import EXAMPLE, replaced, stand_in
 from signing import (
     ADDRESS_KEYRING,
     ADDRESS_LIST,
@@ -424,6 +424,8 @@ def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     monitored, tmp_path
 ):
     pem = certificate(tmp_path / "site.pem", 13)
+    # the rest of the chain outlives it, as an intermediate certificate does
+    pem.write_text(pem.read_text() + certificate(tmp_path / "ca.pem", 365).read_text())
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 13 * 86400))
     monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
     text = f"ccs monitor: the site's certificate expires on {day}"
@@ -490,9 +492,14 @@ def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
 
 
 def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
+    """The expected render stays the site's commit's, so only the stall fails."""
     trust = ("-c", "safe.directory=*")
-    git(monitored.checkout, *trust, "commit", "-q", "--allow-empty", "-m", "newer")
+    shutil.copy(EXAMPLE / "proposals/example-funding.md", monitored.checkout / "b.md")
+    git(monitored.checkout, *trust, "add", "b.md")
+    git(monitored.checkout, *trust, "commit", "-q", "-m", "newer")
+    (monitored.state / "rendered").unlink()
     monitored.monitor()
+    assert monitored.failures() == ["stall"]
     monitored.age("stall", 700)
     monitored.monitor()
     assert monitored.server.alerts() == []

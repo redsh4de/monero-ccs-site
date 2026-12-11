@@ -62,6 +62,9 @@ def test_the_services_that_need_no_network_have_none(installed, service):
 @pytest.mark.parametrize(
     "unit, setting",
     [
+        ("ccs-monitor.service", "DynamicUser=yes"),
+        ("ccs-monitor.service", "StateDirectory=ccs-monitor"),
+        ("ccs-monitor.service", "UMask=0077"),
         ("ccs-monitor.service", "RuntimeDirectoryPreserve=yes"),
         (
             "ccs-monitor.service",

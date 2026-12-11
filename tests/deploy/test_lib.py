@@ -286,9 +286,10 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
 
 
-def test_a_text_holding_a_newline_posts_as_one_alert(alerts):
-    alerts.run(1000, ("a", 1, 0, 9999, "A\nresolved: B"))
-    assert alerts.server.alerts() == ["A\\nresolved: B (a)"]
+@pytest.mark.parametrize("control", ["\n", "\x1b", "\u202e"])
+def test_a_text_holding_a_control_character_posts_it_escaped(alerts, control):
+    alerts.run(1000, ("a", 1, 0, 9999, f"A{control}resolved: B"))
+    assert alerts.server.alerts() == [f"A{ascii(control)[1:-1]}resolved: B (a)"]
 
 
 def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts):
