@@ -250,6 +250,30 @@ def test_a_release_whose_status_json_shows_an_unlisted_address_is_refused(render
     assert rendered.tree() == tree
 
 
+def test_a_pin_is_kept_when_the_run_that_shows_its_address_fails_after_the_switch(
+    rendered, sign_list
+):
+    proposals = rendered.ccs / "fetch/trees" / COMMIT / "proposals"
+    shutil.copy(proposals / "example-no-address.md", proposals / "example-two.md")
+    sign_list(A, B)
+    rendered.push(raised="11", edit=set_address("example-no-address", B))
+    marker = rendered.ccs / "state/rendered"
+    marker.unlink()
+    marker.mkdir()
+    rendered.update(refusal="Is a directory")
+    marker.rmdir()
+    assert B in rendered.page("proposals/example-no-address.html")
+
+    def move(text):
+        line = f"proposal example-two raised=0 contributions=0 address={B}\n"
+        text = set_address("example-no-address", "-")(text)
+        return replaced(text, "gitlab ", line + "gitlab ")
+
+    rendered.push(raised="12", edit=move)
+    refused = rendered.update()
+    assert "example-two shows the address of example-no-address" in refused.stderr
+
+
 def test_a_release_whose_render_fails_keeps_the_site_and_leaves_the_values_unapplied(
     rendered, tmp_path
 ):
@@ -273,3 +297,12 @@ def test_values_count_as_applied_only_once_shown(rendered, tmp_path):
     rendered.update()
     assert rendered.raised() == 15.0
     assert rendered.applied() > applied
+
+
+def test_two_trees_are_kept_through_a_linked_ccs_dir(rendered, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(rendered.ccs)
+    for raised in ("12", "13"):
+        rendered.push(raised=raised)
+        rendered.update(CCS_DIR=str(link))
+        assert rendered.trees() == 2

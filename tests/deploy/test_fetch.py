@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from fetching import git
 from harness import DEPLOY, EXAMPLE, run, stand_in
 
 
@@ -330,9 +331,29 @@ def test_a_gitlab_that_stalls_makes_the_fetch_give_up_in_time(fetched, stalling)
     assert (fetched.alerts / "fetch").exists()
 
 
-def test_the_same_gitlab_line_calls_the_api_after_55_minutes(fetched):
+def test_a_tag_named_master_does_not_hide_the_branch(fetcher):
+    tip = fetcher.tip()
+    git(fetcher.origin, "tag", "master", "master~1")
+    fetcher.values(1)
+    fetcher.fetch()
+    assert fetcher.links()[0] == str(fetcher.ccs / "fetch/trees" / tip)
+
+
+def test_a_hand_edited_updated_line_still_fetches_and_alerts(fetcher):
+    applied(fetcher, "1762600000x")
+    fetcher.values(1)
+    fetcher.fetch()
+    assert fetcher.server.alerts() == [f"{STALE} (stale-values)"]
+
+
+@pytest.mark.parametrize(
+    "tried",
+    [str(int(time.time()) - 3300), "\0" * 10],
+    ids=["55 minutes ago", "damaged"],
+)
+def test_the_same_gitlab_line_calls_the_api_after_55_minutes(fetched, tried):
     before = requests(fetched)
-    (fetched.ccs / "fetch/last-fetch").write_text(f"{int(time.time()) - 3300}\n")
+    (fetched.ccs / "fetch/last-fetch").write_text(f"{tried}\n")
     fetched.fetch()
     assert requests(fetched) > before
 

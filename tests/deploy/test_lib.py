@@ -48,6 +48,16 @@ def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path)
     assert "12\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
 
 
+def test_export_tree_maps_a_name_that_was_once_a_folder(merged, tmp_path):
+    (merged / "g.md").mkdir()
+    merge(merged, "five", "g.md/x", "x\n", "monero-project/ccs-proposals!12")
+    run("git", "-C", merged, "rm", "-q", "-r", "g.md")
+    run("git", "-C", merged, "commit", "-q", "-m", "remove g.md")
+    merge(merged, "six", "g.md", "x\n", "monero-project/ccs-proposals!13")
+    lib.export_tree(merged / ".git", "master", tmp_path / "out")
+    assert "13\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
+
+
 def test_check_tree_size_refuses_a_tree_one_entry_past_its_cap(merged):
     """The four files of the tip count against a cap of three."""
     lib.check_tree_size(merged / ".git", "master", 4, 1000000)

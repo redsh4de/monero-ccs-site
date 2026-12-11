@@ -179,6 +179,16 @@ def checked(inputs, out):
     return out
 
 
+def test_a_file_name_cannot_split_a_merged_tsv_line(inputs, tmp_path):
+    """A newer merge adds a name that only splitlines() ends at the proposal's."""
+    merged = inputs / "mr/merged.tsv"
+    merged.write_text(merged.read_text() + "9\texample-funding.md\u2028x.md\n")
+    render(inputs, tmp_path / "out")
+    page = (tmp_path / "out/proposals/example-funding.html").read_text()
+    assert "merge_requests/2" in page
+    assert "merge_requests/9" not in page
+
+
 def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(
     inputs, tmp_path
 ):

@@ -13,6 +13,7 @@ from pathlib import Path
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from guards.values import PIN  # noqa: E402
 
 WORK_DIR = lib.CCS_DIR / "work"
 CACHE = lib.CCS_DIR / "cache"
@@ -60,14 +61,28 @@ def switch_site() -> None:
     Unchanged files stay hard links to the current site, so they keep their time.
     """
     current = os.path.realpath(lib.CCS_DIR / "current")
-    new = Path(tempfile.mkdtemp(dir=lib.CCS_DIR / "site"))
+    site = os.path.realpath(lib.CCS_DIR / "site")
+    new = Path(tempfile.mkdtemp(dir=site))
     new.chmod(0o755)
     link = f"--link-dest={current}"
     lib.run("rsync", "-a", "--checksum", link, f"{WORK_DIR}/out/", f"{new}/")
     # on disk before it goes live, so a crash cannot serve an empty file
     lib.run("sync", "-f", new)
     lib.swap(new, lib.CCS_DIR / "current")
-    lib.keep(f"{lib.CCS_DIR}/site/", new, current)
+    lib.keep(f"{site}/", new, current)
+
+
+def keep_new_pins() -> None:
+    """Add values.new's pins to the applied values, before the site shows them.
+
+    The rest of values.new counts as applied only once the site shows it.
+    """
+    applied, new = (lib.WEB_STATE_DIR / name for name in ["values", "values.new"])
+    rows = [row for row in lib.read(applied).splitlines() if not PIN.fullmatch(row)]
+    rows += [row for row in lib.read(new).splitlines() if PIN.fullmatch(row)]
+    pinned = lib.WEB_STATE_DIR / "values.pinned"
+    pinned.write_text("".join(f"{row}\n" for row in rows))
+    lib.rename_synced(pinned, applied)
 
 
 def update() -> None:
@@ -98,12 +113,13 @@ def update() -> None:
     inputs_hash = lib.sha256(inputs.encode())
     if inputs_hash != lib.read(lib.WEB_STATE_DIR / "rendered"):
         render_site(commit)
+        keep_new_pins()
         switch_site()
         lib.write(lib.WEB_STATE_DIR / "rendered", inputs_hash)
 
     # the values count as applied only now, so a failing render trips
     # fetch.py's stale-values alert
-    (lib.WEB_STATE_DIR / "values.new").rename(lib.WEB_STATE_DIR / "values")
+    lib.rename_synced(lib.WEB_STATE_DIR / "values.new", lib.WEB_STATE_DIR / "values")
     shutil.rmtree(WORK_DIR)
 
 

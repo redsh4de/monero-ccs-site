@@ -93,7 +93,8 @@ def read_addresses(path: Path) -> tuple[str, dict[str, str]]:
 
 def read_merged(path: Path) -> Iterator[tuple[str, str]]:
     """Yield the number and file name from each line of merged.tsv."""
-    for line in read_text(path).splitlines():
+    # gittree.py ends each line with \n, and a name may hold U+2028 and the like
+    for line in read_text(path).split("\n"):
         number, _, name = line.partition("\t")
         if number.isdigit() and name:
             yield number, name

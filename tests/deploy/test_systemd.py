@@ -277,3 +277,9 @@ def test_the_sandboxes_refused_nothing(monitored):
 
 def matching(pattern: str, log: str) -> list[str]:
     return [line for line in log.splitlines() if re.search(pattern, line, re.I)]
+
+
+@pytest.mark.parametrize("service", ["ccs-fetch.service", "ccs-update.service"])
+def test_no_burst_of_pushes_hits_a_start_limit(installed, service):
+    """A sixth start within 10 s would stop ccs-fetch.path for good."""
+    assert systemctl("show", "-P", "StartLimitIntervalUSec", service) == "0\n"

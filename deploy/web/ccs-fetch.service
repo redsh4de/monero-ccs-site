@@ -5,6 +5,8 @@ After=network-online.target
 After=ccs-update.service
 OnSuccess=ccs-update.service
 OnFailure=ccs-update.service
+# a burst of pushes must not stop the unit for good
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
