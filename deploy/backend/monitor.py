@@ -105,11 +105,11 @@ def check_keys() -> None:
 
     It runs first, as it does not depend on the site.
     """
-    text, expiring = "a signing key expires within 30 days", False
+    text, expiring = "", False
     try:
         keys.expiring([str(lib.RELEASE_SIGNERS), str(lib.ADDRESS_SIGNERS)])
     except Reject as reason:
-        text, expiring = str(reason) or text, True
+        text, expiring = str(reason), True
     # a check that crashes alerts too
     except Exception:
         traceback.print_exc()
@@ -142,8 +142,8 @@ def check_certificate() -> None:
     check("cert-expiry", expiring, f"the site's certificate expires on {day}")
 
 
-def read_status(circuit: str) -> tuple[int, str]:
-    """Return the release and commit that the site's status.json names.
+def read_status(circuit: str) -> tuple[int, str, bytes]:
+    """Return the release and commit that the site's status.json names, and the file.
 
     The web server is not trusted, so guards/snapshot.py checks both fields.
     """
@@ -153,9 +153,12 @@ def read_status(circuit: str) -> tuple[int, str]:
     if fetched:
         check_certificate()
     cap = snapshot.STATUS_CAP
-    data = lib.checked(read_capped, STATUS, cap, "status") if fetched else None
-    names = lib.checked(snapshot.check_status, data) if data else None
-    return require("status", names, "status.json is missing or malformed")
+    data = lib.checked(read_capped, STATUS, cap, "status") if fetched else b""
+    names: tuple[int, str] | None = (
+        lib.checked(snapshot.check_status, data) if data else None
+    )
+    release, commit = require("status", names, "status.json is missing or malformed")
+    return release, commit, data
 
 
 def get_verified_release(version: int) -> Path | None:
@@ -228,13 +231,12 @@ def check_site_commit(commit: str) -> None:
     check_stall(commit)
 
 
-def read_snapshot(release: Path) -> bytes | None:
+def read_snapshot(release: Path, status_json: bytes) -> bytes | None:
     """Restore the site's merge requests from status.json, and return their snapshot.
 
     Return None when status.json's merge requests are malformed.
     """
-    data = lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "snapshot")
-    if not data or not lib.accepts(snapshot.check_snapshot, data):
+    if not lib.accepts(snapshot.check_snapshot, status_json):
         return None
     try:
         status_py(release, "restore", STATUS, RUN_DIR / "in")
@@ -269,10 +271,10 @@ def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
     return ""
 
 
-def check_merge_requests(release: Path) -> None:
+def check_merge_requests(release: Path, status_json: bytes) -> None:
     """Restore the site's merge requests, and compare them with GitLab's."""
     text = "status.json's merge requests are malformed"
-    site_mrs = require("snapshot", read_snapshot(release), text)
+    site_mrs = require("snapshot", read_snapshot(release, status_json), text)
     try:
         text = verify_merge_requests(release, site_mrs)
     except lib.FAILED as error:
@@ -329,10 +331,10 @@ def check_addresses() -> None:
     check("addresses", bool(missing), text)
 
 
-def check_render(release: Path, commit: str) -> None:
+def check_render(release: Path, commit: str, status_json: bytes) -> None:
     """Render the site as it should be, and check it."""
     values_sum = check_values()
-    status_sum = lib.sha256(STATUS.read_bytes())
+    status_sum = lib.sha256(status_json)
     inputs_hash = lib.sha256(f"{status_sum}\n{values_sum}\n".encode())
     render_expected(release, commit, inputs_hash)
     check_addresses()
@@ -360,6 +362,7 @@ def list_sample(files: list[str]) -> list[str]:
     saved = lib.read(offset_file)
     # a damaged offset counts as none, so the sample starts over
     offset = int(saved) if saved.isdecimal() and int(saved) < len(files) else 0
+    # saved first, so a page that crashes the run cannot stop the rotation
     lib.write(offset_file, str((offset + SAMPLE) % len(files)))
     return [files[(offset + i) % len(files)] for i in range(min(SAMPLE, len(files)))]
 
@@ -400,7 +403,7 @@ def compare_page(path: str, circuit: str) -> None:
 
 
 def compare_pages(circuit: str) -> None:
-    """Compare the files always compared, ten more in turn, and each failing page."""
+    """Compare the files always compared, SAMPLE more in turn, and each failing page."""
     files = sorted(
         str(path.relative_to(EXPECTED_DIR))
         for path in EXPECTED_DIR.rglob("*")
@@ -421,11 +424,11 @@ def monitor() -> None:
     # two new circuits, so the web server cannot tie the pages to the request
     # for status.json, which marks the monitor
     status_circuit, page_circuit = secrets.token_hex(8), secrets.token_hex(8)
-    version, commit = read_status(status_circuit)
+    version, commit, status_json = read_status(status_circuit)
     release = take_release(version)
     check_site_commit(commit)
-    check_merge_requests(release)
-    check_render(release, commit)
+    check_merge_requests(release, status_json)
+    check_render(release, commit, status_json)
     compare_pages(page_circuit)
 
 
