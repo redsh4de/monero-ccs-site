@@ -1,5 +1,7 @@
 [Unit]
 Description=Render the CCS site and switch to it
+# a burst of pushes must not stop the unit for good
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

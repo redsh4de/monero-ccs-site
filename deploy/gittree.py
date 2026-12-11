@@ -104,7 +104,8 @@ def merges(git_dir: str, commit: str) -> Iterator[bytes]:
         elif name in names:
             if merge:
                 yield merge + b"\t" + name
-        else:
+        # a name in a folder is an old path the root name matched, not a hash
+        elif b"/" not in name:
             message_next = True
 
 

@@ -70,10 +70,8 @@ def open_merge_requests(api: str) -> list:
         try:
             found = answer["data"]["project"]["mergeRequests"]
             nodes += list(found["nodes"])
-            more, after = (
-                found["pageInfo"]["hasNextPage"],
-                found["pageInfo"]["endCursor"],
-            )
+            page = found["pageInfo"]
+            more, after = page["hasNextPage"], page["endCursor"]
         except (KeyError, TypeError) as error:
             raise ValueError("GitLab didn't send a list") from error
         if len(nodes) > MAX_ENTRIES:

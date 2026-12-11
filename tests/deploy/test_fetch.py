@@ -8,6 +8,7 @@ import time
 
 import pytest
 
+from fetching import git
 from harness import DEPLOY, EXAMPLE, run, stand_in
 
 
@@ -49,16 +50,8 @@ def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
     assert read(fetcher, "repo/mr/merged.tsv").startswith("1\t")
     merge_requests = json.loads(read(fetcher, "mr/open.json"))
     assert len(merge_requests) == 3
-    assert set(merge_requests[0]) == {
-        "iid",
-        "title",
-        "author",
-        "web_url",
-        "created_at",
-        "adds",
-        "upvotes",
-        "downvotes",
-    }
+    fields = "iid title author web_url created_at adds upvotes downvotes"
+    assert set(merge_requests[0]) == set(fields.split())
     assert adds(fetcher) == {3: ["idea.md"]}
 
 
@@ -328,3 +321,37 @@ def test_a_gitlab_that_stalls_makes_the_fetch_give_up_in_time(fetched, stalling)
     failed = run(*command, refusal="fetch: content failed", env=env, timeout=200)
     assert failed.returncode == 1, "fetch.py did not give up within 150 s"
     assert (fetched.alerts / "fetch").exists()
+
+
+def test_a_tag_named_master_does_not_hide_the_branch(fetcher):
+    tip = fetcher.tip()
+    git(fetcher.origin, "tag", "master", "master~1")
+    fetcher.values(1)
+    fetcher.fetch()
+    assert fetcher.links()[0] == str(fetcher.ccs / "fetch/trees" / tip)
+
+
+def test_a_hand_edited_updated_line_still_fetches_and_alerts(fetcher):
+    applied(fetcher, "1762600000x")
+    fetcher.values(1)
+    fetcher.fetch()
+    assert fetcher.server.alerts() == [f"{STALE} (stale-values)"]
+
+
+@pytest.mark.parametrize(
+    "tried",
+    [str(int(time.time()) - 3300), "\0" * 10],
+    ids=["55 minutes ago", "damaged"],
+)
+def test_the_same_gitlab_line_calls_the_api_after_55_minutes(fetched, tried):
+    before = requests(fetched)
+    (fetched.ccs / "fetch/last-fetch").write_text(f"{tried}\n")
+    fetched.fetch()
+    assert requests(fetched) > before
+
+
+def test_a_head_sha_that_is_no_hash_names_no_cache_file(fetched):
+    fetched.server.set_merge_requests([{"iid": 3, "sha": "/../../../in/values"}])
+    fetched.values(8)
+    fetched.fetch()
+    assert adds(fetched) == {}

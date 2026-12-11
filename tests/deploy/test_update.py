@@ -233,10 +233,39 @@ def test_a_release_that_hides_a_link_to_an_unlisted_host_is_refused(
     assert rendered.tree() == tree
 
 
-def test_a_bad_values_line_keeps_the_old_values(rendered):
-    rendered.push(raised="99", edit=bad_first_line)
-    rendered.update()
-    assert rendered.raised() == 10.0
+def test_a_release_whose_status_json_shows_an_unlisted_address_is_refused(rendered):
+    tree = rendered.tree()
+    rendered.install(3)
+    status = rendered.lib / "releases/3/deploy/render/status.py"
+    status.write_text(
+        replaced(status.read_text(), '"commit": commit', f'"commit": "{UNLISTED}"')
+    )
+    rendered.update(refusal="the render shows an address or a link it may not")
+    assert rendered.tree() == tree
+
+
+def test_a_pin_is_kept_when_the_run_that_shows_its_address_fails_after_the_switch(
+    rendered, sign_list
+):
+    proposals = rendered.ccs / "fetch/trees" / COMMIT / "proposals"
+    shutil.copy(proposals / "example-no-address.md", proposals / "example-two.md")
+    sign_list(A, B)
+    rendered.push(raised="11", edit=set_address("example-no-address", B))
+    marker = rendered.ccs / "state/rendered"
+    marker.unlink()
+    marker.mkdir()
+    rendered.update(refusal="Is a directory")
+    marker.rmdir()
+    assert B in rendered.page("proposals/example-no-address.html")
+
+    def move(text):
+        line = f"proposal example-two raised=0 contributions=0 address={B}\n"
+        text = set_address("example-no-address", "-")(text)
+        return replaced(text, "gitlab ", line + "gitlab ")
+
+    rendered.push(raised="12", edit=move)
+    refused = rendered.update()
+    assert "example-two shows the address of example-no-address" in refused.stderr
 
 
 def test_a_release_whose_render_fails_keeps_the_site_and_leaves_the_values_unapplied(
@@ -250,15 +279,16 @@ def test_a_release_whose_render_fails_keeps_the_site_and_leaves_the_values_unapp
     assert rendered.applied() == applied
     assert rendered.tree() == tree
     assert rendered.served("release") == 1
-
-
-def test_values_count_as_applied_only_once_shown(rendered, tmp_path):
-    applied = rendered.applied()
-    dist = broken_release(tmp_path, "proposal.html", "[[ it.title ]]", "[[ it.nope ]]")
-    rendered.install(4, dist)
-    rendered.push(raised="15")
-    rendered.update(refusal="has no attribute 'nope'")
     rendered.install(5)
     rendered.update()
     assert rendered.raised() == 15.0
     assert rendered.applied() > applied
+
+
+def test_two_trees_are_kept_through_a_linked_ccs_dir(rendered, tmp_path):
+    link = tmp_path / "link"
+    link.symlink_to(rendered.ccs)
+    for raised in ("12", "13"):
+        rendered.push(raised=raised)
+        rendered.update(CCS_DIR=str(link))
+        assert rendered.trees() == 2

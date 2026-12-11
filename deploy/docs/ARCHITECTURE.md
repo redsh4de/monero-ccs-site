@@ -37,8 +37,8 @@ result.
 1. `values.py` reads ccs-back's JSON about once a minute, and writes the values: each
    proposal's amount raised, contribution count and donation address. The push sends
    them to the web server over SSH.
-2. Each push starts `fetch.py`. It calls GitLab only when the push's `gitlab` line
-   changes, or once an hour.
+2. Each push starts `fetch.py`. It calls GitLab when the push's `gitlab` line differs
+   from the one last fetched, or once an hour.
 3. `update.py` runs after each fetch, and checks the values and the address list. When
    something changed, it renders the site with [the render](../render/README.md). It
    switches to the new site only once `checks.py site` passes.

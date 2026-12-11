@@ -14,7 +14,7 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
-from guards.values import GITLAB  # noqa: E402
+from guards.values import GITLAB, UPDATED  # noqa: E402
 
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
@@ -36,22 +36,19 @@ def check_values_age(alerts: Alerts) -> None:
 
     update.py counts values as applied only once the site shows them.
     """
-    updated = 0
-    for line in lib.read(lib.WEB_STATE_DIR / "values").splitlines():
-        if line.startswith("updated "):
-            updated = int(line.removeprefix("updated "))
-            break
-    stale = alerts.now - updated > 600
+    lines = lib.read(lib.WEB_STATE_DIR / "values").splitlines()
+    times = [int(m[1]) for m in map(UPDATED.fullmatch, lines) if m]
+    stale = alerts.now - (times or [0])[-1] > 600
     text = "ccs: no values from the backend applied for over 10 minutes"
     alerts.check("stale-values", stale, hold=0, repeat=3000, text=text)
 
 
 def is_fetch_due(gitlab: str, now: int) -> bool:
-    """Return whether the gitlab line changed, or the last try is old enough."""
     if gitlab != lib.read(FETCH_DIR / "gitlab"):
         return True
-    tried_at = int(lib.read(FETCH_DIR / "last-fetch") or 0)
-    return now - tried_at >= REFETCH_AFTER
+    tried = lib.read(FETCH_DIR / "last-fetch")
+    # a damaged file counts as no try, so the fetch runs and alerts if it fails
+    return not tried.isdecimal() or now - int(tried) >= REFETCH_AFTER
 
 
 def point(link: Path, target: Path, prefix: str) -> None:
@@ -76,7 +73,7 @@ def fetch_proposals() -> None:
     stall = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60".split()
     fetch = ["timeout", "300", "git", "-C", repo, *stall, "fetch", "-q"]
     lib.run(*fetch, lib.PROPOSALS_GIT, "+refs/heads/master:refs/heads/master")
-    commit = lib.output("git", "-C", repo, "rev-parse", "master").strip()
+    commit = lib.output("git", "-C", repo, "rev-parse", "refs/heads/master").strip()
     tree = FETCH_DIR / "trees" / commit
     if not tree.is_dir():
         temporary = Path(f"{tree}.tmp")
@@ -107,11 +104,8 @@ def read_gitlab_line() -> str:
 
     The push is unchecked here, and only decides when to call GitLab.
     """
-    gitlab = ""
-    for line in lib.read(lib.IN_DIR / "values").splitlines():
-        if GITLAB.fullmatch(line):
-            gitlab = line
-    return gitlab
+    lines = lib.read(lib.IN_DIR / "values").splitlines()
+    return ([line for line in lines if GITLAB.fullmatch(line)] or [""])[-1]
 
 
 def fetch(alerts: Alerts) -> int:
