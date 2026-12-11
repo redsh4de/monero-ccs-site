@@ -31,6 +31,7 @@ class Alerts:
         A failing check alerts after hold seconds, then every repeat seconds.
         """
         state = self.folder / name
+        text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
         since, sent = self.now, 0
         with contextlib.suppress(ValueError):
             first, second, *_ = lib.read(state).split(" ", 2)
