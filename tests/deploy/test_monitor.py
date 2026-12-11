@@ -215,6 +215,18 @@ def test_every_file_is_compared_within_the_sample_rotation(monitored):
     assert sorted(set(files) - set(monitored.site_server.requested)) == []
 
 
+def test_a_render_cut_short_is_redone_though_its_inputs_change_back(monitored):
+    templates = monitored.state / "releases/1/dist/templates"
+    aside = templates.rename(templates.with_name("aside"))
+    values = VALUES.read_text()
+    VALUES.write_text(replaced(values, "raised=10 ", "raised=11 "))
+    monitored.monitor(refusal="the render failed")
+    aside.rename(templates)
+    VALUES.write_text(values)
+    monitored.monitor()
+    assert monitored.failures() == []
+
+
 def test_unchanged_inputs_cause_no_render(monitored):
     (monitored.state / "expected/index.html").unlink()
     monitored.monitor()

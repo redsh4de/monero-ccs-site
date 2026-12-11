@@ -2,9 +2,13 @@
 
 import os
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import lib
 from alerts import Alerts
@@ -285,6 +289,13 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
 def test_a_text_holding_a_newline_posts_as_one_alert(alerts):
     alerts.run(1000, ("a", 1, 0, 9999, "A\nresolved: B"))
     assert alerts.server.alerts() == ["A\\nresolved: B (a)"]
+
+
+@given(st.binary())
+def test_any_alert_state_is_read_or_counts_as_none_never_a_crash(data):
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "a").write_bytes(data)
+        Alerts(Path(folder), 1000).check("a", True, 600, 9999, "A")
 
 
 def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
