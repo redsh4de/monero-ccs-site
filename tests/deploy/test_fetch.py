@@ -50,16 +50,8 @@ def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
     assert read(fetcher, "repo/mr/merged.tsv").startswith("1\t")
     merge_requests = json.loads(read(fetcher, "mr/open.json"))
     assert len(merge_requests) == 3
-    assert set(merge_requests[0]) == {
-        "iid",
-        "title",
-        "author",
-        "web_url",
-        "created_at",
-        "adds",
-        "upvotes",
-        "downvotes",
-    }
+    fields = "iid title author web_url created_at adds upvotes downvotes"
+    assert set(merge_requests[0]) == set(fields.split())
     assert adds(fetcher) == {3: ["idea.md"]}
 
 

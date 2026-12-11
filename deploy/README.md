@@ -28,7 +28,7 @@ Set up the backend first: its install prints the command for the web server.
 ```
 
 Watch both machines' disks with your usual monitoring. A full or read-only disk stops
-the web server's alerts, but not the site.
+the site's updates, but not the site.
 
 Allow SSH to both machines only from the operators' addresses, and to the web server
 also from the backend's, for the push. Ask whoever runs getmonero.org's DNS for a CAA

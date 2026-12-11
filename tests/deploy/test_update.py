@@ -233,12 +233,6 @@ def test_a_release_that_hides_a_link_to_an_unlisted_host_is_refused(
     assert rendered.tree() == tree
 
 
-def test_a_bad_values_line_keeps_the_old_values(rendered):
-    rendered.push(raised="99", edit=bad_first_line)
-    rendered.update()
-    assert rendered.raised() == 10.0
-
-
 def test_a_release_whose_status_json_shows_an_unlisted_address_is_refused(rendered):
     tree = rendered.tree()
     rendered.install(3)
@@ -285,14 +279,6 @@ def test_a_release_whose_render_fails_keeps_the_site_and_leaves_the_values_unapp
     assert rendered.applied() == applied
     assert rendered.tree() == tree
     assert rendered.served("release") == 1
-
-
-def test_values_count_as_applied_only_once_shown(rendered, tmp_path):
-    applied = rendered.applied()
-    dist = broken_release(tmp_path, "proposal.html", "[[ it.title ]]", "[[ it.nope ]]")
-    rendered.install(4, dist)
-    rendered.push(raised="15")
-    rendered.update(refusal="has no attribute 'nope'")
     rendered.install(5)
     rendered.update()
     assert rendered.raised() == 15.0

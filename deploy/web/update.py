@@ -35,7 +35,6 @@ def check_new_values() -> None:
 
 
 def link_inputs(repo: Path, merge_requests: Path) -> None:
-    """Link the fetched content into the render's input."""
     (WORK_DIR / "in/proposals").symlink_to(repo / "proposals")
     (WORK_DIR / "in/mr/open.json").symlink_to(merge_requests / "open.json")
     (WORK_DIR / "in/mr/merged.tsv").symlink_to(repo / "mr/merged.tsv")

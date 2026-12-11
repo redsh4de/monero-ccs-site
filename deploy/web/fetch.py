@@ -44,7 +44,6 @@ def check_values_age(alerts: Alerts) -> None:
 
 
 def is_fetch_due(gitlab: str, now: int) -> bool:
-    """Return whether the gitlab line changed, or the last try is old enough."""
     if gitlab != lib.read(FETCH_DIR / "gitlab"):
         return True
     tried = lib.read(FETCH_DIR / "last-fetch")
@@ -105,11 +104,8 @@ def read_gitlab_line() -> str:
 
     The push is unchecked here, and only decides when to call GitLab.
     """
-    gitlab = ""
-    for line in lib.read(lib.IN_DIR / "values").splitlines():
-        if GITLAB.fullmatch(line):
-            gitlab = line
-    return gitlab
+    lines = lib.read(lib.IN_DIR / "values").splitlines()
+    return ([line for line in lines if GITLAB.fullmatch(line)] or [""])[-1]
 
 
 def fetch(alerts: Alerts) -> int:
