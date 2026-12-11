@@ -274,7 +274,7 @@ def check_snapshot(release: Path) -> None:
         lib.log_failed(error)
         text = "the site's merge requests can't be compared with GitLab's"
     # the web server can lag GitLab by an hour, so the alert waits 75 minutes
-    check("merge-requests", bool(text), text or MRS_DIFFER, hold=4500)
+    check("merge-requests", bool(text), text, hold=4500)
 
 
 def build_values() -> str:
@@ -370,7 +370,7 @@ def list_failing(listed: set[str]) -> list[str]:
     failing = ALERTS.names("page-")
     for name in failing:
         if name not in checks:
-            check(name, False, "a failing page left the site")
+            check(name, False, "")
     return [checks[name] for name in failing if name in checks]
 
 

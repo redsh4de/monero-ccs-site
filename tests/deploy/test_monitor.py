@@ -191,9 +191,9 @@ def test_an_always_checked_page_missing_from_the_render_alerts(monitored):
 
 def test_a_failing_page_that_left_the_site_resolves(monitored):
     name = "page-ffffffffffffffff"
-    (monitored.alerts / name).write_text(f"{int(time.time())} 1 -\n")
+    text = "ccs monitor: page gone/away.html differs from the expected render"
+    (monitored.alerts / name).write_text(f"{int(time.time())} 1 {text}\n")
     monitored.monitor()
-    text = "ccs monitor: a failing page left the site"
     assert monitored.server.alerts() == [f"resolved: {text} ({name})"]
 
 

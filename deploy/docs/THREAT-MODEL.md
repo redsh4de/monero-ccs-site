@@ -66,7 +66,8 @@ only the render, which escapes everything it shows, or the fetch schedule.
 as Tor Browser does. But curl's TLS still differs from a browser's.
 
 The alert URL reaches only the two units that send alerts, as a systemd credential, and
-`install.py`, which posts each install. The render never sees it.
+`install.py`, which posts each install. The web server's render never sees it, but the
+monitor renders in its own unit, so a flaw in the render there could read it.
 
 The monitor renders the merge requests that the web server sends. `guards/snapshot.py`
 first limits them to what GitLab itself could send, so a web server can feed the monitor

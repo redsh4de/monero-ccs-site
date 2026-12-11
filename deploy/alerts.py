@@ -33,17 +33,17 @@ class Alerts:
         state = self.folder / name
         # one line each, so a name from a merge request cannot forge another alert
         text = "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
-        since, sent = self.now, 0
+        since, sent, alerted = self.now, 0, text
         # a missing or damaged state counts as none
         with contextlib.suppress(ValueError):
-            first, second, *_ = lib.read(state).split(" ", 2)
+            first, second, alerted = lib.read(state).split(" ", 2)
             # a clock that jumped back must not push the alert past its hold or repeat
             since, sent = min(int(first), self.now), min(int(second), self.now)
         if not failing:
             if sent == 0:
                 state.unlink(missing_ok=True)
             else:
-                self.queue(f"resolved: {text} ({name})", "resolved", name)
+                self.queue(f"resolved: {alerted} ({name})", "resolved", name)
             return
         lib.write(state, f"{since} {sent} {text}")
         due = since + hold if sent == 0 else sent + repeat
@@ -64,7 +64,11 @@ class Alerts:
             return True
         messages = "\n".join(self.messages)
         lib.log(f"alert: {messages}")
-        posted = lib.post_alert(messages, self.folder / ".outbox")
+        # ntfy shows a message of up to 4,096 bytes inline, so a post names at most 20
+        shown = self.messages[:20]
+        if len(self.messages) > 20:
+            shown.append(f"and {len(self.messages) - 20} more, in the journal")
+        posted = lib.post_alert("\n".join(shown), self.folder / ".outbox")
         if posted:
             for action, name in self.marks:
                 self.mark_posted(action, name)
