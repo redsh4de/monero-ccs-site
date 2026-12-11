@@ -14,7 +14,7 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
-from guards.values import GITLAB, UPDATED  # noqa: E402
+from guards.values import AHEAD, GITLAB, UPDATED  # noqa: E402
 
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
@@ -38,7 +38,7 @@ def check_values_age(alerts: Alerts) -> None:
     """
     lines = lib.read(lib.WEB_STATE_DIR / "values").splitlines()
     times = [int(m[1]) for m in map(UPDATED.fullmatch, lines) if m]
-    stale = alerts.now - (times or [0])[-1] > 600
+    stale = not -AHEAD <= alerts.now - (times or [0])[-1] <= 600
     text = "ccs: no values from the backend applied for over 10 minutes"
     alerts.check("stale-values", stale, hold=0, repeat=3000, text=text)
 
@@ -48,7 +48,7 @@ def is_fetch_due(gitlab: str, now: int) -> bool:
         return True
     tried = lib.read(FETCH_DIR / "last-fetch")
     # a damaged file counts as no try, so the fetch runs and alerts if it fails
-    return not tried.isdecimal() or now - int(tried) >= REFETCH_AFTER
+    return not tried.isdecimal() or not 0 <= now - int(tried) < REFETCH_AFTER
 
 
 def point(link: Path, target: Path, prefix: str) -> None:

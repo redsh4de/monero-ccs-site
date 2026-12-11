@@ -280,3 +280,13 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     verified.write_text("")
     lib.render_values(values, inputs, verified)
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
+
+
+def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
+    check = ("a", 1, 600, 86400, "A")
+    for now in [2_000_000_000, 1_000_000_000, 1_000_000_700]:
+        alerts.run(now, check)
+    assert alerts.server.alerts() == ["A (a)"]
+    for now in [500_000_000, 500_086_400]:
+        alerts.run(now, check)
+    assert alerts.server.alerts() == ["A (a)", "A (a)"]

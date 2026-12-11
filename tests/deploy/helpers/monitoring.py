@@ -160,11 +160,11 @@ class Monitored:
         assert path.exists(), f"{name} is not failing; failing now: {self.failures()}"
         return path.read_text().split(" ", 2)
 
-    def forget_verification(self) -> None:
-        """Make GitLab's last check of the merge requests over an hour old."""
+    def forget_verification(self, age: int = 3700) -> None:
+        """Make GitLab's last check of the merge requests age seconds old."""
         path = self.state / "mrs-verified"
         digest = path.read_text().split()[0]
-        path.write_text(f"{digest} {int(time.time()) - 3700}\n")
+        path.write_text(f"{digest} {int(time.time()) - age}\n")
 
     def expected(self) -> list[str]:
         """Return each file of the expected render, sorted as the monitor sorts them."""
