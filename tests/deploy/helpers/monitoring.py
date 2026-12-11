@@ -1,5 +1,6 @@
 """A site the monitor checks: its pages, ccs-back's checkout, and the backend."""
 
+import ast
 import hashlib
 import json
 import shutil
@@ -12,15 +13,25 @@ from urllib.parse import unquote, urlsplit
 
 from fake_server import FakeServer
 from fetching import Fetcher
-from harness import EXAMPLE, replaced, run
+from harness import DEPLOY, EXAMPLE, replaced, run
 from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
 from web import A, B, as_pushed
 
 VALUES = Path("/var/lib/ccs-backend/values")
-# monitor.py's ALWAYS
-ALWAYS = """index.html ideas/index.html funding-required/index.html
-    work-in-progress/index.html completed-proposals/index.html donate/index.html
-    index.php/projects feed.xml""".split()
+# monitor.py reads its unit's environment on import, so its ALWAYS is read from source
+ALWAYS = next(
+    ast.literal_eval(node.value)
+    for node in ast.parse((DEPLOY / "backend/monitor.py").read_text()).body
+    if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "ALWAYS"
+)
+
+
+def certificate(path: Path, days: int) -> Path:
+    """Write a certificate for 127.0.0.1, valid for days, with its key, into path."""
+    subject = ["-subj", "/CN=site", "-addext", "subjectAltName=IP:127.0.0.1"]
+    files = ["-days", str(days), "-nodes", "-keyout", path, "-out", path]
+    run("openssl", "req", "-x509", "-newkey", "ed25519", *subject, *files)
+    return path
 
 
 class SiteServer:
@@ -28,7 +39,7 @@ class SiteServer:
 
     def __init__(self, certificate: Path | None = None):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
-        self.httpd.site = self
+        self.httpd.site, self.certificate = self, certificate
         scheme = "http"
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -75,6 +86,8 @@ class Monitored:
             "RUNTIME_DIRECTORY": str(root / "run"),
             "CREDENTIALS_DIRECTORY": str(server.credentials),
         }
+        if site_server.certificate:
+            self.env["CURL_CA_BUNDLE"] = str(site_server.certificate)
 
     @classmethod
     def build(cls, root: Path, keys: Keys, site_server: SiteServer) -> "Monitored":
@@ -176,6 +189,11 @@ class Monitored:
         data = bytearray((self.site / path).read_bytes())
         data[-1] ^= 1
         (self.site / path).write_bytes(data)
+
+    def set_status(self, **fields: object) -> None:
+        """Set fields of the site's status.json."""
+        path = self.site / "status.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
 
     def edit_merge_requests(self, edit) -> None:
         """Change the merge requests in the site's status.json with edit(mrs)."""

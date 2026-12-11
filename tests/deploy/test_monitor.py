@@ -1,23 +1,23 @@
 """monitor.py: the backend's checks of the live site."""
 
-import json
 import shutil
 import time
 
 import pytest
 
 from fetching import git
-from monitoring import ALWAYS, VALUES, Monitored, SiteServer, page
-from harness import replaced, run, stand_in
-from signing import ADDRESS_KEYRING, ADDRESS_LIST
+from monitoring import ALWAYS, VALUES, Monitored, SiteServer, certificate, page
+from harness import replaced, stand_in
+from signing import ADDRESS_KEYRING, ADDRESS_LIST, publish
 from web import DIST, B, C
 
 
 @pytest.fixture(scope="module")
 def baseline(tmp_path_factory, keys):
     """Return a site the monitor has checked once, which every test copies."""
-    site = SiteServer()
-    yield Monitored.build(tmp_path_factory.mktemp("baseline"), keys, site)
+    root = tmp_path_factory.mktemp("baseline")
+    site = SiteServer(certificate(root / "site.pem", 365))
+    yield Monitored.build(root, keys, site)
     site.stop()
 
 
@@ -287,20 +287,42 @@ def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(monitored,
 def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     monitored, tmp_path
 ):
-    """The site moves to a new URL, so feed.xml differs; only this check is read."""
-    pem = tmp_path / "site.pem"
-    subject = ["-subj", "/CN=site", "-addext", "subjectAltName=IP:127.0.0.1"]
-    files = ["-days", "10", "-nodes", "-keyout", pem, "-out", pem]
-    run("openssl", "req", "-x509", "-newkey", "ed25519", *subject, *files)
+    pem = certificate(tmp_path / "site.pem", 10)
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
-    site = SiteServer(pem)
-    site.serve(monitored.site)
-    try:
-        monitored.monitor(SITE=site.url, CURL_CA_BUNDLE=str(pem))
-    finally:
-        site.stop()
+    monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
     text = f"ccs monitor: the site's certificate expires on {day}"
     assert monitored.reason("cert-expiry") == text
+
+
+def monitor_at(monitored, site: SiteServer, **env: str) -> None:
+    """Run the monitor on the site at a new URL, so feed.xml differs."""
+    site.serve(monitored.site)
+    try:
+        monitored.monitor(SITE=site.url, **env)
+    finally:
+        site.stop()
+
+
+def test_a_status_json_that_is_not_json_alerts(monitored):
+    (monitored.site / "status.json").write_text("nope")
+    assert "status: not JSON" in monitored.monitor().stderr
+    assert monitored.failures() == ["status"]
+
+
+def test_a_release_that_does_not_verify_alerts_and_logs_why(monitored, keys):
+    tar = publish(monitored.root / "releases", 2, keys)
+    data = bytearray(tar.read_bytes())
+    data[len(data) // 2] ^= 1
+    tar.write_bytes(data)
+    monitored.set_status(release=2)
+    assert "release: " in monitored.monitor().stderr
+    assert monitored.failures() == ["release"]
+
+
+def test_a_site_commit_missing_from_ccs_backs_checkout_alerts(monitored):
+    monitored.set_status(commit="f" * 40)
+    monitored.monitor()
+    assert monitored.failures() == ["commit"]
 
 
 def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
@@ -407,8 +429,7 @@ def test_a_site_on_a_commit_off_ccs_backs_history_alerts_after_an_hour(monitored
     git(monitored.checkout, *trust, "commit", "-q", "--allow-empty", "-m", "newer")
     tree = f"{old}^{{tree}}"
     side = git(monitored.checkout, *trust, "commit-tree", tree, "-p", old, "-m", "side")
-    path = monitored.site / "status.json"
-    path.write_text(json.dumps({**json.loads(path.read_text()), "commit": side}))
+    monitored.set_status(commit=side)
     monitored.monitor()
     monitored.age("stall", 3700)
     monitored.monitor()
