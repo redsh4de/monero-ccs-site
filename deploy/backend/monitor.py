@@ -37,6 +37,7 @@ BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/
 BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}"]
 BROWSER += ["-H", "Accept-Language: en-US,en;q=0.5"]
+# a hostile file must fit in memory twice, for the compare, under MemoryMax=1G
 DOWNLOAD = "--disable -fsS --max-time 60 --max-filesize 200000000".split()
 GIT = ["git", "-C", str(CHECKOUT)]
 MRS_DIFFER = "the site's merge requests differ from GitLab's"
@@ -140,7 +141,7 @@ def check_certificate() -> None:
     check("cert-expiry", expiring, f"the site's certificate expires on {day}")
 
 
-def read_status(circuit: str) -> tuple[str, str]:
+def read_status(circuit: str) -> tuple[int, str]:
     """Return the release and commit that the site's status.json names.
 
     The web server is not trusted, so guards/snapshot.py checks both fields.
@@ -151,29 +152,27 @@ def read_status(circuit: str) -> tuple[str, str]:
     if fetched:
         check_certificate()
     data = fetched and lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "status")
-    names: str | None = lib.checked(snapshot.check_status, data) if data else None
-    text = "status.json is missing or malformed"
-    version, commit = require("status", names, text).split()
-    return version, commit
+    names = lib.checked(snapshot.check_status, data) if data else None
+    return require("status", names, "status.json is missing or malformed")
 
 
-def get_verified_release(version: str) -> Path | None:
+def get_verified_release(version: int) -> Path | None:
     """Return the release's folder, downloaded and verified as the install does.
 
     Return None when it does not download or verify.
     """
-    release = STATE_DIR / "releases" / version
+    release = STATE_DIR / "releases" / str(version)
     if release.is_dir():
         return release
     download, tree = RUN_DIR / "download", RUN_DIR / "tree"
     download.mkdir(parents=True, exist_ok=True)
     try:
-        lib.get_release(int(version), download)
+        lib.get_release(version, download)
     except lib.FAILED as error:
         lib.log_failed(error)
         return None
     keyring = lib.RELEASE_SIGNERS
-    if not lib.accepts(unpack_release, download, keyring, int(version), tree):
+    if not lib.accepts(unpack_release, download, keyring, version, tree):
         return None
     lib.rename_synced(tree, release)
     return release
@@ -191,7 +190,7 @@ def is_recent_enough(version: int, release: Path) -> bool:
     return lib.succeeds(*differ, release, lib.INSTALLED_DIR, stdout=subprocess.DEVNULL)
 
 
-def take_release(version: str) -> Path:
+def take_release(version: int) -> Path:
     """Verify the site's release, delete the others, and return its folder."""
     text = f"release {version} doesn't download or verify"
     release = require("release", get_verified_release(version), text)
@@ -200,7 +199,7 @@ def take_release(version: str) -> Path:
         f"the site runs release {version}, older than release"
         f" {lib.INSTALLED_VERSION} here"
     )
-    require("old-release", is_recent_enough(int(version), release), text)
+    require("old-release", is_recent_enough(version, release), text)
     return release
 
 

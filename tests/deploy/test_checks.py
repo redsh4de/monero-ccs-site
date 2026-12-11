@@ -50,8 +50,8 @@ def status(data):
     return (data if isinstance(data, str) else json.dumps(data)).encode()
 
 
-def test_status_returns_the_release_and_commit_on_one_line():
-    assert check_status(status({"release": 7, "commit": COMMIT})) == f"7 {COMMIT}"
+def test_status_returns_the_release_and_commit():
+    assert check_status(status({"release": 7, "commit": COMMIT})) == (7, COMMIT)
 
 
 @pytest.mark.parametrize(

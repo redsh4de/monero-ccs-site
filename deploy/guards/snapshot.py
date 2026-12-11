@@ -22,7 +22,7 @@ MAX_MERGE_REQUESTS = 1_000  # mrs.py reads at most 1,000
 MAX_TEXT = 1_000
 
 
-def check_status(data: bytes) -> str:
+def check_status(data: bytes) -> tuple[int, str]:
     """Return status.json's release and commit, each checked."""
     try:
         status = json.loads(data.decode("utf-8"))
@@ -38,7 +38,7 @@ def check_status(data: bytes) -> str:
         or not COMMIT.fullmatch(commit)
     ):
         raise Reject("status: a field is missing or malformed")
-    return f"{release} {commit}"
+    return release, commit
 
 
 def blank_or_matches(pattern: re.Pattern[str], value: object) -> bool:
