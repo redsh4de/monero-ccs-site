@@ -58,7 +58,7 @@ says `heartbeat not sent`.
 An alert goes out only when its check still fails at the end of its hold.
 
 - It goes out again after each repeat. When the check passes, one "resolved" message
-  with the same name follows.
+  with the same name and text follows.
 - The hold counts from the first failing run since the last pass. The monitor runs every
   15 to 25 minutes, so a 10-minute hold alerts on its second failing run.
 - When `status`, `release`, `old-release`, `commit` or `snapshot` fails, the run stops

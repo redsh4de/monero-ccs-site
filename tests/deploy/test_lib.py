@@ -172,7 +172,7 @@ def test_an_alert_fires_once_within_its_repeat(alerts):
 
 def test_a_pass_after_an_alert_sends_resolved_and_clears_the_state(alerts):
     alerts.run(1000, ("a", 1, 0, 9999, "A broke"))
-    alerts.run(1100, ("a", 0, 0, 9999, "A broke"))
+    alerts.run(1100, ("a", 0, 0, 9999, "A is fine"))
     assert alerts.server.alerts() == ["A broke (a)", "resolved: A broke (a)"]
     assert alerts.state("a") is None
 
@@ -289,6 +289,12 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
 def test_a_text_holding_a_newline_posts_as_one_alert(alerts):
     alerts.run(1000, ("a", 1, 0, 9999, "A\nresolved: B"))
     assert alerts.server.alerts() == ["A\\nresolved: B (a)"]
+
+
+def test_a_post_names_at_most_20_alerts_and_counts_the_rest(alerts):
+    alerts.run(1000, *[(f"a{i}", 1, 0, 9999, "A") for i in range(25)])
+    (post,) = alerts.server.alerts()
+    assert post.split("|")[20:] == ["and 5 more, in the journal"]
 
 
 @given(st.binary())
