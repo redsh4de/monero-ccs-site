@@ -1,7 +1,8 @@
 #!/usr/bin/python3 -I
 """Check the live site against its sources and a render of its release.
 
-Exit: 0 when the run ends, whatever it found; it reports through alerts.
+Exit: 0 when the run ends, whatever it found, and 1 when it crashes or times out; it
+reports through alerts.
 """
 
 import calendar
@@ -417,6 +418,7 @@ def compare_pages(circuit: str) -> None:
 
 
 def monitor() -> None:
+    """Run each check in order; a failing check the later ones need ends the run."""
     shutil.rmtree(RUN_DIR, ignore_errors=True)
     RUN_DIR.mkdir(parents=True)
     (STATE_DIR / "releases").mkdir(exist_ok=True)
