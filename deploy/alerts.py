@@ -16,8 +16,7 @@ import lib
 class Alerts:
     def __init__(self, folder: Path, now: int):
         self.folder, self.now = folder, now
-        self.messages: list[str] = []
-        self.marks: list[tuple[str, str]] = []
+        self.queued: list[tuple[str, str, str]] = []
         folder.mkdir(parents=True, exist_ok=True)
 
     @classmethod
@@ -43,39 +42,38 @@ class Alerts:
             if sent == 0:
                 state.unlink(missing_ok=True)
             else:
-                self.queue(f"resolved: {alerted} ({name})", "resolved", name)
+                self.queued.append((f"resolved: {alerted} ({name})", "resolved", name))
             return
         lib.write(state, f"{since} {sent} {text}")
         due = since + hold if sent == 0 else sent + repeat
         if self.now >= due:
-            self.queue(f"{text} ({name})", "sent", name)
+            self.queued.append((f"{text} ({name})", "sent", name))
 
     def names(self, prefix: str) -> list[str]:
         """Return each check name that starts with prefix and has a state."""
         return sorted(path.name for path in self.folder.glob(glob.escape(prefix) + "*"))
 
-    def queue(self, message: str, action: str, name: str) -> None:
-        self.messages.append(message)
-        self.marks.append((action, name))
-
     def send(self) -> bool:
-        """Post the queued messages as one, then mark them; False when the post fails."""
-        if not self.messages:
+        """Post up to 20 queued messages as one, then mark them; False when any is unsent.
+
+        The rest stay due, so the next run posts them.
+        """
+        if not self.queued:
             return True
-        messages = "\n".join(self.messages)
-        lib.log(f"alert: {messages}")
-        # ntfy shows a message of up to 4,096 bytes inline, so a post names at most 20
-        shown = self.messages[:20]
-        if len(self.messages) > 20:
-            shown.append(f"and {len(self.messages) - 20} more, in the journal")
-        posted = lib.post_alert("\n".join(shown), self.folder / ".outbox")
+        lib.log("alert: " + "\n".join(message for message, _, _ in self.queued))
+        # ntfy shows a message of up to 4,096 bytes inline
+        posting, rest = self.queued[:20], len(self.queued[20:])
+        messages = [message for message, _, _ in posting]
+        if rest:
+            messages.append(f"and {rest} more next run")
+        posted = lib.post_alert("\n".join(messages), self.folder / ".outbox")
         if posted:
-            for action, name in self.marks:
+            for _, action, name in posting:
                 self.mark_posted(action, name)
         else:
             lib.log("alert not sent")
-        self.messages, self.marks = [], []
-        return posted
+        self.queued = []
+        return posted and not rest
 
     def mark_posted(self, action: str, name: str) -> None:
         """Record when a check alerted, or forget a check that resolved."""

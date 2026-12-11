@@ -32,7 +32,7 @@ EXPECTED_DIR = STATE_DIR / "expected"
 CHECKOUT = Path(os.environ["CCS_BACK"], "proposals")
 BACKEND_VALUES = Path("/var/lib/ccs-backend/values")
 # what Tor Browser 16, on Firefox ESR 153, asks for a page, so the web server cannot
-# single out the monitor by its requests; keep it to each Tor Browser major release
+# single out the monitor by them; keep it to each Tor Browser major release
 BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/153.0"
 BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}"]

@@ -63,8 +63,8 @@ An alert goes out only when its check still fails at the end of its hold.
   15 to 25 minutes, so a 10-minute hold alerts on its second failing run.
 - When `status`, `release`, `old-release`, `commit` or `snapshot` fails, the run stops
   there. Later checks neither fire nor resolve until it passes.
-- Each run sends all its messages in one post, and to the journal. If the post fails,
-  the next run sends them again.
+- Each run sends up to 20 messages in one post, and all to the journal. The next run
+  sends the rest, and any the post failed to send.
 - Each failing check has one file in `/run/ccs-fetch/alerts/` on the web server, or
   `/run/private/ccs-monitor/alerts/` on the backend. It holds
   `<since> <sent> <message>`, with Unix times.

@@ -143,7 +143,7 @@ class AlertFolder:
         for check in checks:
             run.check(*check)
         if send:
-            run.send()
+            return run.send()
 
     def state(self, name):
         path = self.dir / name
@@ -291,10 +291,13 @@ def test_a_text_holding_a_newline_posts_as_one_alert(alerts):
     assert alerts.server.alerts() == ["A\\nresolved: B (a)"]
 
 
-def test_a_post_names_at_most_20_alerts_and_counts_the_rest(alerts):
-    alerts.run(1000, *[(f"a{i}", 1, 0, 9999, "A") for i in range(25)])
-    (post,) = alerts.server.alerts()
-    assert post.split("|")[20:] == ["and 5 more, in the journal"]
+def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts):
+    failing = [(f"a{i}", 1, 0, 9999, "A") for i in range(25)]
+    assert not alerts.run(1000, *failing)
+    assert alerts.run(1001, *failing)
+    first, second = alerts.server.alerts()
+    assert first.split("|")[20:] == ["and 5 more next run"]
+    assert second.split("|") == [f"A (a{i})" for i in range(20, 25)]
 
 
 @given(st.binary())
