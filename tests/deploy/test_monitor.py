@@ -139,6 +139,16 @@ def test_a_failing_page_that_left_the_site_resolves(monitored):
     assert monitored.server.alerts() == [f"resolved: {text} ({name})"]
 
 
+def test_a_page_the_site_redirects_alerts_though_its_target_matches(monitored):
+    feed = monitored.site / "feed.xml"
+    data = feed.read_bytes()
+    feed.unlink()
+    feed.mkdir()
+    (feed / "index.html").write_bytes(data)
+    monitored.monitor()
+    assert monitored.failures() == [page("feed.xml")]
+
+
 def test_every_file_is_compared_within_the_sample_rotation(monitored):
     files = monitored.expected()
     assert len(files) > 10
@@ -215,6 +225,18 @@ def test_a_verification_dated_in_the_future_is_asked_about_again(monitored):
     assert monitored.reason("merge-requests") == MRS_DIFFER
 
 
+def test_a_status_py_failing_on_gitlabs_merge_requests_alerts_so_and_logs_why(
+    monitored,
+):
+    script = monitored.state / "releases/1/deploy/render/status.py"
+    fail = 'import sys\nif sys.argv[-1].endswith("gitlab"):\n    sys.exit("\\x1b")\n'
+    script.write_text(fail + script.read_text())
+    monitored.forget_verification()
+    assert "\\x1b" in monitored.monitor().stderr
+    text = "ccs monitor: the site's merge requests can't be compared with GitLab's"
+    assert monitored.reason("merge-requests") == text
+
+
 def test_votes_cast_since_the_sites_fetch_are_no_mismatch(monitored):
     path = monitored.server.state / "mrs.json"
     path.write_text(replaced(path.read_text(), '"upvotes": 7,', '"upvotes": 12,'))
@@ -241,6 +263,13 @@ def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(
     monitored.edit_merge_requests(edit)
     assert reason in monitored.monitor().stderr
     assert monitored.failures() == ["snapshot"]
+
+
+def test_backend_values_the_check_refuses_alert_as_values(monitored):
+    VALUES.write_text("not values\n")
+    monitored.monitor()
+    text = "ccs monitor: the backend's values are missing or refused"
+    assert monitored.reason("values") == text
 
 
 def test_an_address_list_that_does_not_verify_alerts(monitored):
@@ -284,6 +313,29 @@ def test_a_signing_key_that_expires_soon_alerts_naming_it_and_its_day(monitored,
     ]
 
 
+def test_a_key_check_that_crashes_alerts_so_and_logs_its_traceback(monitored, tmp_path):
+    gpg = '#!/bin/sh\ncase "$*" in *--show-keys*) printf "\\377"; exit;; esac\n'
+    path = stand_in(tmp_path / "bin", "gpg", gpg + 'exec /usr/bin/gpg "$@"\n')
+    assert "UnicodeDecodeError" in monitored.monitor(PATH=path).stderr
+    text = "ccs monitor: the check of the signing keys crashed"
+    assert monitored.reason("key-expiry") == text
+
+
+@pytest.mark.parametrize(
+    "path, damaged",
+    [
+        ("run/alerts/status", lambda text: "x y z"),
+        ("state/sample-offset", lambda text: "x"),
+        ("state/mrs-verified", lambda text: text.split()[0] + " x"),
+    ],
+)
+def test_a_damaged_state_file_counts_as_none(monitored, path, damaged):
+    file = monitored.root / path
+    file.write_text(damaged(file.read_text() if file.exists() else "") + "\n")
+    monitored.monitor()
+    assert monitored.failures() == []
+
+
 def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     monitored, tmp_path
 ):
@@ -291,6 +343,13 @@ def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 10 * 86400))
     monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
     text = f"ccs monitor: the site's certificate expires on {day}"
+    assert monitored.reason("cert-expiry") == text
+
+
+def test_a_site_certificate_whose_date_curl_does_not_give_alerts(monitored):
+    """Over plain HTTP, curl gives no certificate, as when it can't read one."""
+    monitor_at(monitored, SiteServer())
+    text = "ccs monitor: the site's certificate expires on an unknown day"
     assert monitored.reason("cert-expiry") == text
 
 
@@ -309,13 +368,23 @@ def test_a_status_json_that_is_not_json_alerts(monitored):
     assert monitored.failures() == ["status"]
 
 
-def test_a_release_that_does_not_verify_alerts_and_logs_why(monitored, keys):
+@pytest.mark.parametrize(
+    "damage, logged",
+    [("flip", "release: "), ("unpublish", "monitor.py: can't download")],
+    ids=["tampered", "missing"],
+)
+def test_a_release_that_does_not_download_or_verify_alerts_and_logs_why(
+    monitored, keys, damage, logged
+):
     tar = publish(monitored.root / "releases", 2, keys)
-    data = bytearray(tar.read_bytes())
-    data[len(data) // 2] ^= 1
-    tar.write_bytes(data)
+    if damage == "flip":
+        data = bytearray(tar.read_bytes())
+        data[len(data) // 2] ^= 1
+        tar.write_bytes(data)
+    else:
+        tar.unlink()
     monitored.set_status(release=2)
-    assert "release: " in monitored.monitor().stderr
+    assert logged in monitored.monitor().stderr
     assert monitored.failures() == ["release"]
 
 
@@ -385,12 +454,15 @@ def test_an_older_site_release_with_other_site_files_alerts_and_compares_no_page
     ]
 
 
+CRASHED = "ccs monitor: the monitor crashed or timed out (monitor)"
+
+
 def test_a_run_that_cannot_make_its_folders_alerts_as_a_crash(monitored):
     shutil.rmtree(monitored.state / "releases")
     (monitored.state / "releases").symlink_to("/dev/full")
     monitored.failing_for("monitor", 700)
     monitored.monitor(refusal="File exists")
-    assert monitored.server.alerts() == ["ccs monitor: the monitor crashed (monitor)"]
+    assert monitored.server.alerts() == [CRASHED]
 
 
 def heartbeat_url(monitored, url: str) -> None:
@@ -417,7 +489,7 @@ def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
     (monitored.state / "rendered").unlink()
     monitored.failing_for("monitor", 700)
     monitored.monitor(refusal="monitor.py: the render failed, or took more than 300 s")
-    assert monitored.server.alerts() == ["ccs monitor: the monitor crashed (monitor)"]
+    assert monitored.server.alerts() == [CRASHED]
     shutil.rmtree(monitored.state / "releases/1")
     monitored.monitor()
     assert monitored.failures() == []

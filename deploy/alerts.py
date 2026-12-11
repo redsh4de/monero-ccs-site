@@ -5,6 +5,7 @@ last alerted (0 for never), and its newest text. A state changes only once its
 message is posted, so no alert is lost.
 """
 
+import contextlib
 import glob
 import os
 from pathlib import Path
@@ -31,8 +32,9 @@ class Alerts:
         """
         state = self.folder / name
         since, sent = self.now, 0
-        if lib.has_data(state):
-            first, second, *_ = state.read_text().split(" ", 2)
+        # a missing or damaged state counts as none
+        with contextlib.suppress(ValueError):
+            first, second, *_ = lib.read(state).split(" ", 2)
             # a clock that jumped back must not push the alert past its hold or repeat
             since, sent = min(int(first), self.now), min(int(second), self.now)
         if not failing:

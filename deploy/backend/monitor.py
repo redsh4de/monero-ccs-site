@@ -12,6 +12,7 @@ import secrets
 import shutil
 import subprocess
 import time
+import traceback
 import urllib.parse
 from pathlib import Path
 
@@ -22,7 +23,7 @@ import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
 from guards import keys, site, snapshot, values  # noqa: E402
 from guards.release import unpack_release  # noqa: E402
-from guards.common import read_capped  # noqa: E402
+from guards.common import Reject, read_capped  # noqa: E402
 
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
@@ -30,13 +31,13 @@ STATUS = RUN_DIR / "status.json"
 EXPECTED_DIR = STATE_DIR / "expected"
 CHECKOUT = Path(os.environ["CCS_BACK"], "proposals")
 BACKEND_VALUES = Path("/var/lib/ccs-backend/values")
-# what Tor Browser asks for a page, so the web server cannot single out the monitor by
-# its requests; keep it to each Tor Browser major release
+# what Tor Browser 16, on Firefox ESR 153, asks for a page, so the web server cannot
+# single out the monitor by its requests; keep it to each Tor Browser major release
 BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/153.0"
 BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}"]
 BROWSER += ["-H", "Accept-Language: en-US,en;q=0.5"]
-DOWNLOAD = "--disable -fsS -L --max-time 60 --max-filesize 200000000".split()
+DOWNLOAD = "--disable -fsS --max-time 60 --max-filesize 200000000".split()
 GIT = ["git", "-C", str(CHECKOUT)]
 MRS_DIFFER = "the site's merge requests differ from GitLab's"
 NO_GITLAB = (
@@ -87,9 +88,15 @@ def fetch_url(url: str, file: Path, circuit: str, *curl: str, **options) -> bool
 
 
 def status_py(release: Path, *arguments: str | Path) -> bytes:
-    """Run that release's status.py, and return its output."""
-    quiet = {"stdout": subprocess.PIPE, "stderr": subprocess.DEVNULL}
-    return lib.status_py(release, *arguments, **quiet).stdout
+    """Run that release's status.py, and return its output.
+
+    Its errors may quote the site's data, so they are logged escaped.
+    """
+    try:
+        return lib.status_py(release, *arguments, capture_output=True).stdout
+    except subprocess.CalledProcessError as error:
+        lib.log(ascii(error.stderr.decode(errors="replace"))[1:-1])
+        raise
 
 
 def check_keys() -> None:
@@ -100,10 +107,13 @@ def check_keys() -> None:
     text, expiring = "a signing key expires within 30 days", False
     try:
         keys.expiring([str(lib.RELEASE_SIGNERS), str(lib.ADDRESS_SIGNERS)])
-    # a check that crashes alerts too
-    except Exception as reason:
+    except Reject as reason:
         # a refusal may quote an input, so it is escaped
         text, expiring = ascii(str(reason))[1:-1] or text, True
+    # a check that crashes alerts too
+    except Exception:
+        traceback.print_exc()
+        text, expiring = "the check of the signing keys crashed", True
     check("key-expiry", expiring, text)
 
 
@@ -120,16 +130,13 @@ def read_expiry() -> bytes:
 
 def check_certificate() -> None:
     """Alert 14 days before the site's TLS certificate expires."""
-    expires = read_expiry()
-    if not expires:
-        return
     try:
-        parsed = time.strptime(expires.decode(), "%b %d %H:%M:%S %Y GMT")
+        parsed = time.strptime(read_expiry().decode(), "%b %d %H:%M:%S %Y GMT")
         expiry = calendar.timegm(parsed)
+        day = time.strftime("%Y-%m-%d", time.gmtime(expiry))
     except ValueError:
-        # a date that cannot be read counts as expired, so it alerts
-        expiry = 0
-    day = time.strftime("%Y-%m-%d", time.gmtime(expiry))
+        # a date that is missing or cannot be read counts as expired, so it alerts
+        expiry, day = 0, "an unknown day"
     expiring = expiry < NOW + 14 * 86400
     check("cert-expiry", expiring, f"the site's certificate expires on {day}")
 
@@ -142,7 +149,8 @@ def read_status(circuit: str) -> tuple[str, str]:
     with open(RUN_DIR / "certs", "w") as certs:
         url = f"{lib.SITE}/status.json"
         fetched = fetch_url(url, STATUS, circuit, "-w", "%{certs}", stdout=certs)
-    check_certificate()
+    if fetched:
+        check_certificate()
     data = fetched and lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "status")
     names: str | None = lib.checked(snapshot.check_status, data) if data else None
     text = "status.json is missing or malformed"
@@ -162,7 +170,8 @@ def get_verified_release(version: str) -> Path | None:
     download.mkdir(parents=True, exist_ok=True)
     try:
         lib.get_release(int(version), download)
-    except lib.FAILED:
+    except lib.FAILED as error:
+        lib.log_failed(error)
         return None
     keyring = lib.RELEASE_SIGNERS
     if not lib.accepts(unpack_release, download, keyring, int(version), tree):
@@ -235,7 +244,9 @@ def is_recently_verified(snapshot_sum: str) -> bool:
     """Return whether GitLab confirmed this same set of merge requests within the hour."""
     verified = lib.read(STATE_DIR / "mrs-verified")
     verified_sum, _, verified_at = verified.rpartition(" ")
-    return verified_sum == snapshot_sum and 0 <= NOW - int(verified_at) < 3600
+    # a damaged time counts as none, so GitLab is asked again
+    fresh = verified_at.isdecimal() and 0 <= NOW - int(verified_at) < 3600
+    return verified_sum == snapshot_sum and fresh
 
 
 def verify_merge_requests(release: Path, snapshot: bytes) -> str:
@@ -246,9 +257,7 @@ def verify_merge_requests(release: Path, snapshot: bytes) -> str:
     gitlab = RUN_DIR / "gitlab"
     (gitlab / "mr").mkdir(parents=True, exist_ok=True)
     try:
-        lib.get_merge_requests(
-            gitlab / "mr", STATE_DIR / "changes", stderr=subprocess.DEVNULL
-        )
+        lib.get_merge_requests(gitlab / "mr", STATE_DIR / "changes")
     except subprocess.CalledProcessError:
         return NO_GITLAB
     if status_py(release, "mrs", gitlab) != snapshot:
@@ -263,8 +272,9 @@ def check_snapshot(release: Path) -> None:
     snapshot = require("snapshot", read_snapshot(release), text)
     try:
         text = verify_merge_requests(release, snapshot)
-    except lib.FAILED:
-        text = MRS_DIFFER
+    except lib.FAILED as error:
+        lib.log_failed(error)
+        text = "the site's merge requests can't be compared with GitLab's"
     # the web server can lag GitLab by an hour, so the alert waits 75 minutes
     check("merge-requests", bool(text), text or MRS_DIFFER, hold=4500)
 
@@ -278,6 +288,7 @@ def build_values() -> str:
     verified, checked = RUN_DIR / "addresses", RUN_DIR / "checked"
     lib.verify_list(verified)
     accepted = lib.checked(values.checked, BACKEND_VALUES, "/dev/null", verified)
+    check("values", accepted is None, "the backend's values are missing or refused")
     checked.write_text(accepted or "")
     return lib.render_values(checked, RUN_DIR / "in", verified)
 
@@ -343,9 +354,9 @@ def list_sample(files: list[str]) -> list[str]:
     if not files:
         return []
     offset_file = STATE_DIR / "sample-offset"
-    offset = int(lib.read(offset_file) or 0)
-    if offset >= len(files):
-        offset = 0
+    saved = lib.read(offset_file)
+    # a damaged offset counts as none, so the sample starts over
+    offset = int(saved) if saved.isdecimal() and int(saved) < len(files) else 0
     lib.write(offset_file, str((offset + SAMPLE) % len(files)))
     return [files[(offset + i) % len(files)] for i in range(min(SAMPLE, len(files)))]
 
@@ -437,7 +448,7 @@ def main() -> None:
             monitor()
         crashed = False
     finally:
-        check("monitor", crashed, "the monitor crashed")
+        check("monitor", crashed, "the monitor crashed or timed out")
         sent = ALERTS.send()
     if sent:
         send_heartbeat()

@@ -221,4 +221,5 @@ them with the live site, byte for byte.
 
 Each run compares the main pages, the feed, each page with a donation box, and each QR
 code. It also compares the next 10 files of the site in turn, and every page that failed
-before.
+before. So a change to a file compared only in turn shows within one rotation: at a run
+every 20 minutes or so, about 700 files a day.
