@@ -8,6 +8,7 @@ Exit: 0 installed, 1 refused or failed, 2 usage.
 """
 
 import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -31,13 +32,15 @@ LIB = Path("/usr/local/lib/ccs")
 UNITS = Path("/etc/systemd/system")
 CONFIG = lib.ETC / "config"
 ALERT_URL = lib.ETC / "alert_url"
+KNOWN_HOSTS = lib.ETC / "known_hosts"
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
 CERT = Path("/etc/ssl/ccs/fullchain.pem")
 INSTALL_LOG = Path("/var/log/ccs-install.log")
+LOCK = Path("/run/ccs-install.lock")
 TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
+# what an undo puts back as it was
+SAVED = [CONFIG, AUTHORIZED_KEYS, KNOWN_HOSTS]
 ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
-USAGE = """usage: install.py backend site-vN [<web server address> <ccs-back folder>]
-       install.py web site-vN [<backend IP address> '<push key>']"""
 # curl and git need ca-certificates for TLS, but only recommend it
 PACKAGES = """
     ca-certificates curl git gpgv
@@ -60,7 +63,7 @@ STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
 
 
 def usage() -> NoReturn:
-    print(USAGE, file=sys.stderr)
+    print(__doc__, file=sys.stderr, end="")
     sys.exit(2)
 
 
@@ -69,38 +72,30 @@ def read_config() -> dict[str, str]:
 
     A quote or a space would mean one thing here and another to systemd.
     """
-    lines = CONFIG.read_text().splitlines()
-    pattern = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-    settings = [line for line in lines if pattern.match(line)]
+    lines = CONFIG.read_text().split("\n")
+    settings = [line for line in lines if line and not line.startswith("#")]
     for line in settings:
-        if re.search(r"[\s'\"\\]", line):
-            raise lib.Stop(f"write {CONFIG} as KEY=value lines, with no quotes: {line}")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=[^\s'\"\\]*", line):
+            raise lib.Stop(
+                f"write {CONFIG} as KEY=value lines, with no quotes: {line!r}"
+            )
     return dict(line.split("=", 1) for line in settings)
 
 
 def load_config() -> dict[str, str]:
-    """Make the config and alert URL files on the first install; return the config.
-
-    Its RELEASES and SITE replace lib's defaults.
-    """
+    """Make the config and alert URL files on the first install; return the config."""
     lib.run("install", "-d", lib.ETC)
     if not CONFIG.exists():
         lib.run("install", "-m", "0600", lib.DEPLOY / "config.example", CONFIG)
     ALERT_URL.touch()
     CONFIG.chmod(0o600)
     ALERT_URL.chmod(0o600)
-    config = read_config()
-    lib.RELEASES = config.get("RELEASES", lib.RELEASES)
-    lib.SITE = config.get("SITE", lib.SITE)
-    return config
+    return read_config()
 
 
 def takes_passwords(settings: str) -> bool:
     """Return whether the settings that sshd -T prints let a password alone log in."""
-    found = {}
-    for line in settings.splitlines():
-        name, _, value = line.partition(" ")
-        found[name] = value
+    found = dict(line.partition(" ")[::2] for line in settings.splitlines())
     password = found.get("passwordauthentication") != "no"
     kbd = found.get("kbdinteractiveauthentication") != "no"
     methods = found.get("authenticationmethods")
@@ -124,7 +119,7 @@ def check_keys_only() -> None:
 
 def check_tls_key() -> None:
     """Stop when other users can read the TLS key, or the file its link points at."""
-    key = Path("/etc/ssl/ccs/privkey.pem")
+    key = CERT.with_name("privkey.pem")
     if not key.exists():
         return
     key = key.resolve()
@@ -148,22 +143,18 @@ def unreadable(ccs_back: str) -> list[str]:
     return found
 
 
-def check_backend_config(
-    settings: dict[str, str], web_host: str, ccs_back: str
-) -> None:
-    """Check the two settings, given or from the config; given ones win."""
-    if web_host or ccs_back:
-        if not re.fullmatch(r"[A-Za-z0-9.:-]+", web_host):
+def check_backend_config(settings: dict[str, str]) -> None:
+    """Check the two settings, given or from the config."""
+    patterns = {"WEB_HOST": r"[A-Za-z0-9.:-]+", "CCS_BACK": r"/[A-Za-z0-9._/-]+"}
+    for name, pattern in patterns.items():
+        value = settings.get(name, "")
+        if not re.fullmatch(pattern, value):
+            print(f"{name} is missing or malformed: {value!r}", file=sys.stderr)
             usage()
-        if not re.fullmatch(r"/[A-Za-z0-9._/-]+", ccs_back):
-            usage()
-        settings.update(WEB_HOST=web_host, CCS_BACK=ccs_back)
-    if not settings.get("WEB_HOST") or not settings.get("CCS_BACK"):
-        usage()
 
     # the public name can point at the old site, and ssh would trust its key
-    public = lib.SITE.split("://", 1)[-1].split("/", 1)[0]
-    if settings["WEB_HOST"] == public:
+    public = settings.get("SITE", lib.SITE).split("://", 1)[-1].split("/", 1)[0]
+    if settings["WEB_HOST"].lower().rstrip(".") == public.lower().rstrip("."):
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
@@ -195,16 +186,8 @@ def install_packages(role: str) -> None:
     lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
 
 
-def verify_release(version: int, download: Path) -> None:
-    """Download the release into the folder, and have checks.py unpack it as tree."""
-    lib.get_release(version, download)
-    tree = download / "tree"
-    if not lib.accepts("release", download, lib.RELEASE_SIGNERS, version, tree):
-        raise lib.Stop(f"{tag_for(version)} doesn't verify")
-
-
-def download_release(version: int, release: Path, old: Path | None) -> None:
-    """Download and verify the release, then rename it into place.
+def download_release(version: int, release: Path, old: Path | None, host: str) -> None:
+    """Download the release from host, verify it, then rename it into place.
 
     A release older than the one installed is refused.
     """
@@ -216,8 +199,12 @@ def download_release(version: int, release: Path, old: Path | None) -> None:
     # beside releases/, so the move is one rename and leaves no partial release
     download = Path(tempfile.mkdtemp(prefix="tmp.", dir=LIB))
     try:
-        verify_release(version, download)
-        lib.rename_synced(download / "tree", release)
+        lib.get_release(version, download, host)
+        # checks.py unpacks it as tree
+        tree = download / "tree"
+        if not lib.accepts("release", download, lib.RELEASE_SIGNERS, version, tree):
+            raise lib.Stop(f"{tag_for(version)} doesn't verify")
+        lib.rename_synced(tree, release)
     finally:
         lib.remove(download)
 
@@ -257,19 +244,6 @@ def install_files(release: Path, role: str, other: Path | None) -> None:
         install_web_files(source)
 
 
-def write_monitor_view(ccs_back: str) -> None:
-    """Hide the backend's files from the monitor, but for ccs-back and the values.
-
-    It renders what the web server sends, so it must not see the wallet's files.
-    """
-    lib.write(
-        UNITS / "ccs-monitor.service.d/view.conf",
-        "[Service]\n"
-        "TemporaryFileSystem=/var:ro /srv:ro /opt:ro\n"
-        f"BindReadOnlyPaths={ccs_back} /var/lib/ccs-backend",
-    )
-
-
 def write_backend_units(ccs_back: str) -> None:
     """Point the values path at ccs-back's JSON, and the monitor at its folder."""
     lib.run("install", "-d", UNITS / "ccs-values.path.d")
@@ -278,7 +252,13 @@ def write_backend_units(ccs_back: str) -> None:
         UNITS / "ccs-values.path.d/path.conf",
         f"[Path]\nPathChanged=\nPathChanged={ccs_back}/proposals.json",
     )
-    write_monitor_view(ccs_back)
+    # the monitor renders what the web server sends: it must not see the wallet's files
+    lib.write(
+        UNITS / "ccs-monitor.service.d/view.conf",
+        "[Service]\n"
+        "TemporaryFileSystem=/var:ro /srv:ro /opt:ro\n"
+        f"BindReadOnlyPaths={ccs_back} /var/lib/ccs-backend",
+    )
 
 
 def start_backend(settings: dict[str, str]) -> None:
@@ -291,11 +271,12 @@ def start_backend(settings: dict[str, str]) -> None:
     heartbeat_url.touch()
     push_key.chmod(0o600)
     heartbeat_url.chmod(0o600)
-    known_hosts, web_host = lib.ETC / "known_hosts", settings["WEB_HOST"]
-    if not lib.has_data(known_hosts):
-        with open(known_hosts, "w") as file:
+    web_host = settings["WEB_HOST"]
+    found = ["ssh-keygen", "-F", web_host, "-f", KNOWN_HOSTS]
+    if not lib.succeeds(*found, capture_output=True):
+        with open(KNOWN_HOSTS, "w") as file:
             lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
-        if not lib.has_data(known_hosts):
+        if not lib.has_data(KNOWN_HOSTS):
             raise lib.Stop(f"can't read {web_host}'s host key")
 
     write_backend_units(settings["CCS_BACK"])
@@ -308,7 +289,7 @@ def start_backend(settings: dict[str, str]) -> None:
         "The web server's host key; check it matches"
         " ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there:"
     )
-    lib.run("ssh-keygen", "-lf", known_hosts)
+    lib.run("ssh-keygen", "-lf", KNOWN_HOSTS)
 
 
 def write_push_key(backend_ip: str, push_key: str) -> None:
@@ -321,8 +302,10 @@ def write_backend_config(settings: dict[str, str]) -> None:
     """Write WEB_HOST and CCS_BACK into the config lines that set them."""
     text = CONFIG.read_text()
     for name in ["WEB_HOST", "CCS_BACK"]:
-        # neither value allows a \, so both are safe as re.sub's replacement
-        text = re.sub(f"^{name}=.*", f"{name}={settings[name]}", text, flags=re.M)
+        line = f"{name}={settings[name]}"
+        text, found = re.subn(f"^{name}=.*", lambda _: line, text, flags=re.M)
+        if not found:
+            text += f"\n{line}\n"
     CONFIG.write_text(text)
 
 
@@ -385,10 +368,6 @@ class Install:
     settings: dict[str, str]
     given: list[str]
 
-    @property
-    def tag(self) -> str:
-        return folder_tag(self.new)
-
 
 def switch(install: Install) -> None:
     """Place the new release, write the settings given, and start the role."""
@@ -404,7 +383,7 @@ def switch(install: Install) -> None:
 def undo(install: Install, old: Path, saved: Path) -> None:
     """Put back the saved files and the old release; delete a release this run made."""
     lib.log(f"Going back to release {old.name}.")
-    for path in [CONFIG, AUTHORIZED_KEYS]:
+    for path in SAVED:
         if (saved / path.name).exists():
             shutil.copy2(saved / path.name, path)
         else:
@@ -446,6 +425,7 @@ def announce(role: str, tag: str) -> None:
         return
     env = {**os.environ, "CREDENTIALS_DIRECTORY": str(lib.ETC)}
     if role == "backend":
+        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
         # the backend posts through Tor, so the alert service never learns its address
         env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
     with tempfile.TemporaryDirectory() as folder:
@@ -475,11 +455,12 @@ def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
-    announce(install.role, install.tag)
-    print_next_steps(install.role, install.tag)
+    tag = folder_tag(install.new)
+    announce(install.role, tag)
+    print_next_steps(install.role, tag)
 
 
-def check_machine(role: str, args: list[str]) -> dict[str, str]:
+def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
     """Check the keyring, the config and the machine, and install the role's packages.
 
     Return the settings: the config's, with the backend's given ones.
@@ -488,10 +469,11 @@ def check_machine(role: str, args: list[str]) -> dict[str, str]:
         raise lib.Stop(
             f"put the release signers' keyring in {lib.RELEASE_SIGNERS} first"
         )
-    # first, as the config can name another release host
     settings = load_config()
     if role == "backend":
-        check_backend_config(settings, *args)
+        if any(args):
+            settings.update(WEB_HOST=args[0], CCS_BACK=args[1])
+        check_backend_config(settings)
     else:
         if any(args) or not AUTHORIZED_KEYS.exists():
             check_push_key_args(*args)
@@ -504,9 +486,9 @@ def check_machine(role: str, args: list[str]) -> dict[str, str]:
 
 
 def save_settings() -> Path:
-    """Copy the config and the push key into a new folder, for an undo."""
+    """Copy the config, the push key and the known host keys, for an undo."""
     saved = Path(tempfile.mkdtemp())
-    for path in [CONFIG, AUTHORIZED_KEYS]:
+    for path in SAVED:
         if path.exists():
             shutil.copy2(path, saved)
     return saved
@@ -549,7 +531,7 @@ def switch_over(install: Install) -> None:
     """
     saved = save_settings()
     writes = f"the rest of the install writes to {INSTALL_LOG}"
-    print(f"Switching to {install.tag}; {writes}.", flush=True)
+    print(f"Switching to {folder_tag(install.new)}; {writes}.", flush=True)
     stdout, stderr = write_to_log()
     try:
         # a hangup stops neither the switch nor the undo
@@ -584,9 +566,14 @@ def main() -> None:
         signal.signal(number, signal.SIG_DFL)
     role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
     version = version_of(tag)
-    if role not in ["backend", "web"] or version is None:
+    if role not in ["backend", "web"] or version is None or len(sys.argv) > 5:
         usage()
-    settings = check_machine(role, args)
+    lock = open(LOCK, "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise lib.Stop(f"another install is running; its log is {INSTALL_LOG}")
+    settings = prepare_machine(role, args)
 
     # a release already on disk was checked when it arrived
     new = LIB / "releases" / str(version)
@@ -594,7 +581,7 @@ def main() -> None:
     old = Path(os.readlink(current)) if current.is_symlink() else None
     downloaded = not new.is_dir()
     if downloaded:
-        download_release(version, new, old)
+        download_release(version, new, old, settings.get("RELEASES", lib.RELEASES))
     switch_over(Install(role, new, old, downloaded, settings, args))
 
 

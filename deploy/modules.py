@@ -29,17 +29,12 @@ RUNS = {
 }
 
 
-def load(name: str, file: str) -> None:
-    """Run one of RUNS as the module that the others import by its name."""
+sys.dont_write_bytecode = True
+# run each as the module that the others import by its name
+for name, file in RUNS.items():
     module = sys.modules[name] = ModuleType(name)
     module.__file__ = str(DEPLOY / file)
     parent, _, child = name.rpartition(".")
     if parent:
         setattr(sys.modules[parent], child, module)
-    code = compile((DEPLOY / file).read_bytes(), module.__file__, "exec")
-    exec(code, vars(module))
-
-
-sys.dont_write_bytecode = True
-for name, file in RUNS.items():
-    load(name, file)
+    exec(compile((DEPLOY / file).read_bytes(), module.__file__, "exec"), vars(module))

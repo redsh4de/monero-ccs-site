@@ -248,6 +248,14 @@ def test_an_unsigned_list_counts_as_empty(etc_ccs, tmp_path):
     assert verified.read_text() == ""
 
 
+def test_a_failed_consumer_leaves_no_producer_running(merged):
+    merge(merged, "big", "big.md", "0" * 1_000_000, "monero-project/ccs-proposals!12")
+    archive = lib.git_archive(merged, "master")
+    with pytest.raises(subprocess.CalledProcessError):
+        lib.piped(archive, "false")
+    assert archive.poll() is not None
+
+
 def test_render_values_writes_only_the_renders_inputs(tmp_path):
     values, inputs, verified = tmp_path / "values", tmp_path / "in", tmp_path / "list"
     values.write_text("updated 1000000000\n")
