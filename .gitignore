@@ -26,8 +26,6 @@ pnpm-debug.log*
 # a release build's output (deploy/signer/release.py)
 release-site-v*/
 
-# the render's body cache (pnpm render)
-.render-cache/
 
 # python caches, from importing the render modules
 __pycache__/

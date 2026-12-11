@@ -208,7 +208,7 @@ def render_values(checked_values: Path, in_dir: Path, verified: Path) -> str:
     return sha256(lines.encode())
 
 
-def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
+def render(release: Path, in_dir: Path, out: Path) -> None:
     """Copy the release's dist, without its templates, into out; render in_dir there.
 
     out must not exist yet. A failed render raises Stop.
@@ -217,7 +217,7 @@ def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
     shutil.copytree(dist, out)
     shutil.rmtree(out / "templates", ignore_errors=True)
     script = release / "deploy/render/render.py"
-    command = [*RENDER_PYTHON, script, in_dir, dist / "templates", out, *cache]
+    command = [*RENDER_PYTHON, script, in_dir, dist / "templates", out]
     seconds = 300
     try:
         run("timeout", seconds, *command)

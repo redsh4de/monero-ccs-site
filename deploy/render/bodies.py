@@ -127,8 +127,7 @@ def to_html(markdown: str) -> str:
 def render(markdown: str) -> str:
     """Return the body as HTML, made in a child held to its own limits, or TOO_LONG.
 
-    A child that cannot set its limits raises: shown as too long, every body would
-    stay cached that way.
+    A child that cannot set its limits raises, rather than show every body as too long.
     """
     if len(markdown) > BODY_CAP:
         return TOO_LONG

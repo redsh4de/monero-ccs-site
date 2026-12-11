@@ -33,7 +33,7 @@ daily.
 | `merge-requests`                 | After 75 minutes: the site's merge requests differ from GitLab's, or GitLab does not answer | GitLab unreachable over Tor, or the site's merge requests stale                                                                            |
 | `addresses`                      | The address list does not verify, or a proposal taking donations shows no address           | An expired address signer key (`gpg --show-keys /etc/ccs/address-signers.gpg`), a list that ran out, or `values.py` leaving a proposal out |
 | `unlisted`                       | A page of the render shows an address the list lacks or markup the site does not use, or links where it may not | A bug in the render or a template. The web server keeps its site as it was: go back one release                                            |
-| `page-<hash>`, one for each page | The page differs from the expected render                                                   | Many pages: the list, the release or the render packages differ between the machines. One page: a damaged cache file, a body near the render's CPU limit, or a compromise |
+| `page-<hash>`, one for each page | The page differs from the expected render                                                   | Many pages: the list, the release or the render packages differ between the machines. One page: a body near the render's CPU limit, or a compromise |
 | `monitor`                        | The monitor crashed                                                                         | A bug, or a full disk on the backend                                                                                                       |
 
 To see `status.json` as the monitor does, run on the backend:

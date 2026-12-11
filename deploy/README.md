@@ -182,7 +182,7 @@ After a crash, a fetch error about objects, or a page alert that stays:
 
 ```sh
 systemctl stop ccs-fetch.path ccs-fetch.timer
-rm -rf /var/lib/ccs/cache /var/lib/ccs/state/rendered
+rm -rf /var/lib/ccs/state/rendered
 find /var/lib/ccs/fetch -mindepth 1 -delete
 systemctl start ccs-fetch.service
 systemctl start ccs-fetch.path ccs-fetch.timer

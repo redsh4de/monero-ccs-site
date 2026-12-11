@@ -127,7 +127,6 @@ The web server keeps its data in `/var/lib/ccs/`:
 | `fetch/`  | The proposals repository, its exported trees, and the merge request sets      | `fetch.py`           |
 | `state/`  | The `values` applied last, with the pins, and the hash of the inputs rendered | `update.py`          |
 | `work/`   | One run's input and output, made afresh each run                              | `update.py`          |
-| `cache/`  | Rendered proposal bodies, kept between runs                                   | `update.py`          |
 | `site/`   | The site that nginx serves, and the one before it                             | `update.py`          |
 | `current` | A link to the site in `site/` that nginx serves                               | `update.py`          |
 
@@ -216,8 +215,8 @@ It rates 2.5, where Debian's own unit rates 9.4.
 ## What the monitor checks
 
 Each run, the monitor rebuilds the site from the backend's own sources: the values from
-ccs-back's latest file, and the pages rendered again without the cache when an input
-changed. It compares them with the live site, byte for byte.
+ccs-back's latest file, and the pages rendered again when an input changed. It compares
+them with the live site, byte for byte.
 [ALERTS.md](ALERTS.md#monitor-alerts) lists its checks in order, each with its alert.
 
 Each run compares the main pages, the feed, each page with a donation box, and each QR
