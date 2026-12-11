@@ -14,24 +14,25 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from guards.values import PIN  # noqa: E402
+from guards import site, values  # noqa: E402
 
 WORK_DIR = lib.CCS_DIR / "work"
 CACHE = lib.CCS_DIR / "cache"
 
 
 def check_new_values() -> None:
-    """Write state/values.new from the push when checks.py accepts it.
+    """Write state/values.new from the push when guards/values.py accepts it.
 
     Otherwise it holds the values applied last.
     """
     applied, new = lib.WEB_STATE_DIR / "values", lib.WEB_STATE_DIR / "values.new"
     applied.touch()
-    with open(new, "w") as file:
-        pushed = lib.IN_DIR / "values"
-        verified = WORK_DIR / "addresses"
-        accepted = lib.accepts("values", pushed, applied, verified, stdout=file)
-    if not accepted:
+    pushed, verified = lib.IN_DIR / "values", WORK_DIR / "addresses"
+    accepted = lib.checked(values.checked, pushed, applied, verified)
+    if accepted is None:
         shutil.copyfile(applied, new)
+    else:
+        new.write_text(accepted)
 
 
 def link_inputs(repo: Path, merge_requests: Path) -> None:
@@ -48,7 +49,7 @@ def render_site(commit: str) -> None:
     with open(out / "status.json", "w") as file:
         lib.status_py(lib.INSTALLED_DIR, *status, stdout=file)
     hosts = lib.DEPLOY / "site-hosts"
-    if not lib.accepts("site", out, WORK_DIR / "addresses", hosts):
+    if not lib.accepts(site.check_site, out, WORK_DIR / "addresses", hosts):
         raise lib.Stop(
             "the render shows an address or a link it may not, so the site stays"
         )

@@ -9,7 +9,10 @@ from xml.etree import ElementTree
 import pytest
 
 import lib
-from harness import CHECKS, DEPLOY, EXAMPLE, replaced, run
+from guards.common import Reject
+from guards.site import check_site
+from guards.snapshot import check_snapshot
+from harness import DEPLOY, EXAMPLE, replaced, run
 from web import DIST
 
 TEMPLATES = DIST / "templates"
@@ -130,18 +133,20 @@ def test_only_a_proposals_own_text_may_link_elsewhere(inputs, tmp_path):
     (inputs / "proposals/ a name 1 2.md").write_text(text)
     out = tmp_path / "out"
     render(inputs, out)
-    site = [CHECKS, "site", out, inputs / "addresses", DEPLOY / "site-hosts"]
-    run(*site)
+    site = [out, inputs / "addresses", DEPLOY / "site-hosts"]
+    check_site(*site)
     name = "proposals/ a name 1 2.html"
     end = json.loads((tmp_path / "out.spans").read_text())[name][1]
     text = (out / name).read_text()
     link = '<a href="https://elsewhere.example/">x</a>'
     (out / name).write_text(text[:end] + link + text[end:])
-    run(*site, refusal="links where it may not: https://elsewhere.example/")
+    refusal = "links where it may not: https://elsewhere.example/"
+    with pytest.raises(Reject, match=refusal):
+        check_site(*site)
 
 
 def test_a_bidi_control_in_the_data_never_reaches_a_page(inputs, tmp_path):
-    """checks.py site refuses one, so the render drops it from all it prints."""
+    """check_site refuses one, so the render drops it from all it prints."""
     proposal = inputs / "proposals/example-funding.md"
     proposal.write_text(proposal.read_text() + "\nSend to: &#x202E;abc\n")
     merge_requests = json.loads((inputs / "mr/open.json").read_text())
@@ -175,7 +180,7 @@ def checked(inputs, out):
     render(inputs, out)
     status = run(*lib.RENDER_PYTHON, STATUS, "write", inputs, "1", "0" * 40)
     (out / "status.json").write_text(status.stdout)
-    run(CHECKS, "site", out, inputs / "addresses", DEPLOY / "site-hosts")
+    check_site(out, inputs / "addresses", DEPLOY / "site-hosts")
     return out
 
 
@@ -205,7 +210,7 @@ def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(
 
 
 # a valid address, its every t written as &lt;, so neither side of one is a run.
-# The projects JSON escapes it to &amp;lt;, which checks.py decodes once to &lt;,
+# The projects JSON escapes it to &amp;lt;, which check_site decodes once to &lt;,
 # whose t completes the address.
 ADDRESS_AS_ENTITY = (
     "43ueUhkcCAi4rmtBLuuenfjSouoZBntz9aKFP3B7r9Xz29GR2KpLPCt85TXi6pyXaRdSiKVPe6"
@@ -333,7 +338,7 @@ def test_a_merge_request_adds_a_file_only_by_one_name_a_proposal_could_have(
     out = checked(inputs, tmp_path / "out")
     status = json.loads((out / "status.json").read_text())
     assert [mr["adds"] for mr in status["merge_requests"] if mr["iid"] == 901] == [[]]
-    run(CHECKS, "snapshot", out / "status.json")
+    check_snapshot((out / "status.json").read_bytes())
 
 
 @pytest.mark.parametrize("where", ["title", "file"])

@@ -91,12 +91,11 @@ goes out once two release signers have attested the same bytes.
 
    ```sh
    scripts="deploy/signer/release.py deploy/modules.py deploy/lib.py deploy/alerts.py
-     deploy/gittree.py deploy/checks.py
      deploy/guards/__init__.py deploy/guards/common.py deploy/guards/markup.py
      deploy/guards/style.py deploy/guards/values.py deploy/guards/snapshot.py
      deploy/guards/build.py deploy/guards/lockfile.py deploy/guards/site.py
      deploy/guards/keys.py deploy/guards/release.py deploy/render/safety.py
-     deploy/render/qr.py"
+     deploy/render/qr.py deploy/gittree.py"
    cat -v $scripts | less
    ```
 
@@ -209,8 +208,8 @@ way.
 ### Extend a signer key
 
 **Once a signer key expires, the deploy counts none of its signatures, old ones
-included.** The monitor runs `checks.py expiring` on both keyrings, and its `key-expiry`
-alert fires 30 days before. Then:
+included.** The monitor checks both keyrings, and its `key-expiry` alert fires 30 days
+before. Then:
 
 1. On the machine with the primary key, the owner extends the key and its subkeys:
 

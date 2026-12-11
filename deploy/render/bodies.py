@@ -117,7 +117,7 @@ def to_html(markdown: str) -> str:
     tokens = MARKDOWN.parse(markdown)
     narrow(tokens)
     page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
-    # narrow() checks each block alone, and checks.py site also finds an address
+    # narrow() checks each block alone, and guards/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
     if any(unlisted(page, set())):
         return f"<p>{REMOVED}</p>\n"

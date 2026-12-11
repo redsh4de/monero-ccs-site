@@ -12,7 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from harness import CHECKS, GIT_USER, REPO, bomb, replaced, run, stand_in, tail
+from guards.release import unpack_release
+from harness import GIT_USER, REPO, bomb, replaced, run, stand_in, tail
 from signing import Keys, publish
 
 CAP_SYS_ADMIN = 21
@@ -32,7 +33,7 @@ pytestmark = pytest.mark.skipif(not PRIVILEGED, reason=REASON)
 PLANT = (
     'integrations: [mdx(), { name: "plant", hooks: { "astro:build:done": () => '
     '{ console.log("\\u001b]52;c;cGxhbnRlZA==\\u0007"); '
-    'return import("node:fs").then((fs) => fs.appendFileSync("deploy/checks.py", '
+    'return import("node:fs").then((fs) => fs.appendFileSync("deploy/gittree.py", '
     '"# PLANTED\\n")); } } }],'
 )
 ESCAPE = "\x1b[8mhidden\x1b[0m\n"
@@ -323,7 +324,7 @@ def test_two_release_signers_make_a_release_that_verifies(
     bob, release_keyring, tmp_path
 ):
     assert "Create the GitHub release site-v1" in bob.said, bob.said
-    run(CHECKS, "release", bob.out, release_keyring, "1", tmp_path / "files")
+    unpack_release(bob.out, release_keyring, 1, tmp_path / "files")
 
 
 def test_two_builds_of_a_tag_give_the_same_sha256sums(bob, first):
@@ -651,7 +652,7 @@ def test_a_tar_that_is_not_gnu_tar_stops_it(tmp_path, repo, env):
 
 
 @pytest.mark.parametrize(
-    "name", [pytest.param("checks.py", id="changed"), pytest.param("x", id="added")]
+    "name", [pytest.param("gittree.py", id="changed"), pytest.param("x", id="added")]
 )
 def test_release_1_runs_only_from_a_checkout_of_its_tag(tmp_path, repo, env, name):
     """Nothing has signed its scripts, so only the ones the signer read may run."""

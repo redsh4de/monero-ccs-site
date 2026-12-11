@@ -9,7 +9,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 DEPLOY = REPO / "deploy"
-CHECKS = DEPLOY / "checks.py"
 EXAMPLE = REPO / "example-data"
 TAIL = 40
 GIT_USER = ["-c", "user.name=t", "-c", "user.email=t@example.org"]

@@ -117,9 +117,8 @@ def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, cap
     who = "t <t@example.org> 0 +0000"
     body = f"tree {tree}\nparent {'1' * 40}\nauthor {who}\ncommitter {who}\n\nx\n"
     tip = run(*git, "hash-object", "-t", "commit", "-w", "--stdin", input=body)
-    with pytest.raises(subprocess.CalledProcessError):
+    with pytest.raises(OSError, match="git exited"):
         lib.export_tree(merged, tip.stdout.strip(), tmp_path / "out")
-    assert "git exited" in capfd.readouterr().err
 
 
 def test_export_tree_fails_on_an_unknown_commit(merged, tmp_path):

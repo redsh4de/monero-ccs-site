@@ -20,6 +20,9 @@ MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
 from alerts import Alerts  # noqa: E402
+from guards import keys, site, snapshot, values  # noqa: E402
+from guards.release import unpack_release  # noqa: E402
+from guards.common import read_capped  # noqa: E402
 
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
@@ -108,24 +111,28 @@ def check_keys() -> None:
 
     It runs first, as it does not depend on the site.
     """
-    output = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT, "text": True}
-    checked = lib.checks("expiring", lib.RELEASE_SIGNERS, lib.ADDRESS_SIGNERS, **output)
-    text = checked.stdout.rstrip("\n") or "a signing key expires within 30 days"
-    check("key-expiry", checked.returncode != 0, text)
+    text, expiring = "a signing key expires within 30 days", False
+    try:
+        keys.expiring([str(lib.RELEASE_SIGNERS), str(lib.ADDRESS_SIGNERS)])
+    # a check that crashes alerts too
+    except Exception as reason:
+        # a refusal may quote an input, so it is escaped
+        text, expiring = ascii(str(reason))[1:-1] or text, True
+    check("key-expiry", expiring, text)
 
 
 def read_site_status(circuit: str) -> str | None:
     """Return the "<release> <commit>" that the site's status.json names, or None.
 
-    The web server is not trusted, so checks.py checks both fields.
+    The web server is not trusted, so guards/snapshot.py checks both fields.
     """
     status = RUN_DIR / "status.json"
     with open(RUN_DIR / "certs", "w") as certs:
         url = f"{lib.SITE}/status.json"
         if not fetch_url(url, status, circuit, "-w", "%{certs}", stdout=certs):
             return None
-    checked = lib.checks("status", status, stdout=subprocess.PIPE, text=True)
-    return checked.stdout if checked.returncode == 0 else None
+    data = lib.checked(read_capped, status, snapshot.STATUS_CAP, "status")
+    return lib.checked(snapshot.check_status, data) if data else None
 
 
 def read_expiry() -> bytes:
@@ -174,8 +181,10 @@ def get_verified_release(version: str) -> Path | None:
     download.mkdir(parents=True, exist_ok=True)
     try:
         lib.get_release(int(version), download)
-        lib.checks("release", download, lib.RELEASE_SIGNERS, version, tree, check=True)
     except lib.FAILED:
+        return None
+    keyring = lib.RELEASE_SIGNERS
+    if not lib.accepts(unpack_release, download, keyring, int(version), tree):
         return None
     tree.rename(release)
     return release
@@ -230,7 +239,8 @@ def read_snapshot(release: Path) -> bytes | None:
     Return None when status.json's merge requests are malformed.
     """
     status = RUN_DIR / "status.json"
-    if not lib.accepts("snapshot", status):
+    data = lib.checked(read_capped, status, snapshot.STATUS_CAP, "snapshot")
+    if not data or not lib.accepts(snapshot.check_snapshot, data):
         return None
     try:
         status_py(release, "restore", status, RUN_DIR / "in")
@@ -285,10 +295,8 @@ def build_values() -> str:
     """
     verified, checked = RUN_DIR / "addresses", RUN_DIR / "checked"
     lib.verify_list(verified)
-    with open(checked, "w") as file:
-        values = ["values", BACKEND_VALUES, "/dev/null", verified]
-        if not lib.accepts(*values, stdout=file):
-            file.truncate(0)
+    accepted = lib.checked(values.checked, BACKEND_VALUES, "/dev/null", verified)
+    checked.write_text(accepted or "")
     return lib.render_values(checked, RUN_DIR / "in", verified)
 
 
@@ -333,7 +341,7 @@ def check_render(release: Path, commit: str) -> None:
     render_expected(release, commit, inputs_hash)
     check_addresses()
     hosts = release / "deploy/site-hosts"
-    listed = lib.accepts("site", EXPECTED_DIR, RUN_DIR / "addresses", hosts)
+    listed = lib.accepts(site.check_site, EXPECTED_DIR, RUN_DIR / "addresses", hosts)
     check("unlisted", not listed, "the render shows an address or a link it may not")
 
 

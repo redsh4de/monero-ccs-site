@@ -45,7 +45,7 @@ def usable_name(stem: str) -> bool:
         stem.isprintable()
         # the longest file name Linux file systems take, in bytes, with .html
         and len(stem.encode()) <= 255 - len(".html")
-        # as checks.py site reads the path, so .html cannot complete an address
+        # as guards/site.py reads the path, so .html cannot complete an address
         and not any(unlisted(path, set(), 0))
     )
 
@@ -93,7 +93,7 @@ def read_addresses(path: Path) -> tuple[str, dict[str, str]]:
 
 def read_merged(path: Path) -> Iterator[tuple[str, str]]:
     """Yield the number and file name from each line of merged.tsv."""
-    # gittree.py ends each line with \n, and a name may hold U+2028 and the like
+    # export_tree ends each line with \n, and a name may hold U+2028 and the like
     for line in read_text(path).split("\n"):
         number, _, name = line.partition("\t")
         if number.isdigit() and name:

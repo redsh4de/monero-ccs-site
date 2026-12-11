@@ -8,7 +8,7 @@ Usage: render.py <input-dir> <templates-dir> <out-dir> [<cache-dir>]
   <cache-dir>      optional: rendered proposal bodies, kept between runs
 
 Also writes <out-dir>.spans, where each proposal page holds its body, for
-checks.py site.
+guards/site.py.
 """
 
 import io
@@ -210,7 +210,7 @@ def kept(
     """Return the skeleton with its holes filled, and where each text lies.
 
     A text that shows an address the list lacks, alone or with the text near it,
-    is left out, so no data makes checks.py site refuse a file.
+    is left out, so no data makes guards/site.py refuse a file.
     """
     texts, stay = list(texts), stays(texts, listed, decodes)
     for passes in range(2):
