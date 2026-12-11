@@ -2,6 +2,8 @@
 Description=Push the CCS values to the web server
 Wants=network-online.target
 After=network-online.target
+# a burst of ccs-back's writes must not refuse the push of the last one
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

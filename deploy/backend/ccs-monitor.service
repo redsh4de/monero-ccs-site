@@ -21,4 +21,6 @@ ExecStart=/usr/local/lib/ccs/current/deploy/backend/monitor.py
 LoadCredential=alert_url:/etc/ccs/alert_url
 LoadCredential=heartbeat_url:/etc/ccs/heartbeat_url
 MemoryMax=1G
+# a page curl decompresses must not fill the disk, while a release download fits
+LimitFSIZE=300M
 TimeoutStartSec=1800

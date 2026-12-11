@@ -1,5 +1,6 @@
 """monitor.py: the backend's checks of the live site."""
 
+import json
 import shutil
 import time
 
@@ -206,6 +207,14 @@ def test_a_verified_set_is_asked_about_again_only_an_hour_on(monitored):
     assert monitored.reason("merge-requests") == MRS_DIFFER
 
 
+def test_a_verification_dated_in_the_future_is_asked_about_again(monitored):
+    """A clock that jumped back must not skip GitLab for as long as the jump."""
+    monitored.server.set_merge_requests([])
+    monitored.forget_verification(age=-86400)
+    monitored.monitor()
+    assert monitored.reason("merge-requests") == MRS_DIFFER
+
+
 def test_votes_cast_since_the_sites_fetch_are_no_mismatch(monitored):
     path = monitored.server.state / "mrs.json"
     path.write_text(replaced(path.read_text(), '"upvotes": 7,', '"upvotes": 12,'))
@@ -307,7 +316,7 @@ def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     monitored.age("stall", 3700)
     monitored.monitor()
     assert monitored.server.alerts() == [
-        "ccs monitor: the site's content is over an hour behind ccs-back (stall)"
+        "ccs monitor: the site's commit has differed from ccs-back's for over an hour (stall)"
     ]
 
 
@@ -390,3 +399,30 @@ def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
     shutil.rmtree(monitored.state / "releases/1")
     monitored.monitor()
     assert monitored.failures() == []
+
+
+def test_a_site_on_a_commit_off_ccs_backs_history_alerts_after_an_hour(monitored):
+    trust = ("-c", "safe.directory=*")
+    old = git(monitored.checkout, *trust, "rev-parse", "HEAD")
+    git(monitored.checkout, *trust, "commit", "-q", "--allow-empty", "-m", "newer")
+    tree = f"{old}^{{tree}}"
+    side = git(monitored.checkout, *trust, "commit-tree", tree, "-p", old, "-m", "side")
+    path = monitored.site / "status.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "commit": side}))
+    monitored.monitor()
+    monitored.age("stall", 3700)
+    monitored.monitor()
+    assert monitored.server.alerts() == [
+        "ccs monitor: the site's commit has differed from ccs-back's for over an hour (stall)"
+    ]
+
+
+def test_a_run_whose_alert_is_not_sent_requests_no_heartbeat(monitored):
+    heartbeat_url(monitored, f"{monitored.server.url}/heartbeat")
+    monitored.flip("index.html")
+    monitored.monitor()
+    before = monitored.server.calls("/heartbeat")
+    (monitored.server.credentials / "alert_url").write_text("http://127.0.0.1:9/x\n")
+    monitored.age(page("index.html"), 700)
+    assert "alert not sent" in monitored.monitor().stderr
+    assert monitored.server.calls("/heartbeat") == before

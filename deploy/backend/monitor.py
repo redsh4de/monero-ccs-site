@@ -216,12 +216,14 @@ def take_release(version: str) -> Path:
 
 
 def check_stall(commit: str) -> None:
-    """Alert when the site's commit stays behind ccs-back's for over an hour."""
+    """Alert when the site's commit differs from ccs-back's for over an hour."""
     head = lib.output(*GIT, "rev-parse", "HEAD").strip()
-    ancestor = [*GIT, "merge-base", "--is-ancestor", commit, head]
-    behind = head != commit and lib.succeeds(*ancestor)
-    text = "the site's content is over an hour behind ccs-back"
-    check("stall", behind, text, hold=3600)
+    check(
+        "stall",
+        head != commit,
+        "the site's commit has differed from ccs-back's for over an hour",
+        hold=3600,
+    )
 
 
 def check_site_commit(commit: str) -> None:
@@ -253,7 +255,7 @@ def is_recently_verified(snapshot_sum: str) -> bool:
     """Return whether GitLab confirmed this same set of merge requests within the hour."""
     verified = lib.read(STATE_DIR / "mrs-verified")
     verified_sum, _, verified_at = verified.rpartition(" ")
-    return verified_sum == snapshot_sum and NOW - int(verified_at) < 3600
+    return verified_sum == snapshot_sum and 0 <= NOW - int(verified_at) < 3600
 
 
 def verify_merge_requests(release: Path, snapshot: bytes) -> str:
@@ -456,8 +458,9 @@ def main() -> None:
         crashed = False
     finally:
         check("monitor", crashed, "the monitor crashed")
-        ALERTS.send()
-    send_heartbeat()
+        sent = ALERTS.send()
+    if sent:
+        send_heartbeat()
     shutil.rmtree(RUN_DIR)
 
 

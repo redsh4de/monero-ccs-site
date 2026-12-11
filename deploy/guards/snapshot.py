@@ -5,7 +5,8 @@ import re
 
 from guards.common import JSON_ERRORS, Reject
 
-STATUS_CAP = 50_000_000
+# json.loads can take 35 times this, which must fit the monitor's MemoryMax=1G
+STATUS_CAP = 10_000_000
 MAX_RELEASE = 999_999
 MAX_IID = MAX_VOTES = 999_999_999
 

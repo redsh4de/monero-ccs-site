@@ -331,8 +331,13 @@ def test_a_tag_named_master_does_not_hide_the_branch(fetcher):
     assert fetcher.links()[0] == str(fetcher.ccs / "fetch/trees" / tip)
 
 
-def test_a_hand_edited_updated_line_still_fetches_and_alerts(fetcher):
-    applied(fetcher, "1762600000x")
+@pytest.mark.parametrize(
+    "updated",
+    ["1762600000x", str(int(time.time()) + 86400)],
+    ids=["hand-edited", "in the future"],
+)
+def test_an_unusable_updated_line_still_fetches_and_alerts(fetcher, updated):
+    applied(fetcher, updated)
     fetcher.values(1)
     fetcher.fetch()
     assert fetcher.server.alerts() == [f"{STALE} (stale-values)"]
@@ -340,8 +345,8 @@ def test_a_hand_edited_updated_line_still_fetches_and_alerts(fetcher):
 
 @pytest.mark.parametrize(
     "tried",
-    [str(int(time.time()) - 3300), "\0" * 10],
-    ids=["55 minutes ago", "damaged"],
+    [str(int(time.time()) - 3300), "\0" * 10, str(int(time.time()) + 86400)],
+    ids=["55 minutes ago", "damaged", "in the future"],
 )
 def test_the_same_gitlab_line_calls_the_api_after_55_minutes(fetched, tried):
     before = requests(fetched)

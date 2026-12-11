@@ -32,7 +32,8 @@ class Alerts:
         since, sent = self.now, 0
         if lib.has_data(state):
             first, second, *_ = state.read_text().split(" ", 2)
-            since, sent = int(first), int(second)
+            # a clock that jumped back must not push the alert past its hold or repeat
+            since, sent = min(int(first), self.now), min(int(second), self.now)
         if not failing:
             if sent == 0:
                 state.unlink(missing_ok=True)
@@ -48,18 +49,20 @@ class Alerts:
         self.messages.append(message)
         self.marks.append((action, name))
 
-    def send(self) -> None:
-        """Post the queued messages as one, then mark them, after a good post."""
+    def send(self) -> bool:
+        """Post the queued messages as one, then mark them; False when the post fails."""
         if not self.messages:
-            return
+            return True
         messages = "\n".join(self.messages)
         lib.log(f"alert: {messages}")
-        if lib.post_alert(messages, self.folder / ".outbox"):
+        posted = lib.post_alert(messages, self.folder / ".outbox")
+        if posted:
             for action, name in self.marks:
                 self.mark_posted(action, name)
         else:
             lib.log("alert not sent")
         self.messages, self.marks = [], []
+        return posted
 
     def mark_posted(self, action: str, name: str) -> None:
         """Record when a check alerted, or forget a check that resolved."""
