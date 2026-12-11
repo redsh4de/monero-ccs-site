@@ -19,9 +19,16 @@ from pathlib import Path
 
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
+import gittree  # noqa: E402
 import lib  # noqa: E402
+from guards import build as built, lockfile  # noqa: E402
 from guards.keys import signers  # noqa: E402
-from guards.release import release_name, tag_for, version_of  # noqa: E402
+from guards.release import (
+    release_name,
+    tag_for,
+    unpack_release,
+    version_of,
+)  # noqa: E402
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
@@ -121,10 +128,9 @@ def check_plain_files(build: Build) -> None:
 
     A submodule, a .gitattributes or an odd name can hide a change from review.
     """
-    gittree = [lib.DEPLOY / "gittree.py", "plain", build.git, build.tag]
     try:
-        odd = lib.run(*gittree, stdout=subprocess.PIPE).stdout.rstrip(b"\n")
-    except lib.FAILED as error:
+        odd = b"\n".join(gittree.odd_entries(str(build.git), build.tag))
+    except OSError as error:
         raise lib.Stop(f"can't list {build.tag}") from error
     if odd:
         files = cat_v(odd).decode()
@@ -164,7 +170,7 @@ def get_previous_release(build: Build) -> Path:
         raise lib.Stop(f"there is no tag {tag} here to compare the lockfile with")
     lib.get_release(build.version - 1, old)
     files = old / "files"
-    if not lib.accepts("release", old, build.keyring, build.version - 1, files):
+    if not lib.accepts(unpack_release, old, build.keyring, build.version - 1, files):
         raise lib.Stop(f"{tag} doesn't verify against {build.keyring}")
     return files / "deploy"
 
@@ -204,7 +210,7 @@ def install_packages(build: Build, image: str) -> None:
     lock = build.work / "lock/pnpm-lock.yaml"
     # online, pnpm sees only the lockfile, so no code of the tag has the network
     shutil.copyfile(build.work / "src/pnpm-lock.yaml", lock)
-    if not lib.accepts("lockfile", lock):
+    if not lib.accepts(lockfile.check_lockfile, lock):
         raise lib.Stop(
             f"the lockfile takes a package from elsewhere, so {build.tag} isn't signed"
         )
@@ -254,7 +260,7 @@ def build_site(build: Build, image: str) -> None:
     lib.untar(lib.git_archive(build.git, build.tag, "deploy"), src)
     check_control_bytes(src / "deploy")
     hosts = src / "deploy/site-hosts"
-    if not lib.accepts("build", src / "dist", hosts, build.work / "tag"):
+    if not lib.accepts(built.check_build, src / "dist", hosts, build.work / "tag"):
         raise lib.Stop("the build holds what a release may not, so it isn't signed")
 
 
@@ -427,7 +433,7 @@ def join_signatures(build: Build, signatures: bytes) -> None:
     joined = build.out / "SHA256SUMS.asc"
     joined.write_bytes(signatures)
     verify = build.work / "verify"
-    if lib.accepts("release", build.out, build.keyring, build.version, verify):
+    if lib.accepts(unpack_release, build.out, build.keyring, build.version, verify):
         print(
             f"Create the GitHub release {build.tag} with {release_name(build.version)}, "
             f"SHA256SUMS and SHA256SUMS.asc, from {build.out}/."
@@ -465,7 +471,7 @@ def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
 def take_tag(build: Build) -> None:
     """Refuse a tag of more than plain files, and copy its files to work/tag.
 
-    There, out of the build's reach, checks.py build reads them.
+    There, out of the build's reach, guards/build.py reads them.
     """
     lib.check_tree_size(build.git, build.tag, 10000, 100000000)
     check_plain_files(build)

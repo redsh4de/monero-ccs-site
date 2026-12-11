@@ -1,37 +1,28 @@
 """Render the site's data pages from the input folder.
 
-Usage: render.py <input-dir> <templates-dir> <out-dir> [<cache-dir>]
+Usage: render.py <input-dir> <templates-dir> <out-dir>
 
   <input-dir>      the render's input, as render/README.md describes it
   <templates-dir>  the Jinja templates, dist/templates in a release
   <out-dir>        where the pages go
-  <cache-dir>      optional: rendered proposal bodies, kept between runs
 
 Also writes <out-dir>.spans, where each proposal page holds its body, for
-checks.py site.
+guards/site.py.
 """
 
 import io
 import json
-import os
 import re
 import secrets
 import sys
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping
 from email.utils import format_datetime
-from hashlib import sha256
 from html import escape
 from pathlib import Path
-from types import ModuleType
 
 import jinja2.sandbox
 from jinja2 import nodes
-import linkify_it  # type: ignore[import-untyped]
-import markdown_it
-import mdit_py_plugins
-import mdurl
-import uc_micro  # type: ignore[import-untyped]
 from markupsafe import Markup
 
 # python3 -I leaves this folder off the import path
@@ -62,32 +53,6 @@ def hole_at(index: int) -> str:
 
 # bytes, about seven times the whole site, so a template cannot fill the disk
 OUTPUT_CAP = 100_000_000
-
-
-def source_hash(*modules: ModuleType) -> bytes:
-    """Hash the source of the code that shapes a body."""
-    # files, not versions: a patched Debian library keeps its version number
-    digest = sha256()
-    for module in modules:
-        path = Path(str(module.__file__))
-        package = path.name == "__init__.py"
-        files = sorted(path.parent.rglob("*.py")) if package else [path]
-        for file in files:
-            digest.update(file.read_bytes())
-    return digest.digest()
-
-
-BODY_MODULES = (
-    bodies,
-    safety,
-    markdown_it,
-    mdit_py_plugins,
-    linkify_it,
-    mdurl,
-    uc_micro,
-)
-# and Python's version, for the standard library's entities and Unicode tables
-BODY_CODE = sys.version.encode() + source_hash(*BODY_MODULES)
 
 
 def check_template(template: nodes.Template, name: str) -> None:
@@ -173,23 +138,6 @@ def templates(
     return {name: env.get_template(f"{name}.html") for name in names}
 
 
-def body_html(markdown: str, cache: Path | None, used: set[str]) -> str:
-    if cache is None:
-        return bodies.render(markdown)
-    path = cache / f"{sha256(BODY_CODE + markdown.encode()).hexdigest()}.html"
-    used.add(path.name)
-    if path.exists():
-        # as written: read as text, a carriage return would turn into a newline
-        return path.read_bytes().decode()
-    html = bodies.render(markdown)
-    # synced, then renamed, as a later render trusts the name
-    with open(path.with_suffix(".tmp"), "w", encoding="utf-8") as file:
-        file.write(html)
-        os.fsync(file.fileno())
-    path.with_suffix(".tmp").rename(path)
-    return html
-
-
 def filled(skeleton: str, texts: list[str]) -> tuple[str, list[tuple[int, range]]]:
     """Return the skeleton with each hole filled, and where each text lies."""
     parts, spans, size, last = [], [], 0, 0
@@ -210,7 +158,7 @@ def kept(
     """Return the skeleton with its holes filled, and where each text lies.
 
     A text that shows an address the list lacks, alone or with the text near it,
-    is left out, so no data makes checks.py site refuse a file.
+    is left out, so no data makes guards/site.py refuse a file.
     """
     texts, stay = list(texts), stays(texts, listed, decodes)
     for passes in range(2):
@@ -287,14 +235,12 @@ def write_proposals(
     template: jinja2.Template,
     proposals: list[content.Proposal],
     out: Path,
-    cache: Path | None,
-) -> set[str]:
-    """Write each proposal's page and where its body lies; return the cache files used."""
-    used: set[str] = set()
+) -> None:
+    """Write each proposal's page and where its body lies."""
     spans = {}
     Path(f"{out}.spans").unlink(missing_ok=True)
     for proposal in proposals:
-        body = Markup(body_html(proposal.markdown, cache, used))
+        body = Markup(bodies.render(proposal.markdown))
         text, values = run.fill(template, {"it": proposal, "body": body})
         # where the body went in, so nothing a template writes can widen it
         at = next((at for value, at in values if value is body), range(0))
@@ -302,7 +248,6 @@ def write_proposals(
         write(out / proposal.file, text)
     # JSON, as a proposal's file name may hold any character
     write(Path(f"{out}.spans"), json.dumps(spans))
-    return used
 
 
 def write_lists(
@@ -329,33 +274,21 @@ def write_qr_codes(addresses: set[str], codes: dict[str, str], out: Path) -> Non
         path.write_bytes(qr.png(rows))
 
 
-def drop_unused(cache: Path, used: set[str]) -> None:
-    """Delete the cache files no proposal used, half-written ones too."""
-    for old in cache.iterdir():
-        if old.name not in used:
-            old.unlink()
-
-
 def main() -> None:
-    if len(sys.argv) not in (4, 5):
+    if len(sys.argv) != 4:
         sys.exit(__doc__)
     in_dir, template_dir, out = (Path(arg) for arg in sys.argv[1:4])
-    cache = Path(sys.argv[4]) if len(sys.argv) == 5 else None
-    if cache is not None:
-        cache.mkdir(parents=True, exist_ok=True)
 
     given = inputs.read(in_dir)
     site = content.build(given)
     run = Render(set(given.qr_codes))
     names = ["home", "proposal", "donate", *site.stage_pages]
     pages = templates(template_dir, names, run.hole_for)
-    used = write_proposals(run, pages["proposal"], site.proposals, out, cache)
+    write_proposals(run, pages["proposal"], site.proposals, out)
     write_lists(run, pages, site, out)
     proposals = site.in_stage("funding-required")
     write(out / "feed.xml", feed(proposals, given.site_url, run.listed))
     write_qr_codes(site.addresses_shown, given.qr_codes, out)
-    if cache is not None:
-        drop_unused(cache, used)
 
 
 if __name__ == "__main__":

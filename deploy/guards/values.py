@@ -134,7 +134,7 @@ def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[st
 def apply_list(data: bytes, addresses: set[str]) -> str:
     """Return checked values without pins, with each unlisted proposal address as -.
 
-    Refuse a line that checks.py values never prints.
+    Refuse a line that checked() never returns.
     """
     shown = ""
     for row in lines(data, "values"):

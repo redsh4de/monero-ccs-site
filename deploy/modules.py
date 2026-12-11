@@ -24,6 +24,7 @@ RUNS = {
     "guards.build": "guards/build.py",
     "guards.lockfile": "guards/lockfile.py",
     "guards.release": "guards/release.py",
+    "gittree": "gittree.py",
     "lib": "lib.py",
     "alerts": "alerts.py",
 }

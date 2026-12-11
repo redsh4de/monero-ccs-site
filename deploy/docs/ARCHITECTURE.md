@@ -41,7 +41,7 @@ result.
    from the one last fetched, or once an hour.
 3. `update.py` runs after each fetch, and checks the values and the address list. When
    something changed, it renders the site with [the render](../render/README.md). It
-   switches to the new site only once `checks.py site` passes.
+   switches to the new site only once `guards/site.py` accepts it.
 4. nginx serves the site.
 5. The monitor renders the site again, and compares it with the live site over Tor, byte
    for byte.
@@ -74,7 +74,7 @@ The web server pins each donation address to the first proposal that shows it:
 - No other proposal can show a pinned address.
 - A pinned proposal cannot change to a listed address it is not pinned to.
 
-`checks.py values` refuses a push that breaks a pin. The site then keeps its last good
+`guards/values.py` refuses a push that breaks a pin. The site then keeps its last good
 values.
 
 A pin counts only while the signed list holds its address. A list for a new wallet does
@@ -108,14 +108,13 @@ The folders in `deploy/` follow the machine that runs their files:
 | `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                             |
 | `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                   |
 | `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                            |
-| `guards/`        | The checks of `checks.py`, one module for each input                          | Wherever `checks.py` runs               |
+| `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines  |
 | `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them |
 
-The signers' scripts also run `checks.py` and `gittree.py`. Each script that imports the
-deploy's modules loads them through `modules.py`, from their own source, so a planted
-folder or a cached `.pyc` never runs. `modules.py` loads `safety.py` and `qr.py` from
-`render/`. `render.py` and `status.py` instead import their modules from `render/`
-through the import path, and `mrs.py` and `gittree.py` import only Python's own.
+Each script that imports the deploy's modules loads them through `modules.py`, from their
+own source, so a planted folder or a cached `.pyc` never runs. `modules.py` loads
+`safety.py` and `qr.py` from `render/`. `render.py` and `status.py` instead import their
+modules from `render/` through the import path, and `mrs.py` imports only Python's own.
 
 Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The link
 `/usr/local/lib/ccs/current` names the one in use.
@@ -128,7 +127,6 @@ The web server keeps its data in `/var/lib/ccs/`:
 | `fetch/`  | The proposals repository, its exported trees, and the merge request sets      | `fetch.py`           |
 | `state/`  | The `values` applied last, with the pins, and the hash of the inputs rendered | `update.py`          |
 | `work/`   | One run's input and output, made afresh each run                              | `update.py`          |
-| `cache/`  | Rendered proposal bodies, kept between runs                                   | `update.py`          |
 | `site/`   | The site that nginx serves, and the one before it                             | `update.py`          |
 | `current` | A link to the site in `site/` that nginx serves                               | `update.py`          |
 
@@ -161,12 +159,12 @@ from the keys in `release-signers.gpg`, and skips any other.
 - runs the scripts of release N-1, which two signers read, so a new script never runs
   before its review;
 - builds in a StageX Node image pinned by digest, with a pinned pnpm;
-- fetches packages with only the lockfile in reach, once `checks.py lockfile` finds that
+- fetches packages with only the lockfile in reach, once `guards/lockfile.py` finds that
   each comes from the registry by name and version;
 - installs them without their build scripts and builds, both with no network;
 - takes `deploy/` from the tag, so the build cannot change the scripts it ships;
 - checks release N-1 before it shows the changes since then;
-- refuses a build that holds what a release may not, as `checks.py build` lists;
+- refuses a build that holds what a release may not, as `guards/build.py` lists;
 - stops when the build differs from a release signer's attestation.
 
 `install.py` switches a machine to a release only after it checks it. It:
@@ -217,8 +215,8 @@ It rates 2.5, where Debian's own unit rates 9.4.
 ## What the monitor checks
 
 Each run, the monitor rebuilds the site from the backend's own sources: the values from
-ccs-back's latest file, and the pages rendered again without the cache when an input
-changed. It compares them with the live site, byte for byte.
+ccs-back's latest file, and the pages rendered again when an input changed. It compares
+them with the live site, byte for byte.
 [ALERTS.md](ALERTS.md#monitor-alerts) lists its checks in order, each with its alert.
 
 Each run compares the main pages, the feed, each page with a donation box, and each QR

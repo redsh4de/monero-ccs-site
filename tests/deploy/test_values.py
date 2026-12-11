@@ -8,7 +8,8 @@ from urllib.parse import quote
 import pytest
 
 from fetching import new_repository
-from harness import CHECKS, DEPLOY, run
+from guards.values import checked
+from harness import DEPLOY, run
 from installing import proposal
 
 A1 = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
@@ -79,10 +80,9 @@ def line(values, slug):
     return found[0].removeprefix(prefix) if found else None
 
 
-def test_values_py_writes_lines_checks_py_accepts(ccs_back, out):
+def test_values_py_writes_lines_the_web_server_accepts(ccs_back, out):
     ccs_back.values(out)
-    checked = run(CHECKS, "values", out, "/dev/null", "/dev/null")
-    assert checked.stdout == out.read_text()
+    assert checked(out, "/dev/null", "/dev/null") == out.read_text()
 
 
 def test_the_values_hold_no_qr_lines(ccs_back, out):
@@ -195,9 +195,7 @@ def test_no_proposals_gives_only_the_gitlab_and_updated_lines(ccs_back, out):
     ccs_back.values(out)
     rows = out.read_text().splitlines()
     assert [row.split(" ")[0] for row in rows] == ["gitlab", "updated"]
-    assert (
-        run(CHECKS, "values", out, "/dev/null", "/dev/null").stdout == out.read_text()
-    )
+    assert checked(out, "/dev/null", "/dev/null") == out.read_text()
 
 
 def test_values_py_without_ccs_back_fails_and_writes_nothing(out):

@@ -1,1 +1,1 @@
-"""The checks that checks.py runs, one module for each input."""
+"""The deploy's checks, one module for each input."""

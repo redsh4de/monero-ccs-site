@@ -117,7 +117,7 @@ def to_html(markdown: str) -> str:
     tokens = MARKDOWN.parse(markdown)
     narrow(tokens)
     page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
-    # narrow() checks each block alone, and checks.py site also finds an address
+    # narrow() checks each block alone, and guards/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
     if any(unlisted(page, set())):
         return f"<p>{REMOVED}</p>\n"
@@ -127,8 +127,7 @@ def to_html(markdown: str) -> str:
 def render(markdown: str) -> str:
     """Return the body as HTML, made in a child held to its own limits, or TOO_LONG.
 
-    A child that cannot set its limits raises: shown as too long, every body would
-    stay cached that way.
+    A child that cannot set its limits raises, rather than show every body as too long.
     """
     if len(markdown) > BODY_CAP:
         return TOO_LONG

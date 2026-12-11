@@ -9,7 +9,10 @@ from xml.etree import ElementTree
 import pytest
 
 import lib
-from harness import CHECKS, DEPLOY, EXAMPLE, replaced, run
+from guards.common import Reject
+from guards.site import check_site
+from guards.snapshot import check_snapshot
+from harness import DEPLOY, EXAMPLE, replaced, run
 from web import DIST
 
 TEMPLATES = DIST / "templates"
@@ -21,9 +24,9 @@ ADDRESS_ENDING_IN_H = "4" + "3" * 10 + "1" * 78 + "5z1Qmh"
 ADDRESS_READ_AS_XMR_BY = "41XMRby" + "1" * 82 + "3S9Uhz"
 
 
-def render(inputs, out, *cache, script=RENDER, templates=TEMPLATES, refusal=None):
+def render(inputs, out, script=RENDER, templates=TEMPLATES, refusal=None):
     """Run render.py as lib.render does, without its copy of dist."""
-    command = [*lib.RENDER_PYTHON, script, inputs, templates, out, *cache]
+    command = [*lib.RENDER_PYTHON, script, inputs, templates, out]
     return run(*command, refusal=refusal)
 
 
@@ -33,22 +36,8 @@ def inputs(tmp_path):
     return shutil.copytree(EXAMPLE, tmp_path / "in")
 
 
-def test_a_change_to_safety_py_starts_the_body_cache_afresh(tmp_path):
-    """A fix to the address rule applies to every body, not only to new ones."""
-    old, new = tmp_path / "old", tmp_path / "new"
-    shutil.copytree(DEPLOY / "render", old, ignore=shutil.ignore_patterns("*.pyc"))
-    shutil.copytree(DEPLOY / "render", new, ignore=shutil.ignore_patterns("*.pyc"))
-    safety = new / "safety.py"
-    safety.write_text(replaced(safety.read_text(), "{90,}", "{8,}"))
-    cache = tmp_path / "bodies"
-    render(EXAMPLE, tmp_path / "with-old", cache, script=old / "render.py")
-    render(EXAMPLE, tmp_path / "cached", cache, script=new / "render.py")
-    render(EXAMPLE, tmp_path / "fresh", script=new / "render.py")
-    run("diff", "-r", tmp_path / "cached", tmp_path / "fresh")
-
-
 def test_a_body_that_fails_to_render_stops_the_render(tmp_path):
-    """As a limit the child cannot set: shown as too long, it would stay cached."""
+    """A limit the child cannot set must not show every body as too long."""
     script = shutil.copytree(
         DEPLOY / "render", tmp_path / "render", ignore=shutil.ignore_patterns("*.pyc")
     )
@@ -56,45 +45,9 @@ def test_a_body_that_fails_to_render_stops_the_render(tmp_path):
     bodies.write_text(
         replaced(bodies.read_text(), "BODY_MEMORY = 300_000_000", "BODY_MEMORY = 2**64")
     )
-    out, cache = tmp_path / "out", tmp_path / "cache"
-    render(EXAMPLE, out, cache, script=script / "render.py", refusal="OverflowError")
-
-
-# prints each library a body loads that the body cache's key leaves out
-UNKEYED = """
-import sys
-sys.path.insert(0, sys.argv[1])
-import bodies
-loaded = {
-    name.split(".")[0]
-    for name, module in sys.modules.items()
-    if "-packages" in str(getattr(module, "__file__", ""))
-}
-import render
-print(*sorted(loaded - {module.__name__ for module in render.BODY_MODULES}))
-"""
-
-
-def test_the_body_cache_is_keyed_on_every_library_a_body_loads():
-    """A patched library can change a body, so it must start the cache afresh."""
-    unkeyed = run(*lib.RENDER_PYTHON, "-c", UNKEYED, DEPLOY / "render").stdout
-    assert unkeyed == "\n"
-
-
-KEY = """
-import sys
-sys.path.insert(0, sys.argv[1])
-sys.version += sys.argv[2]
-import render
-print(render.BODY_CODE.hex())
-"""
-
-
-def test_the_body_cache_is_keyed_on_pythons_version():
-    """Its standard library decodes a body's entities and classes its characters."""
-    command = [*lib.RENDER_PYTHON, "-c", KEY, DEPLOY / "render"]
-    keys = {run(*command, patch).stdout for patch in ("", " patched")}
-    assert len(keys) == 2
+    render(
+        EXAMPLE, tmp_path / "out", script=script / "render.py", refusal="OverflowError"
+    )
 
 
 def refused(tmp_path, planted, refusal):
@@ -130,18 +83,20 @@ def test_only_a_proposals_own_text_may_link_elsewhere(inputs, tmp_path):
     (inputs / "proposals/ a name 1 2.md").write_text(text)
     out = tmp_path / "out"
     render(inputs, out)
-    site = [CHECKS, "site", out, inputs / "addresses", DEPLOY / "site-hosts"]
-    run(*site)
+    site = [out, inputs / "addresses", DEPLOY / "site-hosts"]
+    check_site(*site)
     name = "proposals/ a name 1 2.html"
     end = json.loads((tmp_path / "out.spans").read_text())[name][1]
     text = (out / name).read_text()
     link = '<a href="https://elsewhere.example/">x</a>'
     (out / name).write_text(text[:end] + link + text[end:])
-    run(*site, refusal="links where it may not: https://elsewhere.example/")
+    refusal = "links where it may not: https://elsewhere.example/"
+    with pytest.raises(Reject, match=refusal):
+        check_site(*site)
 
 
 def test_a_bidi_control_in_the_data_never_reaches_a_page(inputs, tmp_path):
-    """checks.py site refuses one, so the render drops it from all it prints."""
+    """check_site refuses one, so the render drops it from all it prints."""
     proposal = inputs / "proposals/example-funding.md"
     proposal.write_text(proposal.read_text() + "\nSend to: &#x202E;abc\n")
     merge_requests = json.loads((inputs / "mr/open.json").read_text())
@@ -175,7 +130,7 @@ def checked(inputs, out):
     render(inputs, out)
     status = run(*lib.RENDER_PYTHON, STATUS, "write", inputs, "1", "0" * 40)
     (out / "status.json").write_text(status.stdout)
-    run(CHECKS, "site", out, inputs / "addresses", DEPLOY / "site-hosts")
+    check_site(out, inputs / "addresses", DEPLOY / "site-hosts")
     return out
 
 
@@ -205,7 +160,7 @@ def test_a_merged_proposal_cannot_piece_together_an_address_in_the_feed(
 
 
 # a valid address, its every t written as &lt;, so neither side of one is a run.
-# The projects JSON escapes it to &amp;lt;, which checks.py decodes once to &lt;,
+# The projects JSON escapes it to &amp;lt;, which check_site decodes once to &lt;,
 # whose t completes the address.
 ADDRESS_AS_ENTITY = (
     "43ueUhkcCAi4rmtBLuuenfjSouoZBntz9aKFP3B7r9Xz29GR2KpLPCt85TXi6pyXaRdSiKVPe6"
@@ -270,24 +225,6 @@ def test_a_control_character_in_a_title_never_breaks_the_feed(inputs, tmp_path):
     ElementTree.parse(out / "feed.xml")
 
 
-def test_a_cached_body_renders_as_a_fresh_one(inputs, tmp_path):
-    """Even one that holds a carriage return, which reading as text would change."""
-    proposal = inputs / "proposals/example-funding.md"
-    proposal.write_text(proposal.read_text() + "\na&#13;b\n")
-    cache = tmp_path / "cache"
-    for out, *used in (("fresh",), ("first", cache), ("cached", cache)):
-        render(inputs, tmp_path / out, *used)
-    page = "proposals/example-funding.html"
-    fresh = (tmp_path / "fresh" / page).read_bytes()
-    assert b"\r" in fresh and (tmp_path / "cached" / page).read_bytes() == fresh
-
-
-def test_a_cache_folder_not_made_yet_is_made_with_no_proposals(inputs, tmp_path):
-    shutil.rmtree(inputs / "proposals")
-    (inputs / "proposals").mkdir()
-    render(inputs, tmp_path / "out", tmp_path / "cache")
-
-
 def test_a_proposal_whose_name_does_not_print_is_left_out(inputs, tmp_path):
     """A newline in it would split it in two in the monitor's list of pages."""
     proposals = inputs / "proposals"
@@ -333,7 +270,7 @@ def test_a_merge_request_adds_a_file_only_by_one_name_a_proposal_could_have(
     out = checked(inputs, tmp_path / "out")
     status = json.loads((out / "status.json").read_text())
     assert [mr["adds"] for mr in status["merge_requests"] if mr["iid"] == 901] == [[]]
-    run(CHECKS, "snapshot", out / "status.json")
+    check_snapshot((out / "status.json").read_bytes())
 
 
 @pytest.mark.parametrize("where", ["title", "file"])

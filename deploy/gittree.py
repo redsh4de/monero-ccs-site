@@ -1,22 +1,7 @@
-#!/usr/bin/python3 -I
-r"""Read a git tree or its history for the deploy scripts, a record at a time.
-
-Usage:
-  gittree.py size <git-dir> <tree> <entries> <bytes>
-  gittree.py plain <git-dir> <tree>
-  gittree.py merges <git-dir> <commit>
-
-size: refuses a tree with more entries, folders included, or more bytes.
-plain: prints each entry that is not a plain file with a plain name.
-merges: prints "<merge request>\t<file>" for each root .md file that a merge
-on the first-parent history added, oldest first.
-
-Exit: 0 done, 1 refused or git failed, 2 usage.
-"""
+"""Read a git tree or its history for the deploy scripts, a record at a time."""
 
 import re
 import subprocess
-import sys
 from collections.abc import Iterator
 
 PLAIN_MODES = {b"100644", b"100755"}
@@ -107,28 +92,3 @@ def merges(git_dir: str, commit: str) -> Iterator[bytes]:
         # a name in a folder is an old path the root name matched, not a hash
         elif b"/" not in name:
             message_next = True
-
-
-def main(argv: list[str]) -> int:
-    out = sys.stdout.buffer
-    try:
-        match argv:
-            case ["size", git_dir, tree, entries, cap]:
-                return 0 if size(git_dir, tree, int(entries), int(cap)) else 1
-            case ["plain", git_dir, tree]:
-                for record in odd_entries(git_dir, tree):
-                    out.write(record + b"\n")
-                return 0
-            case ["merges", git_dir, commit]:
-                for line in merges(git_dir, commit):
-                    out.write(line + b"\n")
-                return 0
-    except (OSError, ValueError) as error:
-        print(f"gittree.py: {error}", file=sys.stderr)
-        return 1
-    print(__doc__, file=sys.stderr, end="")
-    return 2
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

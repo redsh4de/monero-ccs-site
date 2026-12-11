@@ -8,11 +8,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import traceback
 from collections.abc import Callable, Mapping
+from typing import Any
 from pathlib import Path
 
+import gittree
+from guards import values
+from guards.common import Reject, read_capped
 from guards.release import TAR_CAP, release_name, tag_for
-from guards.values import UPDATED
 
 DEPLOY = Path(__file__).resolve().parent
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
@@ -51,7 +55,7 @@ class Stop(Exception):
 
 
 # what a failed step raises
-FAILED = (OSError, subprocess.SubprocessError, Stop)
+FAILED = (OSError, subprocess.SubprocessError, Stop, Reject)
 
 
 def log(message: str) -> None:
@@ -98,14 +102,23 @@ def output(*command: object, **options) -> str:
     return run(*command, stdout=subprocess.PIPE, text=True, **options).stdout
 
 
-def checks(*arguments: object, **options) -> subprocess.CompletedProcess:
-    """Run checks.py, and return its result whether it accepts or refuses."""
-    return subprocess.run(list(map(str, [DEPLOY / "checks.py", *arguments])), **options)
+def checked(check: Callable, *arguments: object, refused: Any = None) -> Any:
+    """Return what a check of guards/ returns, or refused, after logging why."""
+    try:
+        return check(*(str(a) if isinstance(a, Path) else a for a in arguments))
+    except Reject as reason:
+        if reason.args[0]:
+            # a refusal may quote an input, so it is escaped for the terminal
+            log(ascii(reason.args[0])[1:-1])
+    # a check that crashes refuses too
+    except Exception:
+        traceback.print_exc()
+    return refused
 
 
-def accepts(*arguments: object, **options) -> bool:
-    """Run checks.py, and return whether it accepts."""
-    return checks(*arguments, **options).returncode == 0
+def accepts(check: Callable, *arguments: object) -> bool:
+    """Run a check of guards/, and return whether it accepts."""
+    return checked(check, *arguments, refused=False) is not False
 
 
 def read(path: Path) -> str:
@@ -170,30 +183,32 @@ def verify_list(path: Path) -> None:
 
     An empty list closes every donation box, so no unsigned address shows.
     """
-    with open(path, "w") as file:
-        if not accepts("addresses", ADDRESS_SIGNERS, ADDRESS_LIST, stdout=file):
-            file.truncate(0)
+    listed = os.path.exists(ADDRESS_LIST) and checked(
+        values.check_addresses, ADDRESS_SIGNERS, ADDRESS_LIST
+    )
+    path.write_text(listed or "")
 
 
-def render_values(values: Path, in_dir: Path, verified: Path) -> str:
+def render_values(checked_values: Path, in_dir: Path, verified: Path) -> str:
     """Write the render's values, addresses and site into in_dir.
 
     Return their hash, without the values' time, which every push changes.
     """
     shutil.copyfile(verified, in_dir / "addresses")
     write(in_dir / "site", SITE)
-    with open(in_dir / "values", "w") as file:
-        checks("apply", values, verified, stdout=file, check=True)
+    data = read_capped(str(checked_values), values.VALUES_CAP, "values")
+    addresses = values.proposal_addresses(str(verified))
+    (in_dir / "values").write_text(values.apply_list(data, addresses))
     lines = "".join(
         line
         for name in ["values", "addresses", "site"]
         for line in (in_dir / name).read_text().splitlines(keepends=True)
-        if not UPDATED.fullmatch(line.rstrip("\n"))
+        if not values.UPDATED.fullmatch(line.rstrip("\n"))
     )
     return sha256(lines.encode())
 
 
-def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
+def render(release: Path, in_dir: Path, out: Path) -> None:
     """Copy the release's dist, without its templates, into out; render in_dir there.
 
     out must not exist yet. A failed render raises Stop.
@@ -202,7 +217,7 @@ def render(release: Path, in_dir: Path, out: Path, *cache: Path) -> None:
     shutil.copytree(dist, out)
     shutil.rmtree(out / "templates", ignore_errors=True)
     script = release / "deploy/render/render.py"
-    command = [*RENDER_PYTHON, script, in_dir, dist / "templates", out, *cache]
+    command = [*RENDER_PYTHON, script, in_dir, dist / "templates", out]
     seconds = 300
     try:
         run("timeout", seconds, *command)
@@ -266,7 +281,11 @@ def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) 
 
 def check_tree_size(git_dir: Path, tree: str, entries: int, size: int) -> None:
     """Raise Stop when the tree holds more entries, folders included, or bytes."""
-    if not succeeds(DEPLOY / "gittree.py", "size", git_dir, tree, entries, size):
+    try:
+        fits = gittree.size(str(git_dir), tree, entries, size)
+    except Exception:
+        fits = False
+    if not fits:
         raise Stop(
             f"{tree} can't be listed, or holds more than {entries} entries "
             f"or {size} bytes"
@@ -306,5 +325,5 @@ def export_tree(git_dir: Path, commit: str, folder: Path) -> None:
     (folder / "proposals").mkdir(parents=True, exist_ok=True)
     (folder / "mr").mkdir(parents=True, exist_ok=True)
     untar(git_archive(git_dir, commit), folder / "proposals")
-    with open(folder / "mr/merged.tsv", "w") as merged:
-        run(DEPLOY / "gittree.py", "merges", git_dir, commit, stdout=merged)
+    with open(folder / "mr/merged.tsv", "wb") as merged:
+        merged.writelines(line + b"\n" for line in gittree.merges(str(git_dir), commit))

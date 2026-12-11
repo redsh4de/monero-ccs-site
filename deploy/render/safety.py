@@ -1,4 +1,4 @@
-"""Address checks and redaction, shared by the render, checks.py and the signer."""
+"""Address checks and redaction, shared by the render, guards/ and the signer."""
 
 import hashlib
 import html

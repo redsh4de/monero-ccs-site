@@ -25,7 +25,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
-from guards.release import tag_for, version_of  # noqa: E402
+from guards.release import tag_for, unpack_release, version_of  # noqa: E402
 from guards.values import VALUES_CAP  # noqa: E402
 
 LIB = Path("/usr/local/lib/ccs")
@@ -54,7 +54,7 @@ ROLE_PACKAGES = {
 # stays tmpfiles.conf's /var/lib/ccs/in, whatever CCS_DIR install.py runs with.
 PUSH_COMMAND = (
     f"f=$(mktemp /var/lib/ccs/in/{lib.PUSH_TEMPLATE})"
-    # one byte past checks.py's cap, so checks.py refuses a bigger push
+    # one byte past the cap, so guards/values.py refuses a bigger push
     rf" && head -c {VALUES_CAP + 1} > \"$f\""
     r" && chmod 644 \"$f\""
     r" && mv \"$f\" /var/lib/ccs/in/values"
@@ -200,9 +200,10 @@ def download_release(version: int, release: Path, old: Path | None, host: str) -
     download = Path(tempfile.mkdtemp(prefix="tmp.", dir=LIB))
     try:
         lib.get_release(version, download, host)
-        # checks.py unpacks it as tree
         tree = download / "tree"
-        if not lib.accepts("release", download, lib.RELEASE_SIGNERS, version, tree):
+        if not lib.accepts(
+            unpack_release, download, lib.RELEASE_SIGNERS, version, tree
+        ):
             raise lib.Stop(f"{tag_for(version)} doesn't verify")
         lib.rename_synced(tree, release)
     finally:
