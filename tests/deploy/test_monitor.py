@@ -160,6 +160,7 @@ def test_each_run_asks_for_status_json_and_the_pages_on_two_new_circuits(
                     args[args.index(f) + 1] for f in ("--max-time", "--max-filesize")
                 ]
                 assert bounds == ["60", "200000000"]
+                assert not args[-1].endswith("index.html")
                 user = args[args.index("--proxy-user") + 1]
                 (status if args[-1].endswith("/status.json") else pages).add(user)
         log.unlink()

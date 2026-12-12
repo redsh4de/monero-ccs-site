@@ -383,7 +383,8 @@ def compare_page(path: str, circuit: str) -> None:
     The two must match byte for byte.
     """
     page = RUN_DIR / "page"
-    url = f"{lib.SITE}/{urllib.parse.quote(path)}"
+    asked = path.removesuffix("index.html") if Path(path).name == "index.html" else path
+    url = f"{lib.SITE}/{urllib.parse.quote(asked)}"
     fetched = fetch_url(url, page, circuit, *BROWSER)
     same = fetched and is_same(page, EXPECTED_DIR / path)
     check(page_check(path), not same, f"page {path} differs from the expected render")
