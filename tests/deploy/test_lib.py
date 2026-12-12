@@ -292,9 +292,10 @@ def test_a_text_holding_a_control_character_posts_it_escaped(alerts, control):
     assert alerts.server.alerts() == [f"A{ascii(control)[1:-1]}resolved: B (a)"]
 
 
-def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts):
+def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts, capsys):
     failing = [(f"a{i}", 1, 0, 9999, "A") for i in range(25)]
     assert not alerts.run(1000, *failing)
+    assert "A (a24)" in capsys.readouterr().err
     assert alerts.run(1001, *failing)
     first, second = alerts.server.alerts()
     assert first.split("|")[20:] == ["and 5 more next run"]

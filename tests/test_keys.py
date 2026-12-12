@@ -21,6 +21,21 @@ def test_key_expiring_after_30_days_passes(keys, tmp_path):
     expiring([export(keys, tmp_path, "later")])
 
 
+def test_keyrings_not_placed_yet_pass(tmp_path):
+    expiring([str(tmp_path / "missing.gpg")])
+
+
+def test_a_keyring_gpg_cannot_read_is_refused(tmp_path):
+    (tmp_path / "broken.gpg").write_text("not a keyring\n")
+    with pytest.raises(Reject, match="can't read"):
+        expiring([str(tmp_path / "broken.gpg")])
+
+
+def test_a_key_that_cannot_sign_passes_though_it_expires(keys, tmp_path):
+    keys.gpg("--quick-gen-key", "signs-nothing", "ed25519", "cert", "10d")
+    expiring([export(keys, tmp_path, "signs-nothing")])
+
+
 def test_primary_key_expiring_ends_its_subkeys_signing(keys, tmp_path):
     keys.gpg("--quick-gen-key", "cert-only", "ed25519", "cert", "10d")
     key = keys.fingerprint("cert-only")
