@@ -255,7 +255,7 @@ MRS_DIFFER = "ccs monitor: the site's merge requests differ from GitLab's"
 
 def test_merge_requests_unlike_gitlabs_alert_only_after_75_minutes(monitored):
     monitored.edit_merge_requests(lambda mrs: mrs[0].update(title="Not on GitLab"))
-    monitored.failing_for("merge-requests", 3000)
+    monitored.failing_for("merge-requests", 4400)
     monitored.monitor()
     assert monitored.server.alerts() == []
     monitored.age("merge-requests", 5000)
@@ -378,6 +378,12 @@ def test_a_proposal_whose_address_is_not_listed_alerts_naming_it(monitored):
         "ccs monitor: proposals take donations with no address on the list:"
         " proposals/example-no-address.html (addresses)"
     ]
+
+
+def test_a_run_cut_short_leaves_nothing_the_next_run_trips_on(monitored):
+    (monitored.state / "run/download").mkdir(parents=True)
+    monitored.monitor()
+    assert monitored.failures() == []
 
 
 def test_a_render_that_shows_an_unlisted_address_alerts(monitored):
