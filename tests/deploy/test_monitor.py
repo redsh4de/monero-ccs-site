@@ -380,6 +380,16 @@ def test_a_proposal_whose_address_is_not_listed_alerts_naming_it(monitored):
     ]
 
 
+def test_the_addresses_alert_names_ten_proposals_at_most(monitored):
+    pages = [f"proposals/p{i:02}.html" for i in range(11)]
+    for path in pages:
+        (monitored.state / "expected" / path).write_text('<p class="no-address">')
+    monitored.monitor()
+    text = "proposals take donations with no address on the list"
+    named = " ".join(pages[:10])
+    assert monitored.reason("addresses") == f"ccs monitor: {text}: {named} and more"
+
+
 def test_a_run_cut_short_leaves_nothing_the_next_run_trips_on(monitored):
     (monitored.state / "run/download").mkdir(parents=True)
     monitored.monitor()
@@ -440,10 +450,10 @@ def test_a_damaged_state_file_counts_as_none(monitored, path, damaged):
 def test_a_site_certificate_that_expires_within_14_days_alerts_naming_its_day(
     monitored, tmp_path
 ):
-    pem = certificate(tmp_path / "site.pem", 13)
+    pem = certificate(tmp_path / "site.pem", 14)
     # the rest of the chain outlives it, as an intermediate certificate does
     pem.write_text(pem.read_text() + certificate(tmp_path / "ca.pem", 365).read_text())
-    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 13 * 86400))
+    day = time.strftime("%Y-%m-%d", time.gmtime(time.time() + 14 * 86400))
     monitor_at(monitored, SiteServer(pem), CURL_CA_BUNDLE=str(pem))
     text = f"ccs monitor: the site's certificate expires on {day}"
     assert monitored.reason("cert-expiry") == text
