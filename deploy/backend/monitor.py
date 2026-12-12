@@ -419,7 +419,8 @@ def compare_pages(circuit: str) -> None:
 def monitor() -> None:
     """Run each check in order; a failing check the later ones need ends the run."""
     shutil.rmtree(RUN_DIR, ignore_errors=True)
-    RUN_DIR.mkdir(parents=True)
+    # the render's inputs, which the checks below write in turn
+    (RUN_DIR / "in").mkdir(parents=True)
     (STATE_DIR / "releases").mkdir(exist_ok=True)
     check_keys()
     # two new circuits, so the web server cannot tie the pages to the request
