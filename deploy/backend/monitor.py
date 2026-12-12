@@ -58,6 +58,9 @@ ALWAYS = [
 ]
 # files compared in turn on each run, beside those compared on every run
 SAMPLE = 10
+# the web server fetches hourly, by ccs-fetch.timer, so the site may lag by an hour
+LAG = 3600
+# one time for the whole run, so each hold and repeat counts from its start
 NOW = int(time.time())
 ALERTS = Alerts.in_memory(NOW)
 
@@ -171,7 +174,7 @@ def get_verified_release(version: int) -> Path | None:
     if release.is_dir():
         return release
     download, tree = RUN_DIR / "download", RUN_DIR / "tree"
-    download.mkdir(parents=True, exist_ok=True)
+    download.mkdir()
     try:
         lib.get_release(version, download)
     except lib.FAILED as error:
@@ -210,16 +213,13 @@ def take_release(version: int) -> Path:
 
 
 def check_stall(commit: str) -> None:
-    """Alert when the site's commit differs from ccs-back's for over an hour.
-
-    The web server fetches at least hourly, so a commit older than that is stalled.
-    """
+    """Alert when the site's commit differs from ccs-back's for over LAG."""
     head = lib.output(*GIT, "rev-parse", "HEAD").strip()
     check(
         "stall",
         head != commit,
         "the site's commit has differed from ccs-back's for over an hour",
-        hold=3600,
+        hold=LAG,
     )
 
 
@@ -247,11 +247,11 @@ def read_snapshot(release: Path, status_json: bytes) -> bytes | None:
 
 
 def is_recently_verified(snapshot_sum: str) -> bool:
-    """Return whether GitLab confirmed this same set of merge requests within the hour."""
+    """Return whether GitLab confirmed this same set of merge requests within LAG."""
     verified = lib.read(STATE_DIR / "mrs-verified")
     verified_sum, _, verified_at = verified.rpartition(" ")
     # a damaged time counts as none, so GitLab is asked again
-    fresh = verified_at.isdecimal() and 0 <= NOW - int(verified_at) < 3600
+    fresh = verified_at.isdecimal() and 0 <= NOW - int(verified_at) < LAG
     return verified_sum == snapshot_sum and fresh
 
 
@@ -261,7 +261,7 @@ def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
     if is_recently_verified(snapshot_sum):
         return ""
     gitlab = RUN_DIR / "gitlab"
-    (gitlab / "mr").mkdir(parents=True, exist_ok=True)
+    (gitlab / "mr").mkdir(parents=True)
     try:
         lib.get_merge_requests(gitlab / "mr", STATE_DIR / "changes")
     except subprocess.CalledProcessError:
@@ -357,8 +357,6 @@ def list_always() -> set[str]:
 
 def list_sample(files: list[str]) -> list[str]:
     """Return the next SAMPLE files, from where the last run stopped."""
-    if not files:
-        return []
     offset_file = STATE_DIR / "sample-offset"
     saved = lib.read(offset_file)
     # a damaged offset counts as none, so the sample starts over
