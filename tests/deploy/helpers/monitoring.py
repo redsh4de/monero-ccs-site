@@ -66,6 +66,8 @@ class SiteHandler(SimpleHTTPRequestHandler):
 
     def log_request(self, *args):
         path = unquote(urlsplit(self.path).path)[1:]
+        if path == "" or path.endswith("/"):
+            path += "index.html"
         self.server.site.requested.append(path)
         self.server.site.headers[path] = self.headers
 
