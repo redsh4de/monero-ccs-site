@@ -45,6 +45,9 @@ def differs(path: str) -> str:
 
 def assert_alerts_after_ten_minutes(monitored, path: str) -> None:
     monitored.monitor()
+    monitored.age(page(path), 500)
+    monitored.monitor()
+    assert monitored.server.alerts() == []
     monitored.age(page(path), 700)
     monitored.monitor()
     assert monitored.server.alerts() == [differs(path)]
@@ -66,6 +69,7 @@ def test_a_changed_page_alerts_after_ten_minutes_and_resolves_when_fixed(monitor
 def test_a_failing_page_reminds_once_a_day(monitored):
     monitored.flip("index.html")
     assert_alerts_after_ten_minutes(monitored, "index.html")
+    monitored.age(page("index.html"), 80000, field=1)
     monitored.monitor()
     assert monitored.server.alerts() == [differs("index.html")]
     monitored.age(page("index.html"), 90000, field=1)
@@ -127,11 +131,14 @@ TOR_BROWSER_16 = {
 }
 
 
-def test_each_page_is_asked_for_as_tor_browser_asks(monitored):
-    monitored.monitor()
+def test_each_page_is_asked_for_as_tor_browser_asks(monitored, tmp_path):
+    """A curl config file adds nothing to the requests."""
+    (tmp_path / ".curlrc").write_text('header = "X-Curlrc: 1"\n')
+    monitored.monitor(CURL_HOME=str(tmp_path))
     for path in ALWAYS:
         headers = monitored.site_server.headers[path]
         assert {name: headers[name] for name in TOR_BROWSER_16} == TOR_BROWSER_16
+        assert "X-Curlrc" not in headers
         assert "gzip" in headers["Accept-Encoding"]
 
 
@@ -217,7 +224,10 @@ def test_a_page_the_site_redirects_alerts_though_its_target_matches(monitored):
 def test_every_file_is_compared_within_the_sample_rotation(monitored):
     files = monitored.expected()
     assert len(files) > 10
-    for _ in range(0, len(files), 10):
+    (monitored.state / "sample-offset").write_text("0\n")
+    monitored.monitor()
+    assert (monitored.state / "sample-offset").read_text() == "10\n"
+    for _ in range(10, len(files), 10):
         monitored.monitor()
     assert sorted(set(files) - set(monitored.site_server.requested)) == []
 
@@ -287,6 +297,7 @@ def test_a_gitlab_that_stalls_leaves_the_merge_requests_unverified(monitored, tm
 
 def test_a_verified_set_is_asked_about_again_only_an_hour_on(monitored):
     monitored.server.set_merge_requests([])
+    monitored.forget_verification(age=3000)
     monitored.monitor()
     assert monitored.server.calls("/api/graphql") == 0
     monitored.forget_verification()
@@ -486,6 +497,20 @@ def test_a_site_commit_missing_from_ccs_backs_checkout_alerts(monitored):
     assert monitored.failures() == ["commit"]
 
 
+@pytest.mark.parametrize("over, failures", [(0, []), (1, ["status"])])
+def test_status_json_is_read_up_to_10_mb(monitored, over, failures):
+    path = monitored.site / "status.json"
+    path.write_text(path.read_text().ljust(10_000_000 + over))
+    monitored.monitor()
+    assert monitored.failures() == failures
+
+
+def test_a_page_missing_from_the_site_alerts_with_curls_reason(monitored):
+    (monitored.site / "feed.xml").unlink()
+    assert "curl: (22)" in monitored.monitor().stderr
+    assert monitored.failures() == [page("feed.xml")]
+
+
 def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
     assert "curl: (7)" in monitored.monitor(SITE="http://127.0.0.1:1").stderr
     assert monitored.failures() == ["status"]
@@ -500,7 +525,7 @@ def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     (monitored.state / "rendered").unlink()
     monitored.monitor()
     assert monitored.failures() == ["stall"]
-    monitored.age("stall", 700)
+    monitored.age("stall", 3500)
     monitored.monitor()
     assert monitored.server.alerts() == []
     monitored.age("stall", 3700)
@@ -571,8 +596,9 @@ def heartbeat_url(monitored, url: str) -> None:
 def test_a_run_that_ends_requests_the_heartbeat_url_once(monitored):
     """The fake server answers 404, so a refused heartbeat also fails no run."""
     heartbeat_url(monitored, f"{monitored.server.url}/heartbeat")
-    monitored.monitor()
+    assert "heartbeat not sent" in monitored.monitor().stderr
     assert monitored.server.calls("/heartbeat") == 1
+    assert not (monitored.state / "run").exists()
 
 
 def test_a_crashed_run_requests_no_heartbeat(monitored):

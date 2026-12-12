@@ -50,8 +50,10 @@ def status(data):
     return (data if isinstance(data, str) else json.dumps(data)).encode()
 
 
-def test_status_returns_the_release_and_commit():
-    assert check_status(status({"release": 7, "commit": COMMIT})) == (7, COMMIT)
+@pytest.mark.parametrize("release", [1, 999_999])
+def test_status_returns_the_release_and_commit(release):
+    data = status({"release": release, "commit": COMMIT})
+    assert check_status(data) == (release, COMMIT)
 
 
 @pytest.mark.parametrize(
@@ -115,6 +117,33 @@ def test_a_merge_request_with_any_field_value_is_read_or_refused_never_a_crash(
 
 def test_the_fuzzed_merge_request_is_read():
     check_snapshot(status({"merge_requests": [MERGE_REQUEST]}))
+
+
+def test_a_merge_request_at_every_bound_is_read():
+    bounds = {"iid": 999_999_999, "upvotes": 999_999_999, "downvotes": 999_999_999}
+    texts = {"title": "t" * 1_000, "author": "a" * 1_000, "adds": ["p" * 1_000]}
+    mr = {**MERGE_REQUEST, **bounds, **texts, "web_url": "", "created_at": ""}
+    check_snapshot(status({"merge_requests": [mr]}))
+
+
+@pytest.mark.parametrize(
+    "field, value, refusal",
+    [
+        ("iid", 0, "number"),
+        ("iid", 1_000_000_000, "number"),
+        ("upvotes", -1, "vote count"),
+        ("downvotes", 1_000_000_000, "vote count"),
+        ("adds", ["p.md", "q.md"], "files"),
+        ("title", "t" * 1_001, "text field"),
+        ("author", "a" * 1_001, "text field"),
+        ("adds", ["p" * 1_001], "text field"),
+        ("web_url", "http://gitlab.example/mr/1", "address"),
+        ("created_at", "2026-01-01", "time"),
+    ],
+)
+def test_a_merge_request_field_gitlab_never_sends_is_refused(field, value, refusal):
+    with pytest.raises(Reject, match=refusal):
+        check_snapshot(status({"merge_requests": [{**MERGE_REQUEST, field: value}]}))
 
 
 def test_a_merge_request_with_another_field_is_refused():
