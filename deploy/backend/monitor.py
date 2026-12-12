@@ -136,7 +136,7 @@ def check_certificate() -> None:
     except ValueError:
         # a date that cannot be read counts as expired, so it alerts
         expiry, day = 0, "an unknown day"
-    expiring = expiry < NOW + 14 * 86400
+    expiring = expiry <= NOW + 14 * 86400
     check("cert-expiry", expiring, f"the site's certificate expires on {day}")
 
 
@@ -225,7 +225,7 @@ def check_site_commit(commit: str) -> None:
 def read_snapshot(release: Path, status_json: bytes) -> bytes | None:
     """Restore the site's merge requests from status.json, and return their snapshot.
 
-    Return None when status.json's merge requests are malformed.
+    Return None when status.json's merge requests are malformed or cannot be restored.
     """
     if not lib.accepts(snapshot.check_snapshot, status_json):
         return None
@@ -263,7 +263,7 @@ def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
 
 def check_merge_requests(release: Path, status_json: bytes) -> None:
     """Restore the site's merge requests, and compare them with GitLab's."""
-    text = "status.json's merge requests are malformed"
+    text = "status.json's merge requests are malformed or cannot be restored"
     site_mrs = require("snapshot", read_snapshot(release, status_json), text)
     try:
         text = verify_merge_requests(release, site_mrs)
@@ -316,8 +316,9 @@ def check_addresses() -> None:
         text = "the address list doesn't verify, so no donation address shows"
         check("addresses", True, text)
         return
-    missing = " ".join(pages_with(b'class="no-address"'))
-    text = f"proposals take donations with no address on the list: {missing}"
+    missing = pages_with(b'class="no-address"')
+    named = " ".join(missing[:10]) + (" and more" if missing[10:] else "")
+    text = f"proposals take donations with no address on the list: {named}"
     check("addresses", bool(missing), text)
 
 
