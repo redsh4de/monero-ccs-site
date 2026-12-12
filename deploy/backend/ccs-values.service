@@ -2,6 +2,8 @@
 Description=Write the CCS values from ccs-back's JSON
 After=ccs-push.service
 OnSuccess=ccs-push.service
+# a burst of ccs-back's writes must not stop ccs-values.path for good
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

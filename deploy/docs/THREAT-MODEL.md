@@ -58,15 +58,17 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | Anyone on the internet                                | Guess the web server's SSH password                        | Refused: `install.py` stops while sshd's config files let a password alone log in, so reload ssh after a change; `Match` blocks stay the operator's                                                                                    | `install.py`                                     |
 | A bug in the render or a template                     | Show an address the list lacks                             | Refused: before the switch, `guards/site.py` scans every rendered text file, links and attributes included; the monitor scans its own render too. Not detected: an address pieced together from parts, or in look-alike letters | `update.py`, the `unlisted` alert                |
 | The network to GitLab                                 | Change fetched content                                     | Refused: `git` and `curl` verify TLS                                                                                                                                                                                                   | `fetch.py`                                       |
-| The web server                                        | Serve anything                                             | Possible for visitors it can single out, the monitor included; otherwise the monitor's compare detects it                                                                                                                              | `monitor.py`                                     |
+| The web server                                        | Serve anything                                             | Possible for visitors it can single out, the monitor included; otherwise the monitor's compare detects it on the pages its render makes                                                                                                | `monitor.py`                                     |
 | The web server                                        | Show wrong vote counts on the Ideas page                   | Not detected: the monitor compares the merge requests with GitLab's without their vote counts, which change faster than the site fetches them                                                                                          | `status.py mrs`                                  |
 
 **The web server can tell the monitor apart from a visitor.** The monitor fetches
-`status.json` and the pages over two new Tor circuits each run, and asks for each page
-as Tor Browser does. But curl's TLS still differs from a browser's.
+`status.json` and the pages over two new Tor circuits each run. It asks for each page
+with Tor Browser's user agent and `Accept` headers. But curl's TLS and its other
+headers still differ from a browser's.
 
 The alert URL reaches only the two units that send alerts, as a systemd credential, and
-`install.py`, which posts each install. The render never sees it.
+`install.py`, which posts each install. The web server's render never sees it, but the
+monitor renders in its own unit, so a flaw in the render there could read it.
 
 The monitor renders the merge requests that the web server sends. `guards/snapshot.py`
 first limits them to what GitLab itself could send, so a web server can feed the monitor

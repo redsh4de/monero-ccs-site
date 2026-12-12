@@ -17,10 +17,24 @@ from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
 from web import A, B, as_pushed
 
 VALUES = Path("/var/lib/ccs-backend/values")
-# monitor.py's ALWAYS
-ALWAYS = """index.html ideas/index.html funding-required/index.html
-    work-in-progress/index.html completed-proposals/index.html donate/index.html
-    index.php/projects feed.xml""".split()
+ALWAYS = [
+    "index.html",
+    "ideas/index.html",
+    "funding-required/index.html",
+    "work-in-progress/index.html",
+    "completed-proposals/index.html",
+    "donate/index.html",
+    "index.php/projects",
+    "feed.xml",
+]
+
+
+def certificate(path: Path, days: int) -> Path:
+    """Write a certificate for 127.0.0.1, valid for days, with its key, into path."""
+    subject = ["-subj", "/CN=site", "-addext", "subjectAltName=IP:127.0.0.1"]
+    files = ["-days", str(days), "-nodes", "-keyout", path, "-out", path]
+    run("openssl", "req", "-x509", "-newkey", "ed25519", *subject, *files)
+    return path
 
 
 class SiteServer:
@@ -28,7 +42,7 @@ class SiteServer:
 
     def __init__(self, certificate: Path | None = None):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), SiteHandler)
-        self.httpd.site = self
+        self.httpd.site, self.certificate = self, certificate
         scheme = "http"
         if certificate:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -39,7 +53,7 @@ class SiteServer:
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
 
     def serve(self, root: Path) -> None:
-        self.root, self.requested = root, []
+        self.root, self.requested, self.headers = root, [], {}
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -51,7 +65,11 @@ class SiteHandler(SimpleHTTPRequestHandler):
         super().__init__(request, address, server, directory=server.site.root)
 
     def log_request(self, *args):
-        self.server.site.requested.append(unquote(urlsplit(self.path).path)[1:])
+        path = unquote(urlsplit(self.path).path)[1:]
+        if path == "" or path.endswith("/"):
+            path += "index.html"
+        self.server.site.requested.append(path)
+        self.server.site.headers[path] = self.headers
 
 
 class Monitored:
@@ -75,6 +93,8 @@ class Monitored:
             "RUNTIME_DIRECTORY": str(root / "run"),
             "CREDENTIALS_DIRECTORY": str(server.credentials),
         }
+        if site_server.certificate:
+            self.env["CURL_CA_BUNDLE"] = str(site_server.certificate)
 
     @classmethod
     def build(cls, root: Path, keys: Keys, site_server: SiteServer) -> "Monitored":
@@ -160,11 +180,11 @@ class Monitored:
         assert path.exists(), f"{name} is not failing; failing now: {self.failures()}"
         return path.read_text().split(" ", 2)
 
-    def forget_verification(self) -> None:
-        """Make GitLab's last check of the merge requests over an hour old."""
+    def forget_verification(self, age: int = 3700) -> None:
+        """Make GitLab's last check of the merge requests age seconds old."""
         path = self.state / "mrs-verified"
         digest = path.read_text().split()[0]
-        path.write_text(f"{digest} {int(time.time()) - 3700}\n")
+        path.write_text(f"{digest} {int(time.time()) - age}\n")
 
     def expected(self) -> list[str]:
         """Return each file of the expected render, sorted as the monitor sorts them."""
@@ -176,6 +196,11 @@ class Monitored:
         data = bytearray((self.site / path).read_bytes())
         data[-1] ^= 1
         (self.site / path).write_bytes(data)
+
+    def set_status(self, **fields: object) -> None:
+        """Set fields of the site's status.json."""
+        path = self.site / "status.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
 
     def edit_merge_requests(self, edit) -> None:
         """Change the merge requests in the site's status.json with edit(mrs)."""

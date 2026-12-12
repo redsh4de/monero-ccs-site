@@ -1,5 +1,6 @@
 """The guards' checks, as the deploy scripts call them."""
 
+import contextlib
 import importlib.util
 import io
 import json
@@ -14,6 +15,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import lib
 from guards import values
@@ -22,7 +25,7 @@ from guards.common import Reject
 from guards.lockfile import check_lockfile
 from guards.release import unpack_release
 from guards.site import check_site
-from guards.snapshot import check_snapshot, check_status
+from guards.snapshot import SNAPSHOT_FIELDS, check_snapshot, check_status
 from harness import DEPLOY, REPO, replaced, run
 from signing import (
     CODE,
@@ -47,8 +50,10 @@ def status(data):
     return (data if isinstance(data, str) else json.dumps(data)).encode()
 
 
-def test_status_returns_the_release_and_commit_on_one_line():
-    assert check_status(status({"release": 7, "commit": COMMIT})) == f"7 {COMMIT}"
+@pytest.mark.parametrize("release", [1, 999_999])
+def test_status_returns_the_release_and_commit(release):
+    data = status({"release": release, "commit": COMMIT})
+    assert check_status(data) == (release, COMMIT)
 
 
 @pytest.mark.parametrize(
@@ -61,7 +66,8 @@ def test_status_returns_the_release_and_commit_on_one_line():
             {"release": 1_000_000, "commit": COMMIT}, id="release over 999999"
         ),
         pytest.param("[" * 100_000, id="nested past Python's recursion limit"),
-        pytest.param({"release": 7, "commit": "abc"}, id="a short commit"),
+        pytest.param({"release": 7, "commit": COMMIT[:39]}, id="a short commit"),
+        pytest.param({"release": 7, "commit": COMMIT + "~1"}, id="more after a commit"),
         pytest.param({"release": 7}, id="a missing field"),
         pytest.param("nope", id="not JSON"),
         pytest.param([1, 2], id="a list, not an object"),
@@ -75,6 +81,80 @@ def test_status_refuses_a_malformed_file(data):
 def test_snapshot_refuses_json_nested_past_pythons_recursion_limit():
     with pytest.raises(Reject, match="snapshot: "):
         check_snapshot(status("[" * 100_000))
+
+
+JSON = st.recursive(
+    st.none() | st.booleans() | st.integers() | st.floats() | st.text(),
+    lambda inner: st.lists(inner) | st.dictionaries(st.text(), inner),
+)
+MERGE_REQUEST = {
+    "iid": 1,
+    "title": "t",
+    "author": "a",
+    "web_url": "https://gitlab.example/mr/1",
+    "created_at": "2026-01-01T00:00:00Z",
+    "adds": ["p.md"],
+    "upvotes": 0,
+    "downvotes": 0,
+}
+
+
+@given(st.binary() | JSON.map(lambda value: json.dumps(value).encode()))
+def test_any_status_json_is_read_or_refused_never_a_crash(data):
+    for check in (check_status, check_snapshot):
+        with contextlib.suppress(Reject):
+            check(data)
+
+
+@given(st.sampled_from(sorted(SNAPSHOT_FIELDS)), JSON)
+def test_a_merge_request_with_any_field_value_is_read_or_refused_never_a_crash(
+    field, value
+):
+    mrs = [{**MERGE_REQUEST, field: value}]
+    with contextlib.suppress(Reject):
+        check_snapshot(status({"merge_requests": mrs}))
+
+
+def test_the_fuzzed_merge_request_is_read():
+    check_snapshot(status({"merge_requests": [MERGE_REQUEST]}))
+
+
+def test_a_merge_request_at_every_bound_is_read():
+    bounds = {"iid": 999_999_999, "upvotes": 999_999_999, "downvotes": 999_999_999}
+    texts = {"title": "t" * 1_000, "author": "a" * 1_000, "adds": ["p" * 1_000]}
+    mr = {**MERGE_REQUEST, **bounds, **texts, "web_url": "", "created_at": ""}
+    check_snapshot(status({"merge_requests": [mr]}))
+
+
+@pytest.mark.parametrize(
+    "field, value, refusal",
+    [
+        ("iid", 0, "number"),
+        ("iid", 1_000_000_000, "number"),
+        ("upvotes", -1, "vote count"),
+        ("downvotes", 1_000_000_000, "vote count"),
+        ("adds", ["p.md", "q.md"], "files"),
+        ("title", "t" * 1_001, "text field"),
+        ("author", "a" * 1_001, "text field"),
+        ("adds", ["p" * 1_001], "text field"),
+        ("web_url", "http://gitlab.example/mr/1", "address"),
+        ("created_at", "2026-01-01", "time"),
+    ],
+)
+def test_a_merge_request_field_gitlab_never_sends_is_refused(field, value, refusal):
+    with pytest.raises(Reject, match=refusal):
+        check_snapshot(status({"merge_requests": [{**MERGE_REQUEST, field: value}]}))
+
+
+def test_a_merge_request_with_another_field_is_refused():
+    with pytest.raises(Reject, match="other fields"):
+        check_snapshot(status({"merge_requests": [{**MERGE_REQUEST, "x": 1}]}))
+
+
+def test_a_snapshot_of_more_merge_requests_than_mrs_py_reads_is_refused():
+    check_snapshot(status({"merge_requests": [MERGE_REQUEST] * 1_000}))
+    with pytest.raises(Reject, match="at most 1,000 merge requests"):
+        check_snapshot(status({"merge_requests": [MERGE_REQUEST] * 1_001}))
 
 
 @pytest.fixture

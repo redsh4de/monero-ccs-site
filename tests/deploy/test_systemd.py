@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import lib
 from fake_tor import serve_socks
 from fetching import Fetcher
 from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, proposal, push_key
@@ -279,7 +280,37 @@ def matching(pattern: str, log: str) -> list[str]:
     return [line for line in log.splitlines() if re.search(pattern, line, re.I)]
 
 
-@pytest.mark.parametrize("service", ["ccs-fetch.service", "ccs-update.service"])
-def test_no_burst_of_pushes_hits_a_start_limit(installed, service):
-    """A sixth start within 10 s would stop ccs-fetch.path for good."""
+@pytest.mark.parametrize(
+    "service",
+    [
+        "ccs-fetch.service",
+        "ccs-update.service",
+        "ccs-values.service",
+        "ccs-push.service",
+    ],
+)
+def test_no_burst_hits_a_start_limit(installed, service):
+    """A sixth start within 10 s would be refused, and stop a path unit for good."""
     assert systemctl("show", "-P", "StartLimitIntervalUSec", service) == "0\n"
+
+
+@pytest.mark.parametrize("size", [10_000_000, 50_000_000])
+def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
+    """Parsing JSON of many empty objects takes 35 times its size in memory."""
+    alerts = Path("/run/private/ccs-monitor/alerts")
+    item = b'{"":{}},'
+    body = b'{"merge_requests":[' + item * ((size - 30) // len(item)) + b"{}]}"
+    Path("/var/lib/ccs/current/status.json").resolve().write_bytes(body)
+    (alerts / "status").write_text(f"{int(time.time()) - 700} 0 -\n")
+    owner = alerts.stat()
+    os.chown(alerts / "status", owner.st_uid, owner.st_gid)
+    subprocess.run(["systemctl", "start", "ccs-monitor.service"], timeout=600)
+    invocation = systemctl("show", "-P", "InvocationID", "ccs-monitor.service")
+    log = run("journalctl", "-q", f"_SYSTEMD_INVOCATION_ID={invocation.strip()}")
+    assert "status.json is missing or malformed (status)" in log.stdout
+
+
+def test_no_page_the_monitor_downloads_can_fill_the_disk(installed):
+    """curl's --max-filesize counts the bytes it receives, not those it writes."""
+    limit = systemctl("show", "-P", "LimitFSIZE", "ccs-monitor.service")
+    assert int(limit) > lib.RELEASE_DOWNLOAD_CAP

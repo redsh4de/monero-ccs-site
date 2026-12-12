@@ -1,6 +1,6 @@
 [Unit]
 Description=Render the CCS site and switch to it
-# a burst of pushes must not stop the unit for good
+# a burst of pushes must not refuse the update for the last one
 StartLimitIntervalSec=0
 
 [Service]

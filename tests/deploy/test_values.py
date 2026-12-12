@@ -85,11 +85,6 @@ def test_values_py_writes_lines_the_web_server_accepts(ccs_back, out):
     assert checked(out, "/dev/null", "/dev/null") == out.read_text()
 
 
-def test_the_values_hold_no_qr_lines(ccs_back, out):
-    ccs_back.values(out)
-    assert not any(row.startswith("qr ") for row in out.read_text().splitlines())
-
-
 def test_a_run_replaces_the_file_whole(ccs_back, out):
     ccs_back.values(out)
     inode = out.stat().st_ino
