@@ -156,7 +156,10 @@ def test_each_run_asks_for_status_json_and_the_pages_on_two_new_circuits(
         for call in log.read_text().split("@@\n")[:-1]:
             args = call.splitlines()
             if args[-1].startswith(monitored.site_server.url):
-                assert "--max-time" in args and "--max-filesize" in args
+                bounds = [
+                    args[args.index(f) + 1] for f in ("--max-time", "--max-filesize")
+                ]
+                assert bounds == ["60", "200000000"]
                 user = args[args.index("--proxy-user") + 1]
                 (status if args[-1].endswith("/status.json") else pages).add(user)
         log.unlink()
@@ -255,10 +258,10 @@ MRS_DIFFER = "ccs monitor: the site's merge requests differ from GitLab's"
 
 def test_merge_requests_unlike_gitlabs_alert_only_after_75_minutes(monitored):
     monitored.edit_merge_requests(lambda mrs: mrs[0].update(title="Not on GitLab"))
-    monitored.failing_for("merge-requests", 4400)
+    monitored.failing_for("merge-requests", 4480)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age("merge-requests", 5000)
+    monitored.age("merge-requests", 4520)
     monitored.monitor()
     assert monitored.server.alerts() == [f"{MRS_DIFFER} (merge-requests)"]
 
@@ -388,6 +391,12 @@ def test_the_addresses_alert_names_ten_proposals_at_most(monitored):
     text = "proposals take donations with no address on the list"
     named = " ".join(pages[:10])
     assert monitored.reason("addresses") == f"ccs monitor: {text}: {named} and more"
+
+
+def test_an_expected_render_gone_missing_is_redone(monitored):
+    shutil.rmtree(monitored.state / "expected")
+    monitored.monitor()
+    assert monitored.failures() == []
 
 
 def test_a_run_cut_short_leaves_nothing_the_next_run_trips_on(monitored):
@@ -541,10 +550,10 @@ def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     (monitored.state / "rendered").unlink()
     monitored.monitor()
     assert monitored.failures() == ["stall"]
-    monitored.age("stall", 3500)
+    monitored.age("stall", 3580)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age("stall", 3700)
+    monitored.age("stall", 3620)
     monitored.monitor()
     assert monitored.server.alerts() == [
         "ccs monitor: the site's commit has differed from ccs-back's for over an hour (stall)"

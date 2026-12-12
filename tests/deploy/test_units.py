@@ -62,7 +62,11 @@ def test_the_services_that_need_no_network_have_none(installed, service):
 @pytest.mark.parametrize(
     "unit, setting",
     [
+        ("ccs-monitor.service", "Wants=tor.service"),
+        ("ccs-monitor.service", "After=tor.service"),
+        ("ccs-monitor.service", "Type=oneshot"),
         ("ccs-monitor.service", "DynamicUser=yes"),
+        ("ccs-monitor.service", "RuntimeDirectory=ccs-monitor"),
         ("ccs-monitor.service", "StateDirectory=ccs-monitor"),
         ("ccs-monitor.service", "UMask=0077"),
         ("ccs-monitor.service", "RuntimeDirectoryPreserve=yes"),
@@ -77,6 +81,7 @@ def test_the_services_that_need_no_network_have_none(installed, service):
         ("ccs-monitor.service", "IPAddressDeny=any"),
         ("ccs-monitor.service", "TimeoutStartSec=1800"),
         ("ccs-monitor.service", "LoadCredential=alert_url:/etc/ccs/alert_url"),
+        ("ccs-monitor.timer", "OnBootSec=10min"),
         ("ccs-monitor.timer", "OnUnitActiveSec=15min"),
         ("ccs-monitor.timer", "RandomizedDelaySec=10min"),
     ],
