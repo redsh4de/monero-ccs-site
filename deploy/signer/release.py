@@ -8,6 +8,7 @@ Exit: 0 signed or declined, 1 on any failure.
 
 import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -22,6 +23,7 @@ exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import gittree  # noqa: E402
 import lib  # noqa: E402
 from guards import build as built, lockfile  # noqa: E402
+from guards.common import JSON_ERRORS  # noqa: E402
 from guards.keys import signers  # noqa: E402
 from guards.release import (
     release_name,
@@ -123,26 +125,15 @@ def check_gnu_tar() -> None:
         raise lib.Stop("needs GNU tar, for a byte-identical archive")
 
 
-def check_plain_files(build: Build) -> None:
-    """Stop when the tag holds anything but plain files with plain names.
-
-    A submodule, a .gitattributes or an odd name can hide a change from review.
-    """
-    try:
-        odd = b"\n".join(gittree.odd_entries(str(build.git), build.tag))
-    except OSError as error:
-        raise lib.Stop(f"can't list {build.tag}") from error
-    if odd:
-        files = cat_v(odd).decode()
-        raise lib.Stop(f"more than plain files, so {build.tag} isn't built: {files}")
-
-
-def check_pnpm_pin(tag: str) -> None:
+def check_pnpm_pin(build: Build) -> None:
     """Stop unless the tag's package.json names the pnpm pinned here."""
-    show = ["git", "show", f"{tag}:package.json"]
-    package = subprocess.run(show, stdout=subprocess.PIPE).stdout
-    if f'"packageManager": "pnpm@{PNPM_VERSION}"'.encode() not in package:
-        raise lib.Stop(f"the packageManager of {tag} isn't pnpm@{PNPM_VERSION}")
+    package = lib.read(build.work / "tag/package.json")
+    try:
+        manager = json.loads(package)["packageManager"]
+    except (*JSON_ERRORS, KeyError, TypeError):
+        manager = None
+    if manager != f"pnpm@{PNPM_VERSION}":
+        raise lib.Stop(f"the packageManager of {build.tag} isn't pnpm@{PNPM_VERSION}")
 
 
 def fetch_pnpm(work: Path) -> None:
@@ -165,7 +156,7 @@ def get_previous_release(build: Build) -> Path:
             (build.work / "old/files" / name).mkdir(parents=True)
         return build.work / "tag/deploy"
     tag, old = build.previous, build.work / "old"
-    commit = ["git", "rev-parse", "-q", "--verify", f"{tag}^{{commit}}"]
+    commit = ["git", "-C", build.git, "rev-parse", "-q", "--verify", tag + "^{commit}"]
     if not lib.succeeds(*commit, stdout=subprocess.DEVNULL):
         raise lib.Stop(f"there is no tag {tag} here to compare the lockfile with")
     lib.get_release(build.version - 1, old)
@@ -215,27 +206,13 @@ def install_packages(build: Build, image: str) -> None:
             f"the lockfile takes a package from elsewhere, so {build.tag} isn't signed"
         )
     # the policies are set here, so no tag can loosen them
-    fetch = [
-        "fetch",
-        "--prod",
-        "--store-dir=/store",
-        "--config.minimumReleaseAge=20160",
-        "--config.trustPolicy=no-downgrade",
-        "--config.blockExoticSubdeps=true",
-    ]
+    fetch = """fetch --prod --store-dir=/store --config.minimumReleaseAge=20160
+        --config.trustPolicy=no-downgrade --config.blockExoticSubdeps=true""".split()
     run_node(build, image, "lock", PNPM, *fetch, online=True)
     # the offline install trusts the fetch's policy check
-    install = [
-        "install",
-        "--offline",
-        "--frozen-lockfile",
-        "--trust-lockfile",
-        "--prod",
-        "--ignore-scripts",
-        "--ignore-pnpmfile",
-        "--config.strictStorePkgContentCheck=true",
-        "--store-dir=/store",
-    ]
+    install = """install --offline --frozen-lockfile --trust-lockfile --prod
+        --ignore-scripts --ignore-pnpmfile --config.strictStorePkgContentCheck=true
+        --store-dir=/store""".split()
     run_node(build, image, "src", PNPM, *install)
 
 
@@ -292,10 +269,13 @@ def get_attestations(build: Build) -> Path:
     folder.mkdir()
     path = f"attestations/{build.tag}"
     tree = f"{ATTESTATIONS_REF}:{path}"
-    if lib.succeeds("git", "cat-file", "-e", tree, stderr=subprocess.DEVNULL):
+    exists = ["git", "-C", build.git, "cat-file", "-e", tree]
+    if lib.succeeds(*exists, stderr=subprocess.DEVNULL):
         lib.check_tree_size(build.git, tree, 1000, 1000000)
         archive = lib.git_archive(build.git, ATTESTATIONS_REF, path)
         lib.piped(archive, "tar", "-x", "-C", folder, "--strip-components=2")
+    else:
+        print(f"No attestations of {build.tag} to compare with.")
     return folder
 
 
@@ -343,7 +323,7 @@ def compare_attestations(build: Build, attestations: Path) -> bytes:
         elif same:
             print(f"The same bytes as {builder}.")
         else:
-            lib.log(f"{builder}, who isn't a release signer, built different bytes")
+            lib.log(f"{builder}'s build differs, unsigned by a current release signer")
     return trusted
 
 
@@ -352,9 +332,12 @@ def show_diff(work: Path, *options: str) -> bytes:
 
     So no line can pass for a file's header.
     """
-    git = ["git", "-C", str(work), "diff", "--no-index", "--no-color", "--no-ext-diff"]
+    git = ["git", f"--git-dir={work}/git", "-C", str(work), "diff", "--no-index"]
+    git += ["--no-color", "--no-ext-diff", "--no-textconv"]
     # git diff exits 1 when the paths differ
-    diff = subprocess.run([*git, "--no-textconv", *options], stdout=subprocess.PIPE)
+    diff = subprocess.run([*git, *options], stdout=subprocess.PIPE)
+    if diff.returncode > 1:
+        raise lib.Stop("git diff failed, so the changes can't be shown")
     shown, hunk = [], False
     # split at \n only: splitlines also splits at \r, which would let a line of a
     # file start a fake "diff --git" header
@@ -375,7 +358,8 @@ def show_changes(build: Build) -> None:
     # the lockfile first, so a reviewer sees where each package comes from
     with open(work / "old/pnpm-lock.yaml", "wb") as lock:
         if build.previous:
-            lib.run("git", "show", f"{build.previous}:pnpm-lock.yaml", stdout=lock)
+            show = ["git", "-C", build.git, "show", f"{build.previous}:pnpm-lock.yaml"]
+            lib.run(*show, stdout=lock)
     review = [
         show_diff(work, "old/pnpm-lock.yaml", "tag/pnpm-lock.yaml"),
         show_diff(work, "--patch-with-stat", "old/files/deploy", "new/deploy"),
@@ -411,7 +395,7 @@ def sign_release(build: Build, trusted: bytes) -> int:
     if not lib.succeeds("gpg", "--verify", mine, sums, **quiet):
         raise lib.Stop("your signature doesn't verify with your own key")
     folder = build.out / "attestations" / build.tag / build.builder
-    folder.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(parents=True)
     shutil.copyfile(sums, folder / "SHA256SUMS")
     shutil.copyfile(mine, folder / "SHA256SUMS.asc")
     if not is_release_signer(build.keyring, folder):
@@ -461,8 +445,8 @@ def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
     each_ref = ["git", "for-each-ref", "--format=create %(refname) %(objectname)"]
     refs = lib.run(*each_ref, "refs/tags", ATTESTATIONS_REF, stdout=subprocess.PIPE)
     lib.run("git", f"--git-dir={git}", "update-ref", "--stdin", input=refs.stdout)
-    os.environ["GIT_DIR"] = str(git)
-    epoch = lib.output("git", "log", "-1", "--format=%ct", tag_for(version)).strip()
+    log = ["git", "-C", git, "log", "-1", "--format=%ct", tag_for(version)]
+    epoch = lib.output(*log).strip()
     for name in ["src", "lock", "store", "tag", "pnpm", "image", "new", "old"]:
         (work / name).mkdir()
     return Build(version, builder, keyring, work, epoch)
@@ -471,10 +455,17 @@ def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
 def take_tag(build: Build) -> None:
     """Refuse a tag of more than plain files, and copy its files to work/tag.
 
-    There, out of the build's reach, guards/build.py reads them.
+    A submodule, a .gitattributes or an odd name can hide a change from review. In
+    work/tag, out of the build's reach, guards/build.py reads the files.
     """
     lib.check_tree_size(build.git, build.tag, 10000, 100000000)
-    check_plain_files(build)
+    try:
+        odd = b"\n".join(gittree.odd_entries(str(build.git), build.tag))
+    except OSError as error:
+        raise lib.Stop(f"can't list {build.tag}") from error
+    if odd:
+        files = cat_v(odd).decode()
+        raise lib.Stop(f"more than plain files, so {build.tag} isn't built: {files}")
     lib.untar(lib.git_archive(build.git, build.tag), build.work / "tag")
 
 
@@ -508,7 +499,7 @@ def main() -> int:
         if not lib.succeeds(*diff, stdout=subprocess.DEVNULL):
             return hand_over(build, scripts)
 
-        check_pnpm_pin(tag)
+        check_pnpm_pin(build)
         fetch_pnpm(build.work)
         image = build_image(build.work)
         build_site(build, image)

@@ -38,3 +38,10 @@ def test_planted_qrencode_fails_the_signers_read_back(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", stand_in(tmp_path / "bin", "qrencode", script))
     with pytest.raises(ValueError, match="doesn't read back"):
         TOOL["code"](ADDRESS)
+
+
+def test_a_mistyped_address_is_refused(tmp_path, capsys):
+    mistyped = ADDRESS[:50] + ("2" if ADDRESS[50] != "2" else "3") + ADDRESS[51:]
+    (tmp_path / "subaddresses.txt").write_text(f"{ADDRESS}\n")
+    assert TOOL["main"]([str(tmp_path / "subaddresses.txt"), mistyped]) == 1
+    assert f"{mistyped} isn't an address" in capsys.readouterr().err

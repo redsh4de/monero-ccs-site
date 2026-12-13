@@ -20,7 +20,7 @@ import zbar  # type: ignore[import-not-found]
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import qr  # noqa: E402
-from safety import is_address  # noqa: E402
+from safety import is_address, is_checksummed  # noqa: E402
 
 SCALE = 8
 
@@ -41,7 +41,9 @@ def read_back(pixels: list[list[bool]]) -> list[str]:
 
 
 def code(address: str) -> str:
-    """Return the address's QR code, once zbar reads it back as the servers draw it."""
+    """Return a valid address's QR code, once zbar reads it back as servers draw it."""
+    if not is_address(address) or not is_checksummed(address):
+        raise ValueError(f"{address} isn't an address")
     qrencode = ["qrencode", "-t", "ASCII", "-m", "0", f"monero:{address}"]
     run = subprocess.run(qrencode, check=True, capture_output=True, text=True)
     dark = [pair == "##" for pair in re.findall("..", run.stdout.replace("\n", ""))]
@@ -55,15 +57,10 @@ def main(argv: list[str]) -> int:
     if len(argv) != 2:
         print(__doc__, file=sys.stderr, end="")
         return 2
-    subaddresses = Path(argv[0]).read_text(encoding="ascii").split()
-    fund = argv[1]
-    for address in [*subaddresses, fund]:
-        if not is_address(address):
-            print(f"address list: {address} isn't an address", file=sys.stderr)
-            return 1
     try:
+        subaddresses = Path(argv[0]).read_text(encoding="ascii").split()
         lines = [f"{a} {code(a)}" for a in subaddresses]
-        lines.append(f"general-fund {fund} {code(fund)}")
+        lines.append(f"general-fund {argv[1]} {code(argv[1])}")
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"address list: {error}", file=sys.stderr)
         return 1

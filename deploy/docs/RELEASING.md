@@ -185,7 +185,8 @@ A Core Team member, the address signer, makes the list once for each wallet.
 1. Make a view-only wallet from the published CCS address and view key.
 2. Write its first N subaddresses of account 0 to `subaddresses.txt`, one on each line.
    Pick N well above the count ccs-back has given out.
-3. Install the QR tools: `apt install qrencode python3-zbar`.
+3. Install the QR tools: `apt install qrencode python3-zbar`. Python's OpenSSL must be
+   3.2 or later, whose Keccak checks each address.
 4. Make the list from a release's `deploy/` folder, with the General Fund address from
    getmonero.org. It reads each QR code back before it writes the code:
 
