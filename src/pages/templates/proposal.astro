@@ -1,7 +1,6 @@
 ---
 import ContributeBar from "@/components/pages/proposals/ContributeBar.astro";
 import ProposalMeta from "@/components/pages/proposals/ProposalMeta.astro";
-import ProposalMilestones from "@/components/pages/proposals/ProposalMilestones.astro";
 import ProposalSummary from "@/components/pages/proposals/ProposalSummary.astro";
 import BackLink from "@/components/ui/BackLink.astro";
 import Prose from "@/components/ui/Prose.astro";
@@ -58,16 +57,25 @@ const tabs = [
         </Fragment>
 
         <Fragment slot="panel-1">
-          [% if it.milestones %]<ProposalMilestones />[% else %]<p
-            class="empty"
-          >
-            No milestones listed.
-          </p>[% endif %]
+          [% if it.milestones %]<ol class="cards">
+            [% for milestone in it.milestones %]<li class="milestone">
+              <h2>[[ milestone.name ]]</h2>
+              <span
+                class="status[% if milestone.finished %] stage-completed[% endif %]"
+                >[% if milestone.finished %]Finished[% else %]Unfinished[% endif
+                %]</span
+              >
+              [% if milestone.funds %]<p>To be paid: [[ milestone.funds ]]</p>[%
+              endif %] [% if milestone.done %]<p>
+                Completion date: [[ milestone.done ]]
+              </p>[% endif %]
+            </li>[% endfor %]
+          </ol>[% else %]<p class="empty">No milestones listed.</p>[% endif %]
         </Fragment>
 
         <Fragment slot="panel-2">
-          [% if it.payouts %]<ol class="payouts">
-            [% for payout in it.payouts %]<li>
+          [% if it.payouts %]<ol class="cards">
+            [% for payout in it.payouts %]<li class="payout">
               <h2>[[ payout.date ]]</h2>
               <span>Funds awarded: [[ payout.amount ]]</span>
             </li>[% endfor %]
@@ -127,7 +135,7 @@ const tabs = [
     color: var(--text-secondary);
   }
 
-  .payouts {
+  .cards {
     display: flex;
     flex-direction: column;
     gap: var(--space-sm);
@@ -136,10 +144,6 @@ const tabs = [
     list-style: none;
 
     li {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
       gap: var(--space-2xs) var(--space-md);
       padding: var(--space-md);
       background: var(--card-color);
@@ -153,6 +157,36 @@ const tabs = [
       font-size: var(--font-size-base);
       font-weight: var(--font-weight-semibold);
     }
+  }
+
+  .payout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .milestone {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    p {
+      grid-column: 1 / -1;
+      margin: 0;
+    }
+  }
+
+  .status {
+    padding: var(--space-2xs) var(--space-sm);
+    background: color-mix(
+      in srgb,
+      var(--stage-color, var(--text-secondary)) 22%,
+      transparent
+    );
+    border-radius: var(--radius-full);
+    font-size: var(--font-size-xs);
+    font-weight: var(--font-weight-semibold);
+    color: var(--heading-color);
   }
 
   /* phones only: desktop says so in the side card */
