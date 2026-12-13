@@ -41,7 +41,7 @@ def read_back(pixels: list[list[bool]]) -> list[str]:
 
 
 def code(address: str) -> str:
-    """Return the address's QR code, once zbar reads it back as the servers draw it."""
+    """Return a valid address's QR code, once zbar reads it back as servers draw it."""
     if not is_address(address) or not is_checksummed(address):
         raise ValueError(f"{address} isn't an address")
     qrencode = ["qrencode", "-t", "ASCII", "-m", "0", f"monero:{address}"]
