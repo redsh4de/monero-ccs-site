@@ -2,6 +2,7 @@
 Description=Push the CCS values to the web server
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot

@@ -5,7 +5,7 @@ import re
 
 from guards.common import JSON_ERRORS, Reject
 
-STATUS_CAP = 50_000_000
+STATUS_CAP = 10_000_000
 MAX_RELEASE = 999_999
 MAX_IID = MAX_VOTES = 999_999_999
 
@@ -21,7 +21,7 @@ MAX_MERGE_REQUESTS = 1_000  # mrs.py reads at most 1,000
 MAX_TEXT = 1_000
 
 
-def check_status(data: bytes) -> str:
+def check_status(data: bytes) -> tuple[int, str]:
     """Return status.json's release and commit, each checked."""
     try:
         status = json.loads(data.decode("utf-8"))
@@ -37,7 +37,7 @@ def check_status(data: bytes) -> str:
         or not COMMIT.fullmatch(commit)
     ):
         raise Reject("status: a field is missing or malformed")
-    return f"{release} {commit}"
+    return release, commit
 
 
 def blank_or_matches(pattern: re.Pattern[str], value: object) -> bool:

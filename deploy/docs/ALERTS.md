@@ -23,18 +23,19 @@ daily.
 | Alert                            | Fires when                                                                                  | Usual causes                                                                                                                               |
 | -------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `key-expiry`                     | A release or address signer's key expires within 30 days, or has                            | [Extend that signer's key](RELEASING.md#extend-a-signer-key)                                                                               |
-| `cert-expiry`                    | The site's TLS certificate expires within 14 days                                           | The ACME client fails to renew: see [TLS certificate renewals](../README.md#tls-certificate-renewals)                                         |
+| `cert-expiry`                    | The site's TLS certificate expires within 14 days, or curl gives no date for it             | The ACME client fails to renew: see [TLS certificate renewals](../README.md#tls-certificate-renewals)                                      |
 | `status`                         | `status.json` is missing or malformed                                                       | Tor down, an expired certificate, or the web server down                                                                                   |
 | `release`                        | The site's release does not download or verify                                              | GitHub unreachable over Tor, or an expired signer key                                                                                      |
 | `old-release`                    | The site runs an older release, which differs outside backend, signer and doc files         | The backend upgraded before the web server                                                                                                 |
 | `commit`                         | The site's commit is not in ccs-back's checkout                                             | Content from somewhere other than GitLab                                                                                                   |
-| `stall`                          | After 1 hour: the site's commit is behind ccs-back's                                        | The web server's fetch failing: see `fetch`                                                                                                |
-| `snapshot`                       | `status.json`'s merge requests are malformed                                                | A site that is not the web server's render                                                                                                 |
-| `merge-requests`                 | After 75 minutes: the site's merge requests differ from GitLab's, or GitLab does not answer | GitLab unreachable over Tor, or the site's merge requests stale                                                                            |
+| `stall`                          | After 1 hour: the site's commit differs from ccs-back's                                     | The web server's fetch failing: see `fetch`                                                                                                |
+| `snapshot`                       | `status.json`'s merge requests are malformed, or cannot be restored                         | A site that is not the web server's render, or `status.py` failing: see the journal                                                        |
+| `merge-requests`                 | After 75 minutes: the site's merge requests differ from GitLab's, or cannot be checked      | GitLab unreachable over Tor, the site's merge requests stale, or `status.py` failing: see the journal                                      |
+| `values`                         | The backend's values are missing or refused                                                 | ccs-back's JSON missing or malformed: see `journalctl -u ccs-values -u ccs-monitor`. Page alerts follow                                    |
 | `addresses`                      | The address list does not verify, or a proposal taking donations shows no address           | An expired address signer key (`gpg --show-keys /etc/ccs/address-signers.gpg`), a list that ran out, or `values.py` leaving a proposal out |
 | `unlisted`                       | A page of the render shows an address the list lacks or markup the site does not use, or links where it may not | A bug in the render or a template. The web server keeps its site as it was: go back one release                                            |
 | `page-<hash>`, one for each page | The page differs from the expected render                                                   | Many pages: the list, the release or the render packages differ between the machines. One page: a body near the render's CPU limit, or a compromise |
-| `monitor`                        | The monitor crashed                                                                         | A bug, or a full disk on the backend                                                                                                       |
+| `monitor`                        | The monitor crashed, or ran past its 30 minutes                                             | A bug, a full disk on the backend, or Tor too slow for the run's pages                                                                     |
 
 To see `status.json` as the monitor does, run on the backend:
 
@@ -46,9 +47,9 @@ When nothing arrives, run
 `journalctl -u ccs-monitor -u ccs-fetch | grep 'alert not sent'` on both machines. Usual
 causes: the channel refuses posts, Tor is down, or `/etc/ccs/alert_url` is empty.
 
-A heartbeat URL tells you when the monitor or Tor stops: see step 4 of
-[Switch over](../README.md#switch-over). When a request fails, the journal says
-`heartbeat not sent`.
+A heartbeat URL tells you when the monitor or Tor stops, or a due alert cannot go out:
+see step 4 of [Switch over](../README.md#switch-over). When a request fails, the journal
+says `heartbeat not sent`.
 
 ---
 
@@ -57,13 +58,13 @@ A heartbeat URL tells you when the monitor or Tor stops: see step 4 of
 An alert goes out only when its check still fails at the end of its hold.
 
 - It goes out again after each repeat. When the check passes, one "resolved" message
-  with the same name follows.
+  with the same name and text follows.
 - The hold counts from the first failing run since the last pass. The monitor runs every
   15 to 25 minutes, so a 10-minute hold alerts on its second failing run.
 - When `status`, `release`, `old-release`, `commit` or `snapshot` fails, the run stops
   there. Later checks neither fire nor resolve until it passes.
-- Each run sends all its messages in one post, and to the journal. If the post fails,
-  the next run sends them again.
+- Each run sends up to 20 messages in one post, and all to the journal. The next run
+  sends the rest, and any the post failed to send.
 - Each failing check has one file in `/run/ccs-fetch/alerts/` on the web server, or
   `/run/private/ccs-monitor/alerts/` on the backend. It holds
   `<since> <sent> <message>`, with Unix times.
@@ -71,4 +72,4 @@ An alert goes out only when its check still fails at the end of its hold.
   hold starts again, and an alert that was out can repeat early.
 
 To pause alerts during known work, empty `/etc/ccs/alert_url`. Alerts that come due
-meanwhile go out once you restore it.
+meanwhile go out once you restore it, and while one is due the heartbeat stops.

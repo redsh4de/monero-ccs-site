@@ -2,9 +2,13 @@
 
 import os
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 import lib
 from alerts import Alerts
@@ -139,7 +143,7 @@ class AlertFolder:
         for check in checks:
             run.check(*check)
         if send:
-            run.send()
+            return run.send()
 
     def state(self, name):
         path = self.dir / name
@@ -168,7 +172,7 @@ def test_an_alert_fires_once_within_its_repeat(alerts):
 
 def test_a_pass_after_an_alert_sends_resolved_and_clears_the_state(alerts):
     alerts.run(1000, ("a", 1, 0, 9999, "A broke"))
-    alerts.run(1100, ("a", 0, 0, 9999, "A broke"))
+    alerts.run(1100, ("a", 0, 0, 9999, "A is fine"))
     assert alerts.server.alerts() == ["A broke (a)", "resolved: A broke (a)"]
     assert alerts.state("a") is None
 
@@ -280,3 +284,36 @@ def test_render_values_writes_only_the_renders_inputs(tmp_path):
     verified.write_text("")
     lib.render_values(values, inputs, verified)
     assert sorted(os.listdir(inputs)) == ["addresses", "site", "values"]
+
+
+@pytest.mark.parametrize("control", ["\n", "\x1b", "\u202e"])
+def test_a_text_holding_a_control_character_posts_it_escaped(alerts, control):
+    alerts.run(1000, ("a", 1, 0, 9999, f"A{control}resolved: B"))
+    assert alerts.server.alerts() == [f"A{ascii(control)[1:-1]}resolved: B (a)"]
+
+
+def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts, capsys):
+    failing = [(f"a{i}", 1, 0, 9999, "A") for i in range(25)]
+    assert not alerts.run(1000, *failing)
+    assert "A (a24)" in capsys.readouterr().err
+    assert alerts.run(1001, *failing)
+    first, second = alerts.server.alerts()
+    assert first.split("|")[20:] == ["and 5 more next run"]
+    assert second.split("|") == [f"A (a{i})" for i in range(20, 25)]
+
+
+@given(st.binary())
+def test_any_alert_state_is_read_or_counts_as_none_never_a_crash(data):
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "a").write_bytes(data)
+        Alerts(Path(folder), 1000).check("a", True, 600, 9999, "A")
+
+
+def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
+    check = ("a", 1, 600, 86400, "A")
+    for now in [2_000_000_000, 1_000_000_000, 1_000_000_700]:
+        alerts.run(now, check)
+    assert alerts.server.alerts() == ["A (a)"]
+    for now in [500_000_000, 500_086_400]:
+        alerts.run(now, check)
+    assert alerts.server.alerts() == ["A (a)", "A (a)"]
