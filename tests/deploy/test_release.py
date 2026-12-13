@@ -242,6 +242,7 @@ def test_sha256sums_is_sha256sums_own_output(first):
 
 
 def test_the_first_release_is_reviewed_whole_against_nothing(first):
+    assert "No attestations of site-v1 to compare with." in first.result.stdout
     assert first.review.startswith("Changes since nothing:\n")
     assert "new/deploy/install.py" in first.review
     assert "+lockfileVersion: " in first.review
@@ -442,7 +443,7 @@ def test_a_builder_cannot_claim_to_be_a_signer_by_name(others):
 
 
 def test_an_outsiders_different_build_is_only_reported(others):
-    reported = "eve, who isn't a release signer, built different bytes"
+    reported = "eve's build differs, unsigned by a current release signer"
     assert reported in others.said, others.said
     assert others.review.startswith("Changes since site-v1:\n")
 
@@ -642,6 +643,14 @@ def test_a_tampered_release_before_stops_the_build(
 def test_release_py_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
     worktree = checkout(repo, "site-v1", tmp_path)
     release(worktree, *args, env=env, refusal="usage: release.py")
+
+
+def test_a_diff_that_fails_stops_the_review(tmp_path, repo, env):
+    """A failed diff prints nothing, as two equal folders would."""
+    worktree = checkout(repo, "site-v1", tmp_path)
+    git = '#!/bin/sh\ncase "$*" in *--no-index*) exit 128;; esac\nexec /usr/bin/git "$@"\n'
+    broken = {**env, "PATH": stand_in(tmp_path / "bin", "git", git)}
+    release(worktree, "site-v1", "tester", env=broken, refusal="git diff failed")
 
 
 def test_a_tar_that_is_not_gnu_tar_stops_it(tmp_path, repo, env):

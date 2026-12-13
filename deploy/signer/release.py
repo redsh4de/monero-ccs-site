@@ -296,6 +296,8 @@ def get_attestations(build: Build) -> Path:
         lib.check_tree_size(build.git, tree, 1000, 1000000)
         archive = lib.git_archive(build.git, ATTESTATIONS_REF, path)
         lib.piped(archive, "tar", "-x", "-C", folder, "--strip-components=2")
+    else:
+        print(f"No attestations of {build.tag} to compare with.")
     return folder
 
 
@@ -343,7 +345,7 @@ def compare_attestations(build: Build, attestations: Path) -> bytes:
         elif same:
             print(f"The same bytes as {builder}.")
         else:
-            lib.log(f"{builder}, who isn't a release signer, built different bytes")
+            lib.log(f"{builder}'s build differs, unsigned by a current release signer")
     return trusted
 
 
@@ -355,6 +357,8 @@ def show_diff(work: Path, *options: str) -> bytes:
     git = ["git", "-C", str(work), "diff", "--no-index", "--no-color", "--no-ext-diff"]
     # git diff exits 1 when the paths differ
     diff = subprocess.run([*git, "--no-textconv", *options], stdout=subprocess.PIPE)
+    if diff.returncode > 1:
+        raise lib.Stop("git diff failed, so the changes can't be shown")
     shown, hunk = [], False
     # split at \n only: splitlines also splits at \r, which would let a line of a
     # file start a fake "diff --git" header
