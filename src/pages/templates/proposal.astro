@@ -167,6 +167,8 @@ const tabs = [
   }
 
   .milestone {
+    --stage-color: var(--text-secondary);
+
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
 
@@ -178,11 +180,7 @@ const tabs = [
 
   .status {
     padding: var(--space-2xs) var(--space-sm);
-    background: color-mix(
-      in srgb,
-      var(--stage-color, var(--text-secondary)) 22%,
-      transparent
-    );
+    background: color-mix(in srgb, var(--stage-color) 22%, transparent);
     border-radius: var(--radius-full);
     font-size: var(--font-size-xs);
     font-weight: var(--font-weight-semibold);

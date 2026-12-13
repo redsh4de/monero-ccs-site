@@ -20,16 +20,17 @@ import moneroLogo from "@/assets/monerologo.avif";
       <span>Monero CCS</span>
     </a>
 
-    <input id="nav-toggle" class="nav-toggle" type="checkbox" />
+    <input
+      id="nav-toggle"
+      class="nav-toggle"
+      type="checkbox"
+      aria-label="Menu"
+      aria-controls="primary-nav"
+    />
 
     <nav id="primary-nav" class="nav" aria-label="Primary navigation">
       <div class="drawer-header">
-        <label
-          for="nav-toggle"
-          class="close"
-          aria-controls="primary-nav"
-          aria-label="Close menu"
-        >
+        <label for="nav-toggle" class="close" aria-label="Close menu">
           <MaskIcon name="close" />
         </label>
       </div>
@@ -67,12 +68,7 @@ import moneroLogo from "@/assets/monerologo.avif";
       aria-label="Close menu"></label>
 
     <div class="utils">
-      <label
-        for="nav-toggle"
-        class="hamburger"
-        aria-controls="primary-nav"
-        aria-label="Open menu"
-      >
+      <label for="nav-toggle" class="hamburger" aria-label="Open menu">
         <MaskIcon name="hamburger" />
       </label>
     </div>
@@ -132,7 +128,13 @@ import moneroLogo from "@/assets/monerologo.avif";
   }
 
   .nav-toggle {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .nav-toggle:focus-visible ~ * :is(.hamburger, .close) {
+    outline: 2px solid var(--orange-text);
   }
 
   .nav {
@@ -279,6 +281,7 @@ import moneroLogo from "@/assets/monerologo.avif";
 
     .drawer-header,
     .external-item,
+    .nav-toggle,
     .scrim,
     .utils {
       display: none;
