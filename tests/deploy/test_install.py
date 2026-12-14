@@ -8,7 +8,7 @@ import select
 import shutil
 import time
 from pathlib import Path
-from subprocess import CompletedProcess, Popen
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -611,6 +611,7 @@ def hang_up(machine: Machine, tmp_path: Path, tag: str) -> int:
         if done:
             return os.waitstatus_to_exitcode(status)
         time.sleep(0.1)
+    run("kill", "-9", str(pid))
     raise TimeoutError(f"the install of {tag} still runs")
 
 
@@ -623,14 +624,12 @@ def test_a_hangup_during_a_switch_that_works_still_ends_the_install(upgraded, tm
 
 
 def test_a_second_install_is_refused_while_one_runs(upgraded, tmp_path):
-    switching = tmp_path / "switching"
-    stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\ntouch {switching}\nsleep 5\n")
-    env = {**os.environ, **upgraded.env, "PATH": f"{tmp_path}:{upgraded.env['PATH']}"}
-    with Popen([LIB / "current/deploy/install.py", "web", "site-v2"], env=env) as first:
-        while not switching.exists() and first.poll() is None:
-            time.sleep(0.1)
-        upgraded.install("web", "site-v2", refusal="another install is running")
-    assert first.returncode == 0
+    """The first install starts the second in the middle of its switch."""
+    path, said = upgraded.env["PATH"], tmp_path / "said"
+    second = f"PATH={path} {DEPLOY}/install.py web site-v2 2>{said}"
+    stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\n! {second}\n")
+    upgraded.install("web", "site-v2", PATH=f"{tmp_path}:{path}")
+    assert "another install is running" in said.read_text()
 
 
 def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_path):

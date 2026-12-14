@@ -155,7 +155,7 @@ def test_ccs_backs_json_reaches_the_served_page(pushed):
 
 def test_the_served_page_shows_its_proposals_text(pushed):
     """The render makes it in a child process that lowers its own limits."""
-    assert "too long to show here" not in get(FUNDING)[1]
+    assert "An example proposal that still needs funding." in get(FUNDING)[1]
 
 
 def test_each_unit_of_the_pipeline_ran_and_succeeded(pushed):

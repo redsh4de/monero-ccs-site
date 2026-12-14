@@ -31,11 +31,11 @@ rootless() {
 booted() {
   rootless || { plain "$1"; return; }
   name="ccs-deploy-tests-$$"
+  trap 'podman rm -f -t 3 "$name" >/dev/null 2>&1' EXIT
+  trap 'exit 130' INT TERM
   podman run -d --name "$name" --systemd=always --privileged --network=none \
     -e CI -v "$PWD:/w:ro,z" "$IMAGE" /usr/lib/systemd/systemd >/dev/null ||
     return 1
-  trap 'podman rm -f -t 3 "$name" >/dev/null 2>&1' EXIT
-  trap 'exit 130' INT TERM
   # the container comes up "degraded": its kernel mounts fail, which is fine
   podman exec "$name" systemctl is-system-running --wait >/dev/null 2>&1 || true
   status=0
