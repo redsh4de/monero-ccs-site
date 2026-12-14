@@ -281,13 +281,19 @@ def test_a_failed_switch_to_a_new_web_host_keeps_the_known_host_keys(installed_b
     assert known_hosts.read_text() == kept
 
 
-def test_the_backends_alert_ignores_the_operators_proxy_settings(
-    installed_backend, server
+def test_the_backends_alert_goes_only_through_the_monitors_proxy(
+    installed_backend, server, tmp_path
 ):
     """No Tor runs here, so an alert that arrives went around it."""
     shutil.copy(server.credentials / "alert_url", "/etc/ccs/alert_url")
-    installed_backend.install("backend", "site-v1", NO_PROXY="*", http_proxy=server.url)
+    log = tmp_path / "proxy"
+    script = f'#!/bin/sh\necho "$ALL_PROXY" >{log}\nexec /usr/bin/curl "$@"\n'
+    path = stand_in(tmp_path, "curl", script)
+    operators = {"NO_PROXY": "*", "http_proxy": server.url}
+    installed_backend.install("backend", "site-v1", PATH=path, **operators)
     assert server.alerts() == []
+    monitor = (DEPLOY / "backend/ccs-monitor.service").read_text()
+    assert f"\nEnvironment=ALL_PROXY={log.read_text()}" in monitor
 
 
 def test_the_values_path_watches_ccs_backs_json(installed_backend):
