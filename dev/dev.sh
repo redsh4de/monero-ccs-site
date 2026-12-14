@@ -7,7 +7,7 @@ set -eu
 
 stamps=$(mktemp -d)
 trap 'rm -rf -- "$stamps"; podman rm -f -t 1 ccs-dev >/dev/null 2>&1' EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' HUP INT TERM
 
 podman build -q -t ccs-render -f dev/Containerfile.render dev >/dev/null
 podman run --rm -d --name ccs-dev -p 127.0.0.1:4321:4321 -v "$PWD:/w:ro,z" \

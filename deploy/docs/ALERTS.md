@@ -40,7 +40,7 @@ daily.
 To see `status.json` as the monitor does, run on the backend:
 
 ```sh
-curl -x socks5h://localhost/run/tor/socks -sSI https://ccs.getmonero.org/status.json
+curl -x socks5h://localhost/run/tor/socks -fsS https://ccs.getmonero.org/status.json
 ```
 
 When nothing arrives, run

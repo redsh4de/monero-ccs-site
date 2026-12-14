@@ -129,7 +129,7 @@ Once both machines run the release:
    Some webhook services refuse Tor:
 
    ```sh
-   curl -x socks5h://localhost/run/tor/socks --data test '<alert URL>'
+   curl -fsS -x socks5h://localhost/run/tor/socks --data test '<alert URL>'
    ```
 
 3. Put the same URL in the backend's `/etc/ccs/alert_url`. Leave it empty until now: the
@@ -210,17 +210,20 @@ With no other release on disk, use release N's own `install.py`, copied as in
 `/var/lib/ccs/state/values`.** That file holds each proposal's pinned address. Nothing
 else on the machine matters.
 
-1. Set it up again, as in [The web server](#the-web-server). The push key is in the
-   backend's `/etc/ccs/push_key.pub`.
-2. Put the saved `values` back:
+1. Copy the release to it, as in [Check the release](#check-the-release), and restore
+   `/etc/ccs/`.
+2. Install it, as in [The web server](#the-web-server). The push key is in the backend's
+   `/etc/ccs/push_key.pub`.
+3. Put the saved `values` back:
    `install -o ccs-update -g ccs-update -m 644 values /var/lib/ccs/state/`.
-3. On the backend, read the new host key, as in
+4. On the backend, read the new host key, as in
    [SSH keys and addresses](#ssh-keys-and-addresses).
 
 **To rebuild the backend, you need only its `/etc/ccs/`.**
 
-1. Restore `/etc/ccs/`.
-2. Set it up again, as in [The backend](#the-backend).
+1. Copy the release to it, as in [Check the release](#check-the-release), and restore
+   `/etc/ccs/`.
+2. Install it, as in [The backend](#the-backend).
 3. On the web server, run the command that `install.py backend` prints.
 
 ### After a compromise
@@ -230,8 +233,8 @@ Rebuild a compromised machine, and replace the secrets it held.
 A compromised web server:
 
 1. Take the web server offline.
-2. Rebuild the web server, as in [Rebuild a machine](#rebuild-a-machine), with a
-   `values` file saved before the compromise.
+2. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine), with a `values` file saved
+   before the compromise. Restore nothing from its old `/etc/ccs/`.
 3. Replace the certificate.
 4. Replace the alert URL in `/etc/ccs/alert_url` on both machines.
 5. On the backend, delete the monitor's state, which read the web server's
@@ -241,9 +244,9 @@ A compromised backend:
 
 1. On the web server, revoke the push key:
    `truncate -s 0 /home/ccs-fetch/.ssh/authorized_keys`.
-2. Replace the alert URL in `/etc/ccs/alert_url` on both machines.
-3. Rebuild the backend without its old `/etc/ccs/push_key`, so the install makes a new
-   one.
+2. Replace the alert URL in `/etc/ccs/alert_url` on both machines, and the heartbeat URL.
+3. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine). Restore nothing from its
+   old `/etc/ccs/`, so the install makes a new push key.
 
 The site keeps the last values meanwhile. All their addresses are on the list, and each
 stays pinned to its proposal.

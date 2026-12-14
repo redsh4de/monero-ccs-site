@@ -134,7 +134,7 @@ So `/var/lib/ccs/current` is the served site, and `/usr/local/lib/ccs/current` i
 installed release.
 
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
-keeps its state in `/var/lib/ccs-monitor/`.
+keeps its state in `/var/lib/private/ccs-monitor/`.
 
 ---
 
