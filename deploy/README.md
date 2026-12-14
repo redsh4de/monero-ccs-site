@@ -35,50 +35,52 @@ also from the backend's, for the push. Ask whoever runs getmonero.org's DNS for 
 record. Then only the certificate authority you use can issue certificates for
 ccs.getmonero.org.
 
-### On both machines
+### Check the release
 
-Each machine needs four files in `/etc/ccs/`, and a release you checked by hand. Its
-`install.py` runs as root before anything else checks it. The release signers give you
-`release-signers.gpg`. The address signer gives you `address-signers.gpg`,
-`addresses.txt` and `addresses.txt.asc`, made as in
-[The address list](docs/RELEASING.md#the-address-list).
+Check the release once, on your own computer, and copy it to both machines. Its
+`install.py` runs as root, and nothing on a new machine checks it first. Both machines
+also need four files in `/etc/ccs/`. The release signers give you `release-signers.gpg`.
+The address signer gives you `address-signers.gpg`, `addresses.txt` and
+`addresses.txt.asc`, made as in [The address list](docs/RELEASING.md#the-address-list).
 
-1. Install the tools: `apt install gpgv gnupg curl systemd-timesyncd`. The web server
-   refuses values that the backend stamped over 5 minutes ahead, so the clocks must
-   agree.
-2. Copy the four files into `/etc/ccs/`:
-
-   ```sh
-   install -D -m 0644 -t /etc/ccs/ release-signers.gpg address-signers.gpg \
-     addresses.txt addresses.txt.asc
-   ```
-
-3. Show the keyrings' fingerprints, and compare each with the one its owner publishes,
-   for example in `utils/gpg_keys/` of the monero repository:
+1. In a folder with the four files, show the keyrings' fingerprints. Compare each with
+   the one its owner publishes, for example in `utils/gpg_keys/` of the monero
+   repository:
 
    ```sh
-   gpg --show-keys /etc/ccs/release-signers.gpg /etc/ccs/address-signers.gpg
+   gpg --show-keys release-signers.gpg address-signers.gpg
    ```
 
-4. Download the release, and check its signatures. Expect good signatures from two
-   release signers, with no warning of an expired or revoked key. A signature from a
-   builder whose key you do not hold shows as one that gpgv cannot check, which is fine:
+2. Download the release, and check its signatures and its archive. Expect good signatures
+   from two release signers, with no warning of an expired or revoked key, then
+   `ccs-site-vN.tar: OK`. A signature from a builder whose key you do not hold shows as
+   one that gpgv cannot check, which is fine:
 
    ```sh
    url=https://github.com/redsh4de/monero-ccs-site/releases/download/site-vN
    for f in ccs-site-vN.tar SHA256SUMS SHA256SUMS.asc; do
      curl -fsSLO "$url/$f"
    done
-   gpgv --keyring /etc/ccs/release-signers.gpg SHA256SUMS.asc SHA256SUMS
+   gpgv --keyring ./release-signers.gpg SHA256SUMS.asc SHA256SUMS
+   sha256sum --check SHA256SUMS
    ```
 
-5. Check the archive. This prints `ccs-site-vN.tar: OK`: `sha256sum --check SHA256SUMS`.
-6. Unpack it, and go into it:
-   `mkdir site-vN && tar -xf ccs-site-vN.tar -C site-vN && cd site-vN`.
+3. Copy the four files and the release to both machines. The web server refuses values
+   that the backend stamped over 5 minutes ahead, so `systemd-timesyncd` keeps the clocks
+   right:
+
+   ```sh
+   for host in <backend address> <web server address>; do
+     ssh "root@$host" 'apt install -y systemd-timesyncd && install -d /etc/ccs site-vN'
+     scp release-signers.gpg address-signers.gpg addresses.txt addresses.txt.asc \
+       "root@$host:/etc/ccs/"
+     ssh "root@$host" tar -xf - -C site-vN <ccs-site-vN.tar
+   done
+   ```
 
 ### The backend
 
-Run these steps as root on the backend, in the release's folder.
+Run these steps as root on the backend, in `site-vN/`.
 
 1. Install, with the web server's address and ccs-back's storage folder, usually
    `/var/www/ccs-back/storage/app`:
@@ -94,7 +96,7 @@ Run these steps as root on the backend, in the release's folder.
 
 ### The web server
 
-Run these steps as root on the web server, in the release's folder.
+Run these steps as root on the web server, in `site-vN/`.
 
 1. Put the certificate in `/etc/ssl/ccs/`, as `fullchain.pem` and `privkey.pem`. The
    first time, copy the current site's, since ccs.getmonero.org still points at the old
@@ -145,17 +147,8 @@ shows at the next install.
 
 ## Upgrade
 
-Install a release only on the machines whose code it changes. The signers say which.
-
-| The release changes               | Install it on  |
-| --------------------------------- | -------------- |
-| Only `deploy/backend/`            | The backend    |
-| Only `deploy/web/`                | The web server |
-| Only `deploy/signer/` or the docs | Neither        |
-| Anything else                     | Both           |
-
-Upgrade the web server first: a site older than the backend raises `old-release`. On
-each machine, run:
+Install each release on both machines, the web server first: a site older than the
+backend raises `old-release`. On each machine, run:
 
 ```sh
 /usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
@@ -200,12 +193,16 @@ systemctl start ccs-monitor.timer
 
 ### Replace a damaged release
 
-When a release on disk is damaged:
+Delete it, and install it again with the other release on disk, M, which downloads and
+checks it:
 
-1. Delete it: `rm -rf /usr/local/lib/ccs/releases/N`.
-2. Check release N by hand, as in steps 4 to 6 of [On both machines](#on-both-machines).
-3. In its folder, run `deploy/install.py backend site-vN` or
-   `deploy/install.py web site-vN`.
+```sh
+rm -rf /usr/local/lib/ccs/releases/N
+/usr/local/lib/ccs/releases/M/deploy/install.py web site-vN   # or backend
+```
+
+With no other release on disk, use release N's own `install.py`, copied as in
+[Check the release](#check-the-release).
 
 ### Rebuild a machine
 

@@ -113,9 +113,8 @@ goes out once two release signers have attested the same bytes.
    ```
 
 7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account, and tell the operators which
-   machines need it, as in [Upgrade](../README.md#upgrade). Every install checks the
-   signatures, so that account needs no trust:
+   attested. Publish it from your development account, and tell the operators. Every
+   install checks the signatures, so that account needs no trust:
 
    ```sh
    cd release-site-vN

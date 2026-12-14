@@ -9,8 +9,8 @@ runs on neither server.
 
 Requires Node 22 or later, pnpm 11.4 or later, and podman. Run `pnpm dev` to see
 the site with the sample data in `example-data/`. Every pnpm command runs the
-dependencies' code as you, so read "Maintainer setup" in
-[deploy/docs/RELEASING.md](deploy/docs/RELEASING.md#maintainer-setup) first.
+dependencies' code as you, so use an account that holds no keys or tokens. Maintainers
+first follow [Maintainer setup](deploy/docs/RELEASING.md#maintainer-setup).
 
 | Command            | Action                                                                      |
 | :----------------- | :-------------------------------------------------------------------------- |
