@@ -11,8 +11,8 @@ from fetching import new_repository
 from guards.values import checked
 from harness import DEPLOY, run
 from installing import proposal
+from web import A
 
-A1 = "888tNkZrPN6JsEgekjMnABU4TBzc2Dt29EPAvkRxbANsAnjyPbb3iQ1YBRk1UXcdRsiKc9dhwMVgN5S9cQUiyoogDavup3H"
 VALUES_PY = DEPLOY / "backend/values.py"
 
 
@@ -33,7 +33,7 @@ class CcsBack:
             {"stage": "Funding Required", "proposals": self.funding(raised)},
             {
                 "stage": "Work in Progress",
-                "proposals": [proposal("example-progress", A1, 12, 60)],
+                "proposals": [proposal("example-progress", A, 12, 60)],
             },
         ]
         (self.folder / "proposals.json").write_text(json.dumps(stages))
@@ -44,7 +44,7 @@ class CcsBack:
     @staticmethod
     def funding(raised):
         return [
-            proposal("Core website translation to serbian", A1, 3, raised),
+            proposal("Core website translation to serbian", A, 3, raised),
             proposal("fcmp++-development", "not-an-address", 1, 0.00001),
             proposal("text-amount", None, 0, "10.500000000000"),
             proposal("null-amount", None, 0, None),
@@ -108,7 +108,7 @@ def test_a_run_that_cannot_read_ccs_back_fails_and_keeps_the_last_file(
     [
         pytest.param(
             "Core website translation to serbian",
-            f"raised=10 contributions=3 address={A1}",
+            f"raised=10 contributions=3 address={A}",
             id="a slug with spaces",
         ),
         pytest.param(
@@ -126,7 +126,7 @@ def test_a_run_that_cannot_read_ccs_back_fails_and_keeps_the_last_file(
         ),
         pytest.param(
             "example-progress",
-            f"raised=60 contributions=12 address={A1}",
+            f"raised=60 contributions=12 address={A}",
             id="a proposal in progress keeps its address",
         ),
         pytest.param(

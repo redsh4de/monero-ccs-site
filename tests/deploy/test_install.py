@@ -8,7 +8,7 @@ import select
 import shutil
 import time
 from pathlib import Path
-from subprocess import CompletedProcess, Popen
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -175,20 +175,17 @@ def test_the_public_name_as_web_host_is_refused(fresh, host, site):
 )
 def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
     """install.py and the services would read two different configs."""
-    Path("/etc/ccs").mkdir(exist_ok=True)
     Path("/etc/ccs/config").write_text(f"{line}\n")
     fresh.install(*BACKEND, refusal=f"with no quotes: {line!r}", first=True)
 
 
 def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
-    Path("/etc/ccs").mkdir(exist_ok=True)
     Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
     reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
     fresh.install("backend", "site-v1", refusal=reason, first=True)
 
 
 def test_the_backend_adds_a_setting_its_config_lacks(fresh):
-    Path("/etc/ccs").mkdir(exist_ok=True)
     Path("/etc/ccs/config").write_text(f"RELEASES=file://{fresh.host}\n")
     fresh.install(*BACKEND, first=True)
     assert "WEB_HOST=127.0.0.1" in Path("/etc/ccs/config").read_text().splitlines()
@@ -284,13 +281,19 @@ def test_a_failed_switch_to_a_new_web_host_keeps_the_known_host_keys(installed_b
     assert known_hosts.read_text() == kept
 
 
-def test_the_backends_alert_ignores_the_operators_proxy_settings(
-    installed_backend, server
+def test_the_backends_alert_goes_only_through_the_monitors_proxy(
+    installed_backend, server, tmp_path
 ):
     """No Tor runs here, so an alert that arrives went around it."""
     shutil.copy(server.credentials / "alert_url", "/etc/ccs/alert_url")
-    installed_backend.install("backend", "site-v1", NO_PROXY="*", http_proxy=server.url)
+    log = tmp_path / "proxy"
+    script = f'#!/bin/sh\necho "$ALL_PROXY" >{log}\nexec /usr/bin/curl "$@"\n'
+    path = stand_in(tmp_path, "curl", script)
+    operators = {"NO_PROXY": "*", "http_proxy": server.url}
+    installed_backend.install("backend", "site-v1", PATH=path, **operators)
     assert server.alerts() == []
+    monitor = (DEPLOY / "backend/ccs-monitor.service").read_text()
+    assert f"\nEnvironment=ALL_PROXY={log.read_text()}" in monitor
 
 
 def test_the_values_path_watches_ccs_backs_json(installed_backend):
@@ -497,10 +500,7 @@ def curl_log(installed_web, tmp_path) -> str:
     """Install release 2 with a curl that logs its arguments; return the log."""
     log = tmp_path / "curl.log"
     script = f'#!/bin/sh\necho "$*" >>{log}\nexec /usr/bin/curl "$@"\n'
-    stand_in(tmp_path, "curl", script)
-    installed_web.install(
-        "web", "site-v2", PATH=f"{tmp_path}:{installed_web.env['PATH']}"
-    )
+    installed_web.install("web", "site-v2", PATH=stand_in(tmp_path, "curl", script))
     return log.read_text()
 
 
@@ -585,18 +585,17 @@ def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):
 
 def test_a_failed_reinstall_keeps_the_release_it_fetched_again(upgraded, tmp_path):
     shutil.rmtree(LIB / "releases/2")
-    stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -TERM "$PPID"\n')
-    path = f"{tmp_path}:{upgraded.env['PATH']}"
+    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -TERM "$PPID"\n')
     reason = "Back on release 2"
     upgraded.install("web", "site-v2", refusal=reason, first=True, PATH=path)
     assert (LIB / "releases/2/deploy/install.py").exists()
 
 
-def hang_up(machine: Machine, tmp_path: Path, tag: str) -> int:
+def hang_up(tmp_path: Path, tag: str) -> int:
     """Return the exit code of an install whose SSH session drops mid-switch."""
     switching = tmp_path / "switching"
-    stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\ntouch {switching}\nsleep 2\n")
-    env = {**os.environ, **machine.env, "PATH": f"{tmp_path}:{machine.env['PATH']}"}
+    sysusers = f"#!/bin/sh\ntouch {switching}\nsleep 2\n"
+    env = {**os.environ, "PATH": stand_in(tmp_path, "systemd-sysusers", sysusers)}
     script = str(LIB / "current/deploy/install.py")
     pid, terminal = pty.fork()
     if pid == 0:
@@ -611,32 +610,30 @@ def hang_up(machine: Machine, tmp_path: Path, tag: str) -> int:
         if done:
             return os.waitstatus_to_exitcode(status)
         time.sleep(0.1)
+    run("kill", "-9", str(pid))
     raise TimeoutError(f"the install of {tag} still runs")
 
 
 def test_a_hangup_during_a_switch_that_works_still_ends_the_install(upgraded, tmp_path):
     upgraded.publish(14)
-    assert hang_up(upgraded, tmp_path, "site-v14") == 0
+    assert hang_up(tmp_path, "site-v14") == 0
     assert sorted(os.listdir(LIB / "releases")) == ["14", "2"]
     said = "/etc/ccs/alert_url is empty, so no alert reaches anyone yet."
     assert said in Path("/var/log/ccs-install.log").read_text()
 
 
 def test_a_second_install_is_refused_while_one_runs(upgraded, tmp_path):
-    switching = tmp_path / "switching"
-    stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\ntouch {switching}\nsleep 5\n")
-    env = {**os.environ, **upgraded.env, "PATH": f"{tmp_path}:{upgraded.env['PATH']}"}
-    with Popen([LIB / "current/deploy/install.py", "web", "site-v2"], env=env) as first:
-        while not switching.exists() and first.poll() is None:
-            time.sleep(0.1)
-        upgraded.install("web", "site-v2", refusal="another install is running")
-    assert first.returncode == 0
+    """The first install starts the second in the middle of its switch."""
+    said = tmp_path / "said"
+    second = f"PATH={os.environ['PATH']} {DEPLOY}/install.py web site-v2 2>{said}"
+    path = stand_in(tmp_path, "systemd-sysusers", f"#!/bin/sh\n! {second}\n")
+    upgraded.install("web", "site-v2", PATH=path)
+    assert "another install is running" in said.read_text()
 
 
 def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_path):
     upgraded.publish(15)
-    stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -QUIT "$PPID"\n')
-    path = f"{tmp_path}:{upgraded.env['PATH']}"
+    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -QUIT "$PPID"\n')
     upgraded.install("web", "site-v15", refusal="Back on release 2", PATH=path)
     assert upgraded.installed() == str(LIB / "releases/2")
     assert not (LIB / "releases/15").exists()
@@ -646,8 +643,7 @@ def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
     """The switch fails as it installs the new release's units."""
     upgraded.publish(17, edit=unrenderable)
     install = '#!/bin/sh\ncase "$*" in *ccs-extra*) exit 1 ;; esac\n'
-    stand_in(tmp_path, "install", install + 'exec /usr/bin/install "$@"\n')
-    path = f"{tmp_path}:{upgraded.env['PATH']}"
+    path = stand_in(tmp_path, "install", install + 'exec /usr/bin/install "$@"\n')
     SYSTEMCTL_LOG.write_text("")
     upgraded.install("web", "site-v17", refusal="Back on release 2", PATH=path)
     assert "ccs-extra.timer" not in SYSTEMCTL_LOG.read_text()

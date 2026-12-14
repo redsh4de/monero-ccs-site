@@ -98,7 +98,8 @@ class Monitored:
         fetcher = Fetcher(root / "web", server)
         shutil.copytree(fetcher.work, built.checkout)
         publish_merge_requests(server)
-        built.publish_release(keys)
+        tar = publish(root / "releases", 1, keys)
+        shutil.unpack_archive(tar, built.release(1), filter="tar")
 
         shutil.rmtree(ETC, ignore_errors=True)
         make_etc(keys)
@@ -123,11 +124,6 @@ class Monitored:
         built.monitor()
         server.stop()
         return built
-
-    def publish_release(self, keys: Keys) -> None:
-        """Publish release 1 of this repo, signed, and install it."""
-        tar = publish(self.root / "releases", 1, keys)
-        shutil.unpack_archive(tar, self.release(1), filter="tar")
 
     def copy(self, root: Path, server: FakeServer) -> "Monitored":
         """Copy this site to root, serve the copy, and use server as its GitLab."""
@@ -198,10 +194,9 @@ class Monitored:
 
     def edit_merge_requests(self, edit) -> None:
         """Change the merge requests in the site's status.json with edit(mrs)."""
-        path = self.site / "status.json"
-        status = json.loads(path.read_text())
+        status = json.loads((self.site / "status.json").read_text())
         edit(status["merge_requests"])
-        path.write_text(json.dumps(status))
+        self.set_status(**status)
 
 
 def publish_merge_requests(server: FakeServer) -> None:

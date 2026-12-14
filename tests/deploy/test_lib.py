@@ -101,12 +101,12 @@ def test_export_tree_reads_no_file_an_old_commit_added(merged, tmp_path):
         entry = "".join(f"040000 tree {tree}\t{n}\n" for n in range(10))
     tree = run(*git, "mktree", input=run(*git, "ls-tree", "master").stdout + entry)
     added = "See merge request monero-project/ccs-proposals!12"
-    bomb = run(
+    merge = run(
         *git, *GIT_USER, "commit-tree", tree.stdout.strip(), "-p", "master", "-m", added
     )
     before = run(*git, "rev-parse", "master^{tree}").stdout.strip()
     taken = run(
-        *git, *GIT_USER, "commit-tree", before, "-p", bomb.stdout.strip(), "-m", "x"
+        *git, *GIT_USER, "commit-tree", before, "-p", merge.stdout.strip(), "-m", "x"
     )
     start = time.monotonic()
     lib.export_tree(merged, taken.stdout.strip(), tmp_path / "out")

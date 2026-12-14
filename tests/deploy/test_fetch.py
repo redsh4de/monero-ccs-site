@@ -9,7 +9,7 @@ import time
 import pytest
 
 from fetching import git
-from harness import DEPLOY, EXAMPLE, run, stand_in
+from harness import DEPLOY, EXAMPLE, stand_in
 
 
 @pytest.fixture
@@ -314,12 +314,20 @@ def stalling():
         yield listener.getsockname()[1]
 
 
-def test_a_gitlab_that_stalls_makes_the_fetch_give_up_in_time(fetched, stalling):
+def test_a_gitlab_that_stalls_makes_the_fetch_give_up(fetched, stalling, tmp_path):
+    """A stand-in cuts git's stall limit from 60 s to 1 s."""
+    script = """#!/bin/sh
+for arg; do
+  shift
+  [ "$arg" = http.lowSpeedTime=60 ] && arg=http.lowSpeedTime=1
+  set -- "$@" "$arg"
+done
+exec /usr/bin/git "$@"
+"""
+    path = stand_in(tmp_path / "bin", "git", script)
     fetched.values(31)
-    env = {**fetched.env, "PROPOSALS_GIT": f"http://127.0.0.1:{stalling}/p.git"}
-    command = ["timeout", "150", DEPLOY / "web/fetch.py"]
-    failed = run(*command, refusal="fetch: content failed", env=env, timeout=200)
-    assert failed.returncode == 1, "fetch.py did not give up within 150 s"
+    origin = f"http://127.0.0.1:{stalling}/p.git"
+    fetched.fetch(refusal="fetch: content failed", PROPOSALS_GIT=origin, PATH=path)
     assert (fetched.alerts / "fetch").exists()
 
 
