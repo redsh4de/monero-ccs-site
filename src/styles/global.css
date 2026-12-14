@@ -94,7 +94,7 @@
 }
 
 a {
-  color: var(--monero-orange);
+  color: var(--orange-text);
   text-decoration: none;
   font-weight: var(--font-weight-medium);
 
