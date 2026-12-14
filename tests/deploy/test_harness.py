@@ -10,9 +10,10 @@ from harness import REPO
 pytest_plugins = ["pytester"]
 
 
-def failed_run(pytester, source):
-    """Run a test file that must fail, and return what pytest printed."""
-    pytester.makepyfile(source)
+def failed_run(pytester, body):
+    """Run a test that must fail, and return what pytest printed."""
+    imports = "from harness import replaced, run\nfrom signing import Keys\n"
+    pytester.makepyfile(f"{imports}def test_x(tmp_path):\n    {body}\n")
     result = pytester.runpytest("-p", "no:cacheprovider", "--tb=short")
     result.assert_outcomes(failed=1)
     return result.stdout
@@ -20,31 +21,21 @@ def failed_run(pytester, source):
 
 def test_a_failing_command_shows_its_output_in_the_failure(pytester):
     output = failed_run(
-        pytester,
-        "from harness import run\n"
-        "def test_x():\n"
-        "    run('sh', '-c', 'echo the-stdout; echo the-stderr >&2; exit 3')\n",
+        pytester, "run('sh', '-c', 'echo the-stdout; echo the-stderr >&2; exit 3')"
     )
     output.fnmatch_lines(["*exited 3*", "*the-stdout*", "*the-stderr*"])
 
 
 def test_a_failed_assert_after_a_run_shows_the_run_s_output(pytester):
     output = failed_run(
-        pytester,
-        "from harness import run\n"
-        "def test_x():\n"
-        "    run('sh', '-c', 'echo the-reason >&2')\n"
-        "    assert False\n",
+        pytester, "run('sh', '-c', 'echo the-reason >&2'); assert False"
     )
     output.fnmatch_lines(["*Captured stdout call*", "*exit 0*", "*the-reason*"])
 
 
 def test_a_command_that_hangs_shows_its_output(pytester):
     output = failed_run(
-        pytester,
-        "from harness import run\n"
-        "def test_x():\n"
-        "    run('sh', '-c', 'echo the-reason >&2; sleep 5', timeout=1)\n",
+        pytester, "run('sh', '-c', 'echo the-reason >&2; sleep 5', timeout=1)"
     )
     output.fnmatch_lines(["*timed out after 1 s*", "*the-reason*"])
 
@@ -58,32 +49,17 @@ def test_a_command_that_hangs_shows_its_output(pytester):
     ],
 )
 def test_an_expected_failure_must_be_the_one_named(pytester, script, refusal):
-    output = failed_run(
-        pytester,
-        "from harness import run\n"
-        "def test_x():\n"
-        f"    run('sh', '-c', {script!r}, refusal={refusal!r})\n",
-    )
+    output = failed_run(pytester, f"run('sh', '-c', {script!r}, refusal={refusal!r})")
     output.fnmatch_lines([f"*expected a failure saying {refusal!r}*"])
 
 
 def test_a_failing_gpg_shows_its_error(pytester):
-    output = failed_run(
-        pytester,
-        "from signing import Keys\n"
-        "def test_x(tmp_path):\n"
-        "    Keys(tmp_path).gpg('--no-such-option')\n",
-    )
+    output = failed_run(pytester, "Keys(tmp_path).gpg('--no-such-option')")
     output.fnmatch_lines(["*invalid option*--no-such-option*"])
 
 
 def test_a_test_edit_that_no_longer_applies_says_so(pytester):
-    output = failed_run(
-        pytester,
-        "from harness import replaced\n"
-        "def test_x():\n"
-        "    replaced('the page', 'gone', 'new')\n",
-    )
+    output = failed_run(pytester, "replaced('the page', 'gone', 'new')")
     output.fnmatch_lines(["*the test's own edit did not apply*'gone'*"])
 
 

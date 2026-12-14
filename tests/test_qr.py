@@ -3,14 +3,13 @@
 import runpy
 import struct
 import zlib
-from pathlib import Path
 
 import pytest
 
 import qr
 from harness import stand_in
+from signing import GENERAL_FUND as ADDRESS
 
-ADDRESS = Path("example-data/addresses").read_text().split()[1]
 OTHER = "4" + "B" * 94
 TOOL = runpy.run_path("deploy/signer/address-list.py")
 

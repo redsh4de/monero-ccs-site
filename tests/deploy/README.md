@@ -76,4 +76,4 @@ podman run --rm --network=none -v "$PWD:/w:ro,z" \
 The shared setup is in `../conftest.py`, `conftest.py` and `helpers/`; each helper's
 docstring says what it holds.
 
-A test that needs a package the image lacks adds it to `Containerfile`.
+A test that needs a package the image lacks adds it to `tests/deploy/Containerfile`.

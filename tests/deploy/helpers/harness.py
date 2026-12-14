@@ -1,4 +1,4 @@
-"""The repo's paths, and the one way the deploy tests run a command."""
+"""The repo's paths, and the tools a test runs, replaces or edits things with."""
 
 import os
 import shlex

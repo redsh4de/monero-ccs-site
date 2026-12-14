@@ -7,6 +7,7 @@ import pytest
 
 import lib
 from harness import DEPLOY, EXAMPLE, REPO, run
+from installing import make_certificate
 from web import CURL_HERE
 
 CSP = (
@@ -32,13 +33,7 @@ def nginx():
     current = Path("/var/lib/ccs/current")
     current.unlink(missing_ok=True)
     current.symlink_to(SITE)
-    Path("/etc/ssl/ccs").mkdir(parents=True, exist_ok=True)
-    certificate = (
-        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1"
-        " -subj /CN=ccs.getmonero.org -keyout /etc/ssl/ccs/privkey.pem"
-        " -out /etc/ssl/ccs/fullchain.pem"
-    )
-    run(*certificate.split())
+    make_certificate()
     Path("/etc/nginx/sites-enabled/default").unlink(missing_ok=True)
     shutil.copy(DEPLOY / "web/nginx.conf", "/etc/nginx/conf.d/ccs.conf")
     acme = Path("/var/www/acme/.well-known/acme-challenge")

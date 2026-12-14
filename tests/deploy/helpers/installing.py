@@ -72,7 +72,7 @@ class Machine:
         self.root, self.keys = root, keys
         self.host = root / "host"
         self.sshd_log = root / "sshd.log"
-        self.env = {"PATH": stand_in(root / "bin", "systemctl", SYSTEMCTL)}
+        os.environ["PATH"] = stand_in(root / "bin", "systemctl", SYSTEMCTL)
         run("ssh-keygen", "-A")
         Path("/run/sshd").mkdir(exist_ok=True)
         run("/usr/sbin/sshd", "-E", self.sshd_log)
@@ -100,14 +100,11 @@ class Machine:
         **env: str,
     ) -> CompletedProcess[str]:
         """Run install.py with args: the installed copy, or with first, the repo's."""
-        env = {**self.env, **env}
-        return run(*self.script(first), *args, refusal=refusal, env=env, timeout=300)
-
-    def script(self, first: bool) -> list[str | Path]:
+        script = [LIB / "current/deploy/install.py"]
         if first:
             # an operator's strict umask, which install.py must not pass on
-            return ["sh", "-c", 'umask 077 && exec "$0" "$@"', DEPLOY / "install.py"]
-        return [LIB / "current/deploy/install.py"]
+            script = ["sh", "-c", 'umask 077 && exec "$0" "$@"', DEPLOY / "install.py"]
+        return run(*script, *args, refusal=refusal, env=env, timeout=300)
 
     def push(
         self,
