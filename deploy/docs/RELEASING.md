@@ -171,10 +171,6 @@ does, from gpgv's status lines. A good one from a current key counts, a bad one 
 the folder, and one from a key you lack is skipped. gpgv's exit status is no guide: 0
 for an expired or revoked key's signature, and not 0 when a key you lack also signed.
 
-The folder follows the layout of Bitcoin Core's `guix.sigs`. To move the attestations to
-a repository of their own, keep that layout, and change only `get_attestations` in
-`release.py`.
-
 ---
 
 ## The address list
