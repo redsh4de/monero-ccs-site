@@ -170,7 +170,7 @@ def check_push_key_args(backend_ip: str, push_key: str) -> None:
     if not re.fullmatch(r"[0-9A-Fa-f.:]+", backend_ip):
         usage()
     if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", push_key):
-        raise lib.Stop("the push key must be the one line install.py backend printed")
+        raise lib.Stop("the push key must be the backend's /etc/ccs/push_key.pub")
 
 
 def make_keyrings_readable() -> None:
@@ -182,7 +182,7 @@ def make_keyrings_readable() -> None:
 
 def install_packages(role: str) -> None:
     """Install the role's packages, but not the ones they only recommend."""
-    options = ["-y", "--no-upgrade", "--no-install-recommends"]
+    options = ["-y", "-qq", "--no-upgrade", "--no-install-recommends"]
     lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
 
 
@@ -288,17 +288,16 @@ def start_backend(settings: dict[str, str]) -> None:
             lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
         if not lib.has_data(KNOWN_HOSTS):
             raise lib.Stop(f"can't read {web_host}'s host key")
+        print(
+            "The web server's host key; check it matches"
+            " ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there:"
+        )
+        lib.run("ssh-keygen", "-lf", KNOWN_HOSTS)
 
     write_backend_units(settings["CCS_BACK"])
     lib.run("systemctl", "daemon-reload")
     units = ["tor", "ccs-values.path", "ccs-monitor.timer", "ccs-upgrade.timer"]
-    lib.run("systemctl", "enable", "--now", *units)
-
-    print(
-        "The web server's host key; check it matches"
-        " ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there:"
-    )
-    lib.run("ssh-keygen", "-lf", KNOWN_HOSTS)
+    lib.run("systemctl", "enable", "--now", "--quiet", *units)
 
 
 def write_push_key(backend_ip: str, push_key: str) -> None:
@@ -331,7 +330,7 @@ def start_web(tag: str) -> None:
     """Start the units, and stop unless the new release renders."""
     lib.run("systemctl", "daemon-reload")
     timers = ["ccs-fetch.path", "ccs-fetch.timer", "ccs-upgrade.timer"]
-    lib.run("systemctl", "enable", "--now", *timers)
+    lib.run("systemctl", "enable", "--now", "--quiet", *timers)
     if not renders():
         raise lib.Stop(f"{tag} failed to render, or nginx refused its site")
     if CERT.exists():
@@ -442,15 +441,10 @@ def announce(role: str, tag: str) -> None:
         )
 
 
-def print_next_steps(role: str, tag: str) -> None:
-    """Name the files still to place, and on the backend the web server's command."""
+def print_files_to_place() -> None:
     for path in ADDRESS_FILES:
         if not path.exists():
             print(f"Still to place by hand: {path}")
-    if role == "backend":
-        push_key = (lib.ETC / "push_key.pub").read_text().rstrip("\n")
-        print("On the web server, run:")
-        print(f"  install.py web {tag} <backend IP address> '{push_key}'")
 
 
 def finish(install: Install) -> None:
@@ -461,7 +455,7 @@ def finish(install: Install) -> None:
         lib.remove(lib.UPGRADE_DIR)
     tag = folder_tag(install.new)
     announce(install.role, tag)
-    print_next_steps(install.role, tag)
+    print_files_to_place()
 
 
 def prepare_machine(role: str, args: list[str]) -> dict[str, str]:

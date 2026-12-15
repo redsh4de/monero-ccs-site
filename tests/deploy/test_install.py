@@ -319,7 +319,7 @@ def test_the_backend_units_are_installed_each_service_with_the_sandbox(
     assert not (UNITS / "ccs-.service.d").exists()
 
 
-def test_the_backend_prints_the_files_still_to_place_and_the_web_servers_command(
+def test_the_backend_prints_the_files_still_to_place(
     installed_backend, backend_install
 ):
     lines = backend_install.stdout.splitlines()
@@ -327,7 +327,6 @@ def test_the_backend_prints_the_files_still_to_place_and_the_web_servers_command
         "Still to place by hand: /etc/ccs/addresses.txt",
         "Still to place by hand: /etc/ccs/addresses.txt.asc",
     ]
-    assert f"  install.py web site-v1 <backend IP address> '{push_key()}'" in lines
 
 
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
@@ -466,13 +465,13 @@ def test_the_push_key_works_only_from_the_backends_address(installed_web):
         pytest.param(
             "127.0.0.1",
             'ssh-ed25519 AAAA" evil',
-            "the push key must be the one line",
+            "the push key must be the backend's",
             id="a key with a quote",
         ),
         pytest.param(
             "127.0.0.1",
             "{key}\n{key}",
-            "the push key must be the one line",
+            "the push key must be the backend's",
             id="a key with a second line",
         ),
         pytest.param("1.2.3.4 x", "{key}", USAGE, id="an address with a space"),
