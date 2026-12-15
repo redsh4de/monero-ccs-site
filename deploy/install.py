@@ -424,15 +424,7 @@ def announce(role: str, tag: str) -> None:
     if not lib.has_data(ALERT_URL):
         print(f"{ALERT_URL} is empty, so no alert reaches anyone yet.")
         return
-    env = {**os.environ, "CREDENTIALS_DIRECTORY": str(lib.ETC)}
-    if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend posts through Tor, so the alert service never learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    with tempfile.TemporaryDirectory() as folder:
-        message = f"ccs install: {tag}, {role} role"
-        posted = lib.post_alert(message, Path(folder, "outbox"), env)
-    if posted:
+    if lib.post_from_root(role, f"ccs install: {tag}, {role} role"):
         print("The alert channel has the install.")
     else:
         print(
