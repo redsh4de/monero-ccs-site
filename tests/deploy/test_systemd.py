@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(not BOOTED, reason=REASON)
 
 ORIGIN = Path("/srv/origin.git")
 PATHS_AND_TIMERS = """ccs-values.path ccs-monitor.timer ccs-fetch.path
-    ccs-fetch.timer""".split()
+    ccs-fetch.timer ccs-upgrade.timer""".split()
 PIPELINE = """ccs-values.service ccs-push.service ccs-fetch.service
     ccs-update.service""".split()
 FUNDING = "proposals/example-funding.html"
@@ -138,6 +138,11 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
     )
 
 
+def test_the_upgrade_unit_looks_for_the_next_release_as_its_role(installed, host):
+    start("ccs-upgrade.service")
+    assert host.calls("/download/site-v2/SHA256SUMS") == 1
+
+
 @pytest.fixture(scope="module")
 def pushed(installed) -> int:
     """Change ccs-back's JSON; return its time when the page shows A, or after 60 s."""
@@ -237,6 +242,10 @@ def test_a_monitor_run_under_its_unit_finds_nothing_wrong(monitored):
     alerts = Path("/run/private/ccs-monitor/alerts")
     assert alerts.is_dir()
     assert {path.name: path.read_text() for path in alerts.glob("[!.]*")} == {}
+
+
+def test_the_monitor_keeps_the_sites_release_where_the_upgrade_looks(monitored):
+    assert [path.name for path in lib.SITE_RELEASES.iterdir()] == ["1"]
 
 
 def test_the_monitor_renders_the_site_inside_its_view(monitored):

@@ -185,7 +185,7 @@ The units run from `current`, so scripts, render and design change together.
 
 ## Units and timing
 
-Two path units and two timers start all the work.
+Two path units and three timers start all the work.
 
 | Unit                 | Starts when                                        | Runs                                             |
 | -------------------- | -------------------------------------------------- | ------------------------------------------------ |
@@ -194,10 +194,12 @@ Two path units and two timers start all the work.
 | `ccs-fetch.timer`    | Every hour, after a random wait of up to 5 minutes | `fetch.py`, for when the backend is silent       |
 | `ccs-update.service` | After every fetch, whatever its result             | `update.py`                                      |
 | `ccs-monitor.timer`  | Every 15 to 25 minutes                             | `monitor.py`                                     |
+| `ccs-upgrade.timer`  | Every hour, counted from boot                      | `upgrade.py`, which runs `install.py`            |
 
-`install.py` places one sandbox, `sandbox.conf`, beside each service on both machines.
-It takes away every privilege, device and namespace, and limits the system calls. Each
-unit opens only the sockets it needs, and the monitor only Tor's.
+Every `ccs-*` service runs in the sandbox of `sandbox.conf`, except `ccs-upgrade`, which
+runs `install.py` as root. The sandbox takes away every privilege, device and namespace,
+and limits the system calls. Each unit opens only the sockets it needs, and the monitor
+only Tor's.
 
 nginx, which serves every visitor, gets a sandbox of its own,
 `web/nginx-sandbox.conf`:

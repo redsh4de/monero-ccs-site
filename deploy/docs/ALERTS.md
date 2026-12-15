@@ -51,6 +51,12 @@ A heartbeat URL tells you when the monitor or Tor stops, or a due alert cannot g
 see step 4 of [Switch over](../README.md#switch-over). When a request fails, the journal
 says `heartbeat not sent`.
 
+## Install messages
+
+Each install posts `ccs install: site-vN, <role> role`. A failed automatic upgrade posts
+`ccs upgrade: site-vN failed to install`: see [Upgrade](../README.md#upgrade). These are
+not alerts: they carry no alert name, and do not repeat.
+
 ---
 
 ## How alerts work
