@@ -54,8 +54,9 @@ def ownership(path: Path) -> str:
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory, keys):
-    """Return the machine with nothing installed, saved as "fresh"."""
+    """Return the machine with nothing installed and keys-only sshd, as "fresh"."""
     machine = Machine(tmp_path_factory.mktemp("machine"), keys)
+    (SSHD_CONFIG / "50-admin.conf").write_text("PasswordAuthentication no\n")
     machine.save("fresh")
     yield machine
     machine.stop()
@@ -74,7 +75,6 @@ def backend_install(machine) -> CompletedProcess[str]:
 def web_install(machine, backend_install) -> None:
     """Install the web server from release 1, add content and release 2, save "web"."""
     machine.restore("backend")
-    (SSHD_CONFIG / "50-admin.conf").write_text("PasswordAuthentication no\n")
     machine.install("web", "site-v1", "127.0.0.1", push_key(), first=True)
     lay_out(Path("/var/lib/ccs"))
     PUSHED.write_text(values())
@@ -189,6 +189,11 @@ def test_the_backend_adds_a_setting_its_config_lacks(fresh):
     Path("/etc/ccs/config").write_text(f"RELEASES=file://{fresh.host}\n")
     fresh.install(*BACKEND, first=True)
     assert "WEB_HOST=127.0.0.1" in Path("/etc/ccs/config").read_text().splitlines()
+
+
+def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
+    reason = "no folder /srv/nowhere: is this the backend?"
+    fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
 
 
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
@@ -313,9 +318,13 @@ PASSWORDS = (
 )
 
 
-def test_an_sshd_that_takes_passwords_stops_the_web_install(installed_backend):
-    args = ("web", "site-v1", "127.0.0.1", push_key())
-    installed_backend.install(*args, refusal=PASSWORDS, first=True)
+@pytest.mark.parametrize("role", ["backend", "web"])
+def test_an_sshd_that_takes_passwords_stops_either_install(installed_backend, role):
+    (SSHD_CONFIG / "50-admin.conf").unlink()
+    web = ("web", "site-v1", "127.0.0.1", push_key())
+    installed_backend.install(
+        *(BACKEND if role == "backend" else web), refusal=PASSWORDS
+    )
 
 
 def test_the_web_install_leaves_sshds_config_as_it_was(installed_web):
@@ -369,6 +378,13 @@ def test_the_web_users_are_made_as_sysusers_conf_declares(installed_web):
     assert shell == "/bin/sh"
     expiry = run("getent", "shadow", "ccs-update").stdout.split(":")[7]
     assert expiry != "", "ccs-update's account has no expiry date, so it is not locked"
+
+
+def test_apt_shows_only_its_errors_and_asks_no_questions(installed_web, tmp_path):
+    script = '#!/bin/sh\necho progress\necho "asks $DEBIAN_FRONTEND" >&2\n'
+    path = stand_in(tmp_path, "apt-get", script)
+    said = installed_web.install("web", "site-v1", PATH=path)
+    assert "progress" not in said.stdout and "asks noninteractive" in said.stderr
 
 
 def test_the_web_folders_are_made_and_a_changed_mode_is_put_back(installed_web):

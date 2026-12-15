@@ -160,6 +160,8 @@ def check_backend_config(settings: dict[str, str]) -> None:
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
+    if not os.path.isdir(settings["CCS_BACK"]):
+        raise lib.Stop(f"no folder {settings['CCS_BACK']}: is this the backend?")
     # values.py and the monitor read these as temporary users
     found = "\n".join(unreadable(settings["CCS_BACK"]))
     if found:
@@ -182,7 +184,11 @@ def make_keyrings_readable() -> None:
 def install_packages(role: str) -> None:
     """Install the role's packages, but not the ones they only recommend."""
     options = ["-y", "-qq", "--no-upgrade", "--no-install-recommends"]
-    lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    packages = [*PACKAGES, *ROLE_PACKAGES[role]]
+    lib.run(
+        "apt-get", "install", *options, *packages, stdout=subprocess.DEVNULL, env=env
+    )
 
 
 def download_release(version: int, release: Path, old: Path | None, host: str) -> None:
@@ -326,7 +332,7 @@ def start_web(tag: str) -> None:
     else:
         print(
             "Put the certificate in /etc/ssl/ccs/ (fullchain.pem,"
-            " privkey.pem), then run this command again."
+            " privkey.pem), then run setup.sh again."
         )
 
 
@@ -466,8 +472,7 @@ def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
         check_tls_key()
     make_keyrings_readable()
     install_packages(role)
-    if role == "web":
-        check_keys_only()
+    check_keys_only()
     return settings
 
 
