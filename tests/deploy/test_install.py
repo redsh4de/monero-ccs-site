@@ -19,6 +19,7 @@ from installing import (
     PUSH_KEY,
     SYSTEMCTL_LOG,
     Machine,
+    host_key,
     make_certificate,
     push_key,
     values,
@@ -39,7 +40,7 @@ def test_install_names_every_package_of_the_render_image():
     assert [name for name in packages if name not in install] == []
 
 
-BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK)
+BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK, host_key())
 PUSHED = Path("/var/lib/ccs/in/values")
 SSHD_CONFIG = Path("/etc/ssh/sshd_config.d")
 UPGRADE_UNITS = ["ccs-upgrade.service", "ccs-upgrade.timer"]
@@ -121,24 +122,19 @@ def test_without_the_release_signers_keyring_nothing_is_installed(fresh):
 @pytest.mark.parametrize(
     "args",
     [
+        pytest.param(("backend", "v1", *BACKEND[2:]), id="a tag that is not site-vN"),
+        pytest.param(("both", *BACKEND[1:]), id="an unknown role"),
         pytest.param(
-            ("backend", "v1", "127.0.0.1", str(CCS_BACK)),
-            id="a tag that is not site-vN",
-        ),
-        pytest.param(
-            ("both", "site-v1", "127.0.0.1", str(CCS_BACK)), id="an unknown role"
-        ),
-        pytest.param(
-            ("backend", "site-v1", "127.0.0.1 x", str(CCS_BACK)),
+            ("backend", "site-v1", "127.0.0.1 x", *BACKEND[3:]),
             id="a web host with a second word",
         ),
         pytest.param(
-            ("backend", "site-v1", "127.0.0.1", "storage|x"),
+            (*BACKEND[:3], "storage|x", BACKEND[4]),
             id="a ccs-back folder that is not a plain path",
         ),
-        pytest.param(
-            ("backend", "site-v1", "127.0.0.1", str(CCS_BACK), "x"), id="an extra word"
-        ),
+        pytest.param(BACKEND[:4], id="no host key"),
+        pytest.param(("web", "site-v1"), id="a first web install without its key"),
+        pytest.param((*BACKEND, "x"), id="an extra word"),
     ],
 )
 def test_a_malformed_command_is_refused_with_the_usage(fresh, args):
@@ -163,7 +159,7 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
 )
 def test_the_public_name_as_web_host_is_refused(fresh, host, site):
     Path("/etc/ccs/config").write_text(f"SITE={site}\n")
-    args = ("backend", "site-v1", host, CCS_BACK)
+    args = ("backend", "site-v1", host, CCS_BACK, host_key())
     reason = "set WEB_HOST to the web server's own address, not the public name"
     fresh.install(*args, refusal=reason, first=True)
 
@@ -184,6 +180,7 @@ def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
 
 def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
     Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
+    Path("/etc/ccs/known_hosts").write_text(f"127.0.0.1 {host_key()}\n")
     reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
     fresh.install("backend", "site-v1", refusal=reason, first=True)
 
@@ -260,28 +257,17 @@ def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
     assert {path: ownership(path) for path in expected} == expected
 
 
-def test_the_web_servers_host_key_is_recorded_and_its_fingerprint_shown(
-    installed_backend, backend_install
-):
-    host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub")
-    recorded = Path("/etc/ccs/known_hosts").read_text().split()
-    assert recorded[1:3] == host_key.read_text().split()[:2]
-    fingerprint = run("ssh-keygen", "-lf", host_key).stdout.split()[1]
-    assert fingerprint in backend_install.stdout
+def test_a_new_web_host_and_its_key_replace_the_known_host(installed_backend):
+    installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK, host_key())
+    known_hosts = Path("/etc/ccs/known_hosts").read_text()
+    assert known_hosts == f"127.0.0.2 {host_key()}\n"
 
 
-def test_a_new_web_hosts_key_is_recorded(installed_backend):
-    installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK)
-    run("ssh-keygen", "-F", "127.0.0.2", "-f", "/etc/ccs/known_hosts")
-
-
-def test_a_failed_switch_to_a_new_web_host_keeps_the_known_host_keys(installed_backend):
-    known_hosts = Path("/etc/ccs/known_hosts")
-    kept = known_hosts.read_text() + "# checked by hand\n"
-    known_hosts.write_text(kept)
-    args = ("backend", "site-v1", "192.0.2.1", CCS_BACK)
-    installed_backend.install(*args, refusal="Back on release 1")
-    assert known_hosts.read_text() == kept
+def test_a_host_key_with_a_second_line_is_refused(installed_backend):
+    """Such a line could mark any key as a certificate authority for any host."""
+    key = f"{host_key()}\n@cert-authority * {host_key()}"
+    args = ("backend", "site-v1", "127.0.0.1", CCS_BACK, key)
+    installed_backend.install(*args, refusal="the host key must be one line")
 
 
 def test_the_backends_alert_goes_only_through_the_monitors_proxy(
@@ -317,17 +303,6 @@ def test_the_backend_units_are_installed_each_service_with_the_sandbox(
         installed[UNITS / f"{service}.service.d/sandbox.conf"] = deploy / "sandbox.conf"
     assert differing(installed) == []
     assert not (UNITS / "ccs-.service.d").exists()
-
-
-def test_the_backend_prints_the_files_still_to_place_and_the_web_servers_command(
-    installed_backend, backend_install
-):
-    lines = backend_install.stdout.splitlines()
-    assert [line for line in lines if line.startswith("Still to place")] == [
-        "Still to place by hand: /etc/ccs/addresses.txt",
-        "Still to place by hand: /etc/ccs/addresses.txt.asc",
-    ]
-    assert f"  install.py web site-v1 <backend IP address> '{push_key()}'" in lines
 
 
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
@@ -466,13 +441,13 @@ def test_the_push_key_works_only_from_the_backends_address(installed_web):
         pytest.param(
             "127.0.0.1",
             'ssh-ed25519 AAAA" evil',
-            "the push key must be the one line",
+            "the push key must be one line",
             id="a key with a quote",
         ),
         pytest.param(
             "127.0.0.1",
             "{key}\n{key}",
-            "the push key must be the one line",
+            "the push key must be one line",
             id="a key with a second line",
         ),
         pytest.param("1.2.3.4 x", "{key}", USAGE, id="an address with a space"),
@@ -568,6 +543,9 @@ def test_a_failed_upgrade_alerts_once_and_tries_again_unless_it_went_back(
     check(server)
     assert installed_web.installed() == str(LIB / "releases/1")
     assert server.alerts() == [FAILED] * 2
+    installed_web.install("web", "site-v1")
+    check(server, 24)
+    assert installed_web.installed() == str(LIB / "releases/2")
 
 
 def test_a_failed_upgrades_alert_is_posted_again_until_it_arrives(
@@ -709,15 +687,19 @@ def test_a_release_that_fails_to_render_is_refused_and_the_old_one_comes_back(
     assert differing(installed) == []
 
 
-def test_a_failed_backend_upgrade_brings_back_its_config(upgraded):
-    """The new web host's key cannot be read, after the config names it."""
+def test_a_failed_backend_upgrade_brings_back_its_config_and_known_host(
+    upgraded, tmp_path
+):
+    """The switch fails after it writes both, as it writes a drop-in; the undo works."""
     upgraded.publish(11)
-    config = Path("/etc/ccs/config").read_text()
-    Path("/etc/ccs/known_hosts").write_text("")
-    args = ("backend", "site-v11", "other.example", CCS_BACK)
-    upgraded.install(*args, refusal="Back on release 2")
+    files = [Path("/etc/ccs/config"), Path("/etc/ccs/known_hosts")]
+    kept = {path: path.read_text() for path in files}
+    install = '#!/bin/sh\ncase "$*" in *.path.d) rm "$0"; exit 1 ;; esac\n'
+    path = stand_in(tmp_path, "install", install + 'exec /usr/bin/install "$@"\n')
+    args = ("backend", "site-v11", "192.0.2.1", CCS_BACK, host_key())
+    upgraded.install(*args, refusal="Back on release 2", PATH=path)
     assert upgraded.installed() == str(LIB / "releases/2")
-    assert Path("/etc/ccs/config").read_text() == config
+    assert {path: path.read_text() for path in kept} == kept
 
 
 def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):

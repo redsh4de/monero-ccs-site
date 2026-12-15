@@ -38,8 +38,13 @@ def values() -> str:
 
 
 def push_key() -> str:
-    """Return the backend's public push key, as install.py backend prints it."""
+    """Return the backend's public push key, as setup.sh gives it to install.py web."""
     return Path(f"{PUSH_KEY}.pub").read_text().strip()
+
+
+def host_key() -> str:
+    """Return this machine's SSH host key, as setup.sh gives it to install.py."""
+    return Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
 
 
 def proposal(

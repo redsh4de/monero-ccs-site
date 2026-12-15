@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Install one machine from a signed release, or upgrade it to a newer one.
 
-  install.py backend site-vN [<web server address> <ccs-back folder>]
+  install.py backend site-vN [<web server address> <ccs-back folder> '<its host key>']
   install.py web site-vN [<backend IP address> '<push key>']
 
 Exit: 0 installed, 1 refused or failed, 2 usage, 3 the switch failed; the log says how
@@ -61,6 +61,7 @@ PUSH_COMMAND = (
     r" && mv \"$f\" /var/lib/ccs/in/values"
 )
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
+ARGS = {"backend": 3, "web": 2}
 
 
 def usage() -> NoReturn:
@@ -153,7 +154,7 @@ def check_backend_config(settings: dict[str, str]) -> None:
             print(f"{name} is missing or malformed: {value!r}", file=sys.stderr)
             usage()
 
-    # the public name can point at the old site, and ssh would trust its key
+    # the public name can point at the old site
     public = settings.get("SITE", lib.SITE).split("://", 1)[-1].split("/", 1)[0]
     if settings["WEB_HOST"].lower().rstrip(".") == public.lower().rstrip("."):
         raise lib.Stop(
@@ -165,13 +166,10 @@ def check_backend_config(settings: dict[str, str]) -> None:
         raise lib.Stop(f"make ccs-back's files readable by all users: {found}")
 
 
-def check_push_key_args(backend_ip: str, push_key: str) -> None:
-    """Check the two values of the push key's line."""
-    # sshd matches from= to a host name only with UseDNS on
-    if not re.fullmatch(r"[0-9A-Fa-f.:]+", backend_ip):
-        usage()
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", push_key):
-        raise lib.Stop("the push key must be the one line install.py backend printed")
+def check_key(key: str, name: str) -> None:
+    """Stop unless the key is one line of an ed25519 public key file."""
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
+        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
 
 
 def make_keyrings_readable() -> None:
@@ -183,7 +181,7 @@ def make_keyrings_readable() -> None:
 
 def install_packages(role: str) -> None:
     """Install the role's packages, but not the ones they only recommend."""
-    options = ["-y", "--no-upgrade", "--no-install-recommends"]
+    options = ["-y", "-qq", "--no-upgrade", "--no-install-recommends"]
     lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
 
 
@@ -282,24 +280,10 @@ def start_backend(settings: dict[str, str]) -> None:
     heartbeat_url.touch()
     push_key.chmod(0o600)
     heartbeat_url.chmod(0o600)
-    web_host = settings["WEB_HOST"]
-    found = ["ssh-keygen", "-F", web_host, "-f", KNOWN_HOSTS]
-    if not lib.succeeds(*found, capture_output=True):
-        with open(KNOWN_HOSTS, "w") as file:
-            lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
-        if not lib.has_data(KNOWN_HOSTS):
-            raise lib.Stop(f"can't read {web_host}'s host key")
-
     write_backend_units(settings["CCS_BACK"])
     lib.run("systemctl", "daemon-reload")
     units = ["tor", "ccs-values.path", "ccs-monitor.timer", "ccs-upgrade.timer"]
-    lib.run("systemctl", "enable", "--now", *units)
-
-    print(
-        "The web server's host key; check it matches"
-        " ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there:"
-    )
-    lib.run("ssh-keygen", "-lf", KNOWN_HOSTS)
+    lib.run("systemctl", "enable", "--now", "--quiet", *units)
 
 
 def write_push_key(backend_ip: str, push_key: str) -> None:
@@ -332,7 +316,7 @@ def start_web(tag: str) -> None:
     """Start the units, and stop unless the new release renders."""
     lib.run("systemctl", "daemon-reload")
     timers = ["ccs-fetch.path", "ccs-fetch.timer", "ccs-upgrade.timer"]
-    lib.run("systemctl", "enable", "--now", *timers)
+    lib.run("systemctl", "enable", "--now", "--quiet", *timers)
     if not renders():
         raise lib.Stop(f"{tag} failed to render, or nginx refused its site")
     if CERT.exists():
@@ -383,9 +367,11 @@ class Install:
 def switch(install: Install) -> None:
     """Place the new release, write the settings given, and start the role."""
     place(install.role, install.new, install.old)
-    if any(install.given):
+    if install.given:
         if install.role == "backend":
+            web_host, _, host_key = install.given
             write_backend_config(install.settings)
+            lib.write(KNOWN_HOSTS, f"{web_host} {host_key}")
         else:
             write_push_key(*install.given)
     start_role(install.role, install.new, install.settings)
@@ -443,26 +429,13 @@ def announce(role: str, tag: str) -> None:
         )
 
 
-def print_next_steps(role: str, tag: str) -> None:
-    """Name the files still to place, and on the backend the web server's command."""
-    for path in ADDRESS_FILES:
-        if not path.exists():
-            print(f"Still to place by hand: {path}")
-    if role == "backend":
-        push_key = (lib.ETC / "push_key.pub").read_text().rstrip("\n")
-        print("On the web server, run:")
-        print(f"  install.py web {tag} <backend IP address> '{push_key}'")
-
-
 def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
-        # so a release that the machine goes back from waits its full time again
-        lib.remove(lib.UPGRADE_DIR)
-    tag = folder_tag(install.new)
-    announce(install.role, tag)
-    print_next_steps(install.role, tag)
+    # the next release waits its full time again, even one that went back
+    lib.remove(lib.UPGRADE_DIR)
+    announce(install.role, folder_tag(install.new))
 
 
 def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
@@ -475,13 +448,21 @@ def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
             f"put the release signers' keyring in {lib.RELEASE_SIGNERS} first"
         )
     settings = load_config()
+    kept = KNOWN_HOSTS if role == "backend" else AUTHORIZED_KEYS
+    if not args and not kept.exists():
+        usage()
     if role == "backend":
-        if any(args):
-            settings.update(WEB_HOST=args[0], CCS_BACK=args[1])
+        if args:
+            settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
+            check_key(host_key, "host key")
         check_backend_config(settings)
     else:
-        if any(args) or not AUTHORIZED_KEYS.exists():
-            check_push_key_args(*args)
+        if args:
+            address, push_key = args
+            # sshd matches from= to a host name only with UseDNS on
+            if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
+                usage()
+            check_key(push_key, "push key")
         check_tls_key()
     make_keyrings_readable()
     install_packages(role)
@@ -569,9 +550,9 @@ def main() -> None:
     # raise would kill a running apt-get
     for number in STOPS:
         signal.signal(number, signal.SIG_DFL)
-    role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
+    role, tag, *args = sys.argv[1:] if len(sys.argv) > 2 else ["", ""]
     version = version_of(tag)
-    if role not in ["backend", "web"] or version is None or len(sys.argv) > 5:
+    if role not in ARGS or version is None or len(args) not in (0, ARGS[role]):
         usage()
     lock = open(LOCK, "w")
     try:

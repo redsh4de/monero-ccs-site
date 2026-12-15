@@ -101,15 +101,15 @@ decoder.
 
 The folders in `deploy/` follow the machine that runs their files:
 
-| Folder           | Holds                                                                         | Runs on                                 |
-| :--------------- | :---------------------------------------------------------------------------- | :-------------------------------------- |
-| `deploy/` itself | `install.py`, the settings, the README and the shared scripts                 | Both servers                            |
-| `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                          |
-| `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                             |
-| `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                   |
-| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                            |
-| `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines  |
-| `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them |
+| Folder           | Holds                                                                         | Runs on                                   |
+| :--------------- | :---------------------------------------------------------------------------- | :---------------------------------------- |
+| `deploy/` itself | `install.py`, `setup.sh`, the settings, the README and the shared scripts     | Both servers; `setup.sh` on your computer |
+| `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                            |
+| `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                               |
+| `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                     |
+| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                              |
+| `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines    |
+| `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them   |
 
 Each script that imports the deploy's modules loads them through `modules.py`, from their
 own source, so a planted folder or a cached `.pyc` never runs. `modules.py` loads
