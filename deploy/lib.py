@@ -43,6 +43,7 @@ ADDRESS_SIGNERS = ETC / "address-signers.gpg"
 ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
+UPGRADE_DIR = Path("/var/lib/ccs-upgrade")
 # mktemp's template for a push in flight, in IN_DIR
 PUSH_TEMPLATE = "values.XXXXXX"
 # TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
@@ -58,6 +59,7 @@ class Stop(Exception):
 
 # what a failed step raises
 FAILED = (OSError, subprocess.SubprocessError, Stop, Reject)
+WENT_BACK = 3
 
 
 def log(message: str) -> None:

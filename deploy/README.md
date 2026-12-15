@@ -147,15 +147,26 @@ shows at the next install.
 
 ## Upgrade
 
-Install each release on both machines, the web server first: a site older than the
-backend raises `old-release`. On each machine, run:
+Each machine installs the next release by itself. Every hour, `ccs-upgrade.timer`
+fetches the next release's `SHA256SUMS` as `nobody`, the backend through Tor. Once 24
+checks on the web server find the same file, or 48 on the backend, `install.py` installs
+it. A failed check counts for nothing, and a changed file starts the count again. So the
+web server goes first, unless its checks fail for a day. A site older than the backend
+raises `old-release`.
+
+A failed upgrade posts `ccs upgrade: site-vN failed to install` once, and tries again
+each hour. Once its switch has failed and gone back, it stops trying those files, and
+looks for no later release. Read `journalctl -u ccs-upgrade`, then install the release
+by hand:
 
 ```sh
 /usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
 ```
 
-To go back, use the opposite order: the backend first. The previous release stays on
+To keep a machine on its release, create `/etc/ccs/hold`. To go back, create it on both
+machines, then use the opposite order: the backend first. The previous release stays on
 disk, so going back one release needs no download. Run the same command with its name.
+Delete `/etc/ccs/hold` once you have installed a fixed release.
 
 After a power loss or a `kill -9` during an install, install either release again.
 

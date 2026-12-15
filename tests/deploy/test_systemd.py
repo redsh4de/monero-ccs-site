@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(not BOOTED, reason=REASON)
 
 ORIGIN = Path("/srv/origin.git")
 PATHS_AND_TIMERS = """ccs-values.path ccs-monitor.timer ccs-fetch.path
-    ccs-fetch.timer""".split()
+    ccs-fetch.timer ccs-upgrade.timer""".split()
 PIPELINE = """ccs-values.service ccs-push.service ccs-fetch.service
     ccs-update.service""".split()
 FUNDING = "proposals/example-funding.html"
@@ -136,6 +136,11 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
     assert states == dict.fromkeys(PATHS_AND_TIMERS, "active\n"), journal(
         *PATHS_AND_TIMERS
     )
+
+
+def test_the_upgrade_unit_looks_for_the_next_release_as_its_role(installed, host):
+    start("ccs-upgrade.service")
+    assert host.calls("/download/site-v2/SHA256SUMS") == 1
 
 
 @pytest.fixture(scope="module")

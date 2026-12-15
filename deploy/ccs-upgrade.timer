@@ -1,0 +1,9 @@
+[Unit]
+Description=Look for the next CCS release every hour, counted from boot
+
+[Timer]
+OnBootSec=1h
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

@@ -8,8 +8,9 @@ import pytest
 
 from harness import DEPLOY, run
 
-UNITS = sorted(DEPLOY.glob("*/ccs-*"))
-SERVICES = [unit.name for unit in UNITS if unit.suffix == ".service"]
+SANDBOXED = sorted(DEPLOY.glob("*/ccs-*"))
+UNITS = SANDBOXED + sorted(DEPLOY.glob("ccs-*"))
+SERVICES = [unit.name for unit in SANDBOXED if unit.suffix == ".service"]
 SYSTEM = Path("/etc/systemd/system")
 
 
@@ -23,10 +24,10 @@ def installed():
     shutil.copy(DEPLOY / "config.example", "/etc/ccs/config")
     for unit in UNITS:
         shutil.copy(unit, SYSTEM)
-        if unit.suffix == ".service":
-            dropins = SYSTEM / f"{unit.name}.d"
-            dropins.mkdir()
-            shutil.copy(DEPLOY / "sandbox.conf", dropins)
+    for service in SERVICES:
+        dropins = SYSTEM / f"{service}.d"
+        dropins.mkdir()
+        shutil.copy(DEPLOY / "sandbox.conf", dropins)
     return SYSTEM
 
 
@@ -35,6 +36,11 @@ def security(installed, service):
     command = ["systemd-analyze", "security", "--offline=yes", "--json=short", service]
     report = json.loads(run(*command, cwd=installed).stdout)
     return {entry["name"].removesuffix("="): entry for entry in report}
+
+
+def test_the_upgrade_timer_counts_from_boot_so_no_clock_can_shorten_the_wait():
+    timer = (DEPLOY / "ccs-upgrade.timer").read_text()
+    assert "OnCalendar" not in timer and "OnUnitActiveSec=1h" in timer
 
 
 def test_the_units_load_cleanly(installed):

@@ -12,14 +12,14 @@
 each input once, with a size cap, decides on those bytes, and refuses anything
 unexpected.
 
-| Input                                    | From                              | Arrives by                       | Checked by                                 | Lands in                                 |
-| ---------------------------------------- | --------------------------------- | -------------------------------- | ------------------------------------------ | ---------------------------------------- |
-| Values                                   | ccs-back, on the backend          | `values.py`, then the SSH push   | `guards/values.py`                         | `/var/lib/ccs/state/values`              |
-| The address list                         | The address signer                | By hand, into `/etc/ccs/`        | `guards/values.py`                         | `values` and `addresses`                 |
-| Proposal texts and their merge history   | GitLab: `ccs-proposals`           | `fetch.py`, with `git fetch`     | TLS; the render escapes the text           | `/var/lib/ccs/fetch/trees/`              |
-| Open merge requests                      | GitLab's merge request API        | `fetch.py`, with `mrs.py`        | TLS; the render escapes the text           | `/var/lib/ccs/fetch/mr-*/`               |
-| A release: templates, render and scripts | GitHub, signed by two maintainers | `install.py`, run by an operator | `guards/release.py`                        | `/usr/local/lib/ccs/releases/`           |
-| The live site's `status.json`            | The web server                    | The monitor, over Tor            | `guards/snapshot.py`                       | The monitor's run folder                 |
+| Input                                    | From                              | Arrives by                                       | Checked by                       | Lands in                       |
+| ---------------------------------------- | --------------------------------- | ------------------------------------------------ | -------------------------------- | ------------------------------ |
+| Values                                   | ccs-back, on the backend          | `values.py`, then the SSH push                   | `guards/values.py`               | `/var/lib/ccs/state/values`    |
+| The address list                         | The address signer                | By hand, into `/etc/ccs/`                        | `guards/values.py`               | `values` and `addresses`       |
+| Proposal texts and their merge history   | GitLab: `ccs-proposals`           | `fetch.py`, with `git fetch`                     | TLS; the render escapes the text | `/var/lib/ccs/fetch/trees/`    |
+| Open merge requests                      | GitLab's merge request API        | `fetch.py`, with `mrs.py`                        | TLS; the render escapes the text | `/var/lib/ccs/fetch/mr-*/`     |
+| A release: templates, render and scripts | GitHub, signed by two maintainers | `install.py`, run by an operator or `upgrade.py` | `guards/release.py`              | `/usr/local/lib/ccs/releases/` |
+| The live site's `status.json`            | The web server                    | The monitor, over Tor                            | `guards/snapshot.py`             | The monitor's run folder       |
 
 The push key can only replace `/var/lib/ccs/in/values`, and only from the backend's
 address.
@@ -46,7 +46,7 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | One signer's key or machine                           | Ship a release                                             | Refused: a release needs two distinct signers                                                                                                                                                                                          | `guards/release.py`                              |
 | Anyone adding an attestation                          | Count as a release signer                                  | Not possible: only the keys in `release-signers.gpg` count, and any other is skipped                                                                                                                                                   | `guards/release.py`                              |
 | A revoked or expired signer key                       | Count as a signer                                          | Refused: only a good signature counts                                                                                                                                                                                                  | `guards/release.py`, `guards/values.py`          |
-| The release host or its account                       | Swap files                                                 | Refused: the hash is in the signed file                                                                                                                                                                                                | `guards/release.py`                              |
+| The release host, its account or the network          | Swap files, or rush an upgrade                             | Refused: the hash is in the signed file. `upgrade.py` installs only once 24 hourly checks find the same `SHA256SUMS`, 48 on the backend, and `install.py` then refuses any other. Delaying an upgrade is possible                                                               | `guards/release.py`, `upgrade.py`                |
 | The repository, through a stolen token or a bad merge | Change the scripts that build and show a release           | A new script runs only after both signers read it: release N-1's scripts build release N | The signers, `release.py`                        |
 | An old release or list                                | Roll back                                                  | Refused: the version must rise, and lists arrive only by hand. The monitor alerts on a site release older than the backend's, unless they differ only in backend or signer scripts                                                     | `install.py`, `guards/release.py`, `old-release` |
 | A dependency, in both signers' builds                 | Plant something in templates, CSS, fonts or images         | Text shows in the diff both signers read. No code of the tag or of a dependency runs online, and each package comes from the registry by name and version. Templates run in Jinja's sandbox. `guards/build.py` and `guards/site.py` refuse what a release may not hold. Not detected: an address or a host pieced together from parts, such as by CSS or a list's numbers, or an address in look-alike letters. Nor CSS that covers an address, or a link to an unlisted host inside a proposal's text box | `release.py`, `guards/build.py`, `guards/site.py`, the render |
@@ -66,9 +66,10 @@ only the render, which escapes everything it shows, or the fetch schedule.
 with Tor Browser's user agent and `Accept` headers. But curl's TLS and its other
 headers still differ from a browser's.
 
-The alert URL reaches only the two units that send alerts, as a systemd credential, and
-`install.py`, which posts each install. The web server's render never sees it, but the
-monitor renders in its own unit, so a flaw in the render there could read it.
+The alert URL reaches only the two units that send alerts, as a systemd credential. The
+root scripts read it too, to post each install and each failed upgrade. The web
+server's render never sees it, but the monitor renders in its own unit, so a flaw in
+the render there could read it.
 
 The monitor renders the merge requests that the web server sends. `guards/snapshot.py`
 first limits them to what GitLab itself could send, so a web server can feed the monitor

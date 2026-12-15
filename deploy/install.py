@@ -4,7 +4,7 @@
   install.py backend site-vN [<web server address> <ccs-back folder>]
   install.py web site-vN [<backend IP address> '<push key>']
 
-Exit: 0 installed, 1 refused or failed, 2 usage.
+Exit: 0 installed, 1 refused or failed, 2 usage, 3 the switch failed and went back.
 """
 
 import contextlib
@@ -189,7 +189,8 @@ def install_packages(role: str) -> None:
 def download_release(version: int, release: Path, old: Path | None, host: str) -> None:
     """Download the release from host, verify it, then rename it into place.
 
-    A release older than the one installed is refused.
+    A release older than the one installed is refused, and so is one whose SHA256SUMS
+    isn't the file that upgrade.py waited for.
     """
     if old and version < int(old.name):
         raise lib.Stop(f"{tag_for(version)} is older than the installed release")
@@ -205,6 +206,9 @@ def download_release(version: int, release: Path, old: Path | None, host: str) -
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
         ):
             raise lib.Stop(f"{tag_for(version)} doesn't verify")
+        waited = os.environ.get("SUMS_SHA256")
+        if waited and waited != lib.sha256((download / "SHA256SUMS").read_bytes()):
+            raise lib.Stop(f"{tag_for(version)} isn't the one upgrade.py waited for")
         lib.rename_synced(tree, release)
     finally:
         lib.remove(download)
@@ -237,7 +241,12 @@ def install_files(release: Path, role: str, other: Path | None) -> None:
             lib.run("systemctl", "disable", "--now", "--", unit.name)
             lib.remove(UNITS / unit.name)
             lib.remove(UNITS / f"{unit.name}.d")
-    lib.run("install", "-m", "0644", *unit_files(source), UNITS)
+    units = unit_files(source) + unit_files(release / "deploy")
+    lib.run("install", "-m", "0644", *units, UNITS)
+    lib.run("install", "-d", UNITS / "ccs-upgrade.service.d")
+    lib.write(
+        UNITS / "ccs-upgrade.service.d/role.conf", f"[Service]\nEnvironment=ROLE={role}"
+    )
     for service in sorted(source.glob("*.service")):
         sandbox = UNITS / f"{service.name}.d/sandbox.conf"
         lib.run("install", "-D", "-m", "0644", release / "deploy/sandbox.conf", sandbox)
@@ -282,9 +291,8 @@ def start_backend(settings: dict[str, str]) -> None:
 
     write_backend_units(settings["CCS_BACK"])
     lib.run("systemctl", "daemon-reload")
-    lib.run(
-        "systemctl", "enable", "--now", "tor", "ccs-values.path", "ccs-monitor.timer"
-    )
+    units = ["tor", "ccs-values.path", "ccs-monitor.timer", "ccs-upgrade.timer"]
+    lib.run("systemctl", "enable", "--now", *units)
 
     print(
         "The web server's host key; check it matches"
@@ -322,7 +330,8 @@ def renders() -> bool:
 def start_web(tag: str) -> None:
     """Start the units, and stop unless the new release renders."""
     lib.run("systemctl", "daemon-reload")
-    lib.run("systemctl", "enable", "--now", "ccs-fetch.path", "ccs-fetch.timer")
+    timers = ["ccs-fetch.path", "ccs-fetch.timer", "ccs-upgrade.timer"]
+    lib.run("systemctl", "enable", "--now", *timers)
     if not renders():
         raise lib.Stop(f"{tag} failed to render, or nginx refused its site")
     if CERT.exists():
@@ -448,6 +457,8 @@ def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
+        # so a release that the machine goes back from waits its full time again
+        lib.remove(lib.UPGRADE_DIR)
     tag = folder_tag(install.new)
     announce(install.role, tag)
     print_next_steps(install.role, tag)
@@ -539,7 +550,7 @@ def switch_over(install: Install) -> None:
             go_back(install, saved)
         finally:
             show_log(stderr)
-        sys.exit(1)
+        sys.exit(lib.WENT_BACK)
     try:
         lib.remove(saved)
         finish(install)
