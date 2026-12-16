@@ -86,6 +86,23 @@ def test_a_link_that_leaves_the_site_is_refused(tmp_path, page):
 
 
 @pytest.mark.parametrize(
+    "src, passes",
+    [
+        ("https://getmonero.org/i.png", True),
+        ("https://example.com/i.png", False),
+        ("https://getmonero.org/i.svg", False),
+    ],
+)
+def test_a_proposal_body_shows_images_only_from_listed_hosts(tmp_path, src, passes):
+    body = f'<p><img src="{src}" alt="x" loading="lazy"></p>'
+    if passes:
+        check_site(*site(tmp_path, "BODY", body))
+    else:
+        with pytest.raises(Reject, match="image"):
+            check_site(*site(tmp_path, "BODY", body))
+
+
+@pytest.mark.parametrize(
     "page",
     [
         "<!--><a href=x>",

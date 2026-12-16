@@ -138,7 +138,8 @@ N-1: the lockfile, against tag N-1 in your clone, and `deploy/` line by line, th
 `dist/` word by word. Release 1 compares with nothing, so it shows each of them whole.
 
 When the site really links to a new host, add it to `deploy/site-hosts`, where the
-change shows in the review.
+change shows in the review. Proposals then show images from it too, so also add it to
+`img-src` in `deploy/web/nginx.conf`.
 
 **A font or image shows only as `Bin`, and either can show a wrong address.** Each one
 is a file of the tag, so it changes only when that file did. Look at each one that

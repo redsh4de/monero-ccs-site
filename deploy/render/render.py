@@ -25,8 +25,8 @@ import jinja2.sandbox
 from jinja2 import nodes
 from markupsafe import Markup
 
-# python3 -I leaves this folder off the import path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+# python3 -I leaves these folders off the import path
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).parents[1])]
 import bodies  # noqa: E402
 import content  # noqa: E402
 import inputs  # noqa: E402

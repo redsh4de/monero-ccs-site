@@ -38,9 +38,10 @@ def inputs(tmp_path):
 
 def test_a_body_that_fails_to_render_stops_the_render(tmp_path):
     """A limit the child cannot set must not show every body as too long."""
-    script = shutil.copytree(
-        DEPLOY / "render", tmp_path / "render", ignore=shutil.ignore_patterns("*.pyc")
+    deploy = shutil.copytree(
+        DEPLOY, tmp_path / "deploy", ignore=shutil.ignore_patterns("*.pyc")
     )
+    script = deploy / "render"
     bodies = script / "bodies.py"
     bodies.write_text(
         replaced(bodies.read_text(), "BODY_MEMORY = 300_000_000", "BODY_MEMORY = 2**64")
