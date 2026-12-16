@@ -113,8 +113,9 @@ goes out once two release signers have attested the same bytes.
    ```
 
 7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account. Every install checks the
-   signatures, so that account needs no trust. The web server installs it after a day,
+   attested. Publish it from your development account, and tell the operators to
+   install it. Every install checks the signatures, so that account needs no trust.
+   Where the operators chose automatic upgrades, the web server installs it after a day,
    and the backend after two, as [Upgrade](../README.md#upgrade) explains. To stop it,
    delete the GitHub release within a day. Then tell the operators to install the next
    one by hand, or to go back first on machines that installed it:

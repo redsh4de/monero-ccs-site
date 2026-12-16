@@ -69,6 +69,9 @@ ccs_back=$answer
 ask "Install Debian's security fixes every day? (y/n) [n]" yn 'y or n' n
 security=
 [ "$answer" != y ] || security=unattended-upgrades
+ask "Install new site releases by themselves? (y/n) [n]" yn 'y or n' n
+hold="touch /etc/ccs/hold"
+[ "$answer" != y ] || hold="rm -f /etc/ccs/hold"
 
 echo "Checking both machines..."
 check "web server" "$web"
@@ -86,7 +89,7 @@ for host in "$web" "$backend"; do
       dpkg-query -Wf '\${db:Status-Status} \${Provides}\n' |
         grep -q '^installed .*time-daemon' || echo systemd-timesyncd) >/dev/null"
   tar -cf - "$@" | ssh "root@$host" install -d /etc/ccs '&&' \
-    tar -xf - --no-same-owner --skip-old-files -C /etc/ccs
+    tar -xf - --no-same-owner --skip-old-files -C /etc/ccs '&&' "$hold"
   tar -cf - -C "$release" . |
     ssh "root@$host" install -d "$tag" '&&' tar -xf - --no-same-owner -C "$tag"
 done

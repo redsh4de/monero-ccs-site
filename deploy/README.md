@@ -73,9 +73,10 @@ The address signer gives you `address-signers.gpg`, `addresses.txt` and
    site-vN/deploy/setup.sh
    ```
 
-   It asks for the web server's address, the backend's IP address, ccs-back's storage
-   folder, and whether Debian installs its security fixes each day. It shows the release
-   each machine runs, and goes on once you type `yes`.
+   It asks for the web server's address, the backend's IP address and ccs-back's storage
+   folder. Then it asks whether Debian installs its security fixes each day, and whether
+   each machine installs new releases by itself, as in [Upgrade](#upgrade). Both default
+   to no. It shows the release each machine runs, and goes on once you type `yes`.
    It copies the release and the four files to both machines. It never replaces a file
    that is already in `/etc/ccs/`: for that, see
    [Keys and certificates](#keys-and-certificates). It installs `systemd-timesyncd`
@@ -126,29 +127,33 @@ shows at the next install.
 
 ## Upgrade
 
-Each machine installs the next release by itself. Every hour, `ccs-upgrade.timer`
-fetches the next release's `SHA256SUMS` as `nobody`, the backend through Tor. Once 24
-checks on the web server find the same file, or 48 on the backend, `install.py` installs
-it. A failed check counts for nothing, and a changed file starts the count again. So the
-web server goes first, unless its checks fail for a day. A site older than the backend
-raises `old-release`.
+To upgrade, run `setup.sh` with the new release, as in [Install](#install). It upgrades
+the web server first, as a site older than the backend raises `old-release`. Nothing
+tells you of a new release but its signers.
 
-A failed upgrade posts `ccs upgrade: site-vN failed to install` once, and tries again
-each hour. Once its switch has failed and gone back, it stops trying those files, and
-looks for no later release. Read `journalctl -u ccs-upgrade`, then run `setup.sh` with a
-fixed release, as in [Install](#install). It upgrades the web server first, as the
-timer does.
+Or answer `y` to `setup.sh`'s upgrade question, and each machine installs the next
+release by itself. Every hour, `ccs-upgrade.timer` fetches the next release's
+`SHA256SUMS` as `nobody`, the backend through Tor. Once 24 checks on the web server find
+the same file, or 48 on the backend, `install.py` installs it. A failed check counts for
+nothing, and a changed file starts the count again. So the web server goes first, unless
+its checks fail for a day.
 
-To keep a machine on its release, create `/etc/ccs/hold`. To go back, create it on both
-machines, then use the opposite order: the backend first. The previous release stays on
-disk, so going back one release needs no download. On each machine, run this with its
-name:
+A failed automatic upgrade posts `ccs upgrade: site-vN failed to install` once, and
+tries again each hour. Once its switch has failed and gone back, it stops trying those
+files, and looks for no later release. Read `journalctl -u ccs-upgrade`, then run
+`setup.sh` with a fixed release.
+
+`/etc/ccs/hold` keeps a machine on its release. `setup.sh` asks at each run: `n`, the
+default, creates the file on both machines, and `y` deletes it. To go back, create it on
+both machines, then use the opposite order: the backend first. The previous release
+stays on disk, so going back one release needs no download. On each machine, run this
+with its name:
 
 ```sh
 /usr/local/lib/ccs/current/deploy/install.py backend site-vN   # then web
 ```
 
-Delete `/etc/ccs/hold` once you have installed a fixed release.
+For automatic upgrades, delete `/etc/ccs/hold` once you have installed a fixed release.
 
 After a power loss or a `kill -9` during an install, install either release again.
 
