@@ -74,17 +74,18 @@ in [The address list](docs/RELEASING.md#the-address-list).
    site-vN/deploy/setup.sh
    ```
 
-   It asks for the web server's address, the backend's IP address, ccs-back's storage
-   folder, and whether Debian installs its security fixes each day. It shows the release
-   each machine runs, and goes on once you type `yes`.
-   It copies the release and the four files to both machines. It never replaces a file
-   that is already in `/etc/ccs/`: for that, see
-   [Keys and certificates](#keys-and-certificates). It installs `systemd-timesyncd`
-   where no time service is installed, as the web server refuses values stamped over 5
-   minutes ahead. It gives the backend the web server's host key, as your own SSH reads
-   it. Then it installs both machines. When it stops, it names the section of this file
-   that fixes the problem. Each step is safe to repeat, so run it again once you have
-   fixed it.
+   Nothing changes until you type `yes`. `setup.sh` never replaces one of the four files
+   that a machine already has: for that, see
+   [Keys and certificates](#keys-and-certificates). A machine with no time service also
+   gets `systemd-timesyncd`.
+
+   Two questions default to `n`:
+
+   - Debian's security fixes: `y` installs them every day. Once they are on, `n` does
+     not stop them: run `apt-get purge unattended-upgrades` on the machine.
+   - New site releases: see [Upgrade](#upgrade).
+
+   If `setup.sh` stops, fix what it names and run it again.
 
 3. Put the alert channel's URL in the web server's `/etc/ccs/alert_url`. Use one channel
    for both machines: a fault on one often alerts on the other.
@@ -127,29 +128,30 @@ shows at the next install.
 
 ## Upgrade
 
-Each machine installs the next release by itself. Every hour, `ccs-upgrade.timer`
-fetches the next release's `SHA256SUMS` as `nobody`, the backend through Tor. Once 24
-checks on the web server find the same file, or 48 on the backend, `install.py` installs
-it. A failed check counts for nothing, and a changed file starts the count again. So the
-web server goes first, unless its checks fail for a day. A site older than the backend
-raises `old-release`.
+To upgrade, run `setup.sh` with the new release, as in [Install](#install). Only the
+signers tell you of a new release.
 
-A failed upgrade posts `ccs upgrade: site-vN failed to install` once, and tries again
-each hour. Once its switch has failed and gone back, it stops trying those files, and
-looks for no later release. Read `journalctl -u ccs-upgrade`, then run `setup.sh` with a
-fixed release, as in [Install](#install). It upgrades the web server first, as the
-timer does.
+To let the machines upgrade themselves, answer `y` when `setup.sh` asks about new site
+releases. Each machine looks for the next release every hour, and installs it once 24
+checks have found the same files. The backend starts to count once its monitor has seen
+the release on the site, so the web server always goes first.
 
-To keep a machine on its release, create `/etc/ccs/hold`. To go back, create it on both
-machines, then use the opposite order: the backend first. The previous release stays on
-disk, so going back one release needs no download. On each machine, run this with its
-name:
+When an automatic upgrade fails, the machine posts
+`ccs upgrade: site-vN failed to install`, and tries again every hour. When the switch
+itself fails, it goes back to its old release and waits for you. Read
+`journalctl -u ccs-upgrade`, then run `setup.sh` with a fixed release.
 
-```sh
-/usr/local/lib/ccs/current/deploy/install.py backend site-vN   # then web
-```
+To go back to the release before, which stays on disk:
 
-Delete `/etc/ccs/hold` once you have installed a fixed release.
+1. Run `touch /etc/ccs/hold` on both machines, so neither upgrades itself again.
+   `setup.sh` also creates this file when you answer `n`, and deletes it when you answer
+   `y`.
+2. Run this on the backend first, as the monitor alerts on a site older than the
+   backend's release. Then run it on the web server, with `web`:
+
+   ```sh
+   /usr/local/lib/ccs/current/deploy/install.py backend site-vN
+   ```
 
 After a power loss or a `kill -9` during an install, install either release again.
 

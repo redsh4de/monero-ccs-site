@@ -113,16 +113,25 @@ goes out once two release signers have attested the same bytes.
    ```
 
 7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account. Every install checks the
-   signatures, so that account needs no trust. The web server installs it after a day,
-   and the backend after two, as [Upgrade](../README.md#upgrade) explains. To stop it,
-   delete the GitHub release within a day. Then tell the operators to install the next
-   one by hand, or to go back first on machines that installed it:
+   attested. Publish it from your development account, and tell the operators. Every
+   install checks the signatures, so that account needs no trust:
 
    ```sh
    cd release-site-vN
    gh release create site-vN ccs-site-vN.tar SHA256SUMS SHA256SUMS.asc --notes ""
    ```
+
+   Machines with automatic upgrades on install it by themselves: the web server after
+   about a day, and the backend about a day later.
+
+   To stop a release, delete it on GitHub within 22 hours, but keep its three files, as
+   the next build compares with them. Put them in `<folder>/download/site-vN/`, and
+   build with `RELEASES=file://<folder>`. Then ask the operators to run `setup.sh` with
+   the next release. A machine that installed the bad one goes back first, as in
+   [Upgrade](../README.md#upgrade).
+
+   When the render needs a new package, ask the operators to run `setup.sh` the same
+   day. The monitor alerts until both machines have it.
 
 **The second signer builds once the first signer's attestation is on `main`.** Until
 then, `release.py` cannot see it, and says the release needs two attestations.
