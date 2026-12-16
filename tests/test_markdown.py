@@ -4,6 +4,7 @@ import re
 import resource
 import unicodedata
 import urllib.parse
+from pathlib import Path
 from html.parser import HTMLParser
 
 import pytest
@@ -11,6 +12,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 import bodies
+from safety import shows_image
 from signing import GENERAL_FUND as ADDRESS
 
 # fmt: off
@@ -21,11 +23,13 @@ ALLOWED_TAGS = {
     "ul", "ol", "li",
     "table", "thead", "tbody", "tr", "th", "td",
     "section", "sup",  # footnotes
-    "details", "summary",
+    "details", "summary", "img",
 }
 # fmt: on
-ALLOWED_ATTRIBUTES = {"href", "class", "id"}
+ALLOWED_ATTRIBUTES = {"href", "class", "id", "src", "alt", "loading"}
 SAFE_SCHEMES = {"", "http", "https", "mailto"}
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+SHOWN = f"https://repo.getmonero.org/o/r/-/raw/{COMMIT}/i.png"
 
 KNOWN_ATTACKS = {
     "script tag": "<script>alert(1)</script>",
@@ -36,6 +40,7 @@ KNOWN_ATTACKS = {
     "javascript link as an entity": "[x](&#106;avascript:alert(1))",
     "data link": "[x](data:text/html,x)",
     "remote image": "![x](https://example.com/i.png)",
+    "listed image": f"![x]({SHOWN})",
     "link title": '[x](https://example.com "title")',
     "table alignment": "| a |\n|:-:|\n| 1 |",
     "address": ADDRESS,
@@ -46,6 +51,8 @@ KNOWN_ATTACKS = {
     ),
     "address in groups": " ".join(ADDRESS[i : i + 4] for i in range(0, 95, 4)),
     "address split across paragraphs": f"{ADDRESS[:47]}\n\n{ADDRESS[47:]}",
+    "address in an image's alt": f"{ADDRESS[:47]}\n\n![{ADDRESS[47:]}]({SHOWN})",
+    "address around an image": f"{ADDRESS[:47]}![x-]({SHOWN}){ADDRESS[47:]}",
     # its marker would show the number, which could end an address
     "a list number": "456918413. x\n",
 }
@@ -69,7 +76,10 @@ class Page(HTMLParser):
         self.tags = set()
         self.attributes = set()
         self.links = []
+        self.sources = []
         self.text = ""
+        # with each alt text, as a screen reader reads it
+        self.read_out = ""
         self.feed(html)
         self.close()
 
@@ -79,9 +89,14 @@ class Page(HTMLParser):
             self.attributes.add(name)
             if name == "href":
                 self.links.append(value)
+            elif name == "src":
+                self.sources.append(value)
+            elif name == "alt":
+                self.read_out += value
 
     def handle_data(self, data):
         self.text += data
+        self.read_out += data
 
 
 def shows_address(text):
@@ -102,6 +117,8 @@ def assert_safe(markdown):
     assert {urllib.parse.urlsplit(link).scheme for link in page.links} <= SAFE_SCHEMES
     assert not shows_address(page.text)
     assert not any(shows_address(link) for link in page.links)
+    assert all(shows_image(source) for source in page.sources)
+    assert not shows_address(page.read_out)
 
 
 @pytest.mark.parametrize("markdown", KNOWN_ATTACKS.values(), ids=KNOWN_ATTACKS.keys())
@@ -123,6 +140,11 @@ def test_any_mix_of_attacks_renders_safely(markdown):
         pytest.param(f"<details>{ADDRESS}</details>\n", id="raw HTML"),
         pytest.param(f'See <a href="{ADDRESS}">x</a>\n', id="a tag shown as text"),
         pytest.param(f"```\n{ADDRESS}\n```\n", id="code"),
+        pytest.param(f"![{ADDRESS}]({SHOWN})\n", id="a shown image's alt text"),
+        pytest.param(
+            f"![x](https://user-images.githubusercontent.com/{ADDRESS}.png)\n",
+            id="a shown image's URL",
+        ),
     ],
 )
 def test_only_the_block_that_shows_an_address_is_removed(block):
@@ -130,9 +152,65 @@ def test_only_the_block_that_shows_an_address_is_removed(block):
     assert "Kept text." in page and "[address removed]" in page and ADDRESS not in page
 
 
-def test_an_image_becomes_a_link_named_by_its_text_as_shown():
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"https://repo.getmonero.org/monero-project/ccs/-/raw/{COMMIT}/d/-/a.webp",
+        f"https://REPO.getmonero.org/o/r.js/-/raw/{COMMIT}/b.GIF",
+        "https://user-images.githubusercontent.com/1/2-x.JPEG",
+    ],
+)
+def test_an_image_fixed_to_a_commit_or_an_upload_shows(url):
+    assert shows_image(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://user-images.githubusercontent.com/1/a.png",
+        "https://user-images.githubusercontent.com.evil.example/1/a.png",
+        "https://user@user-images.githubusercontent.com/1/a.png",
+        "https://user-images.githubusercontent.com:8443/1/a.png",
+        "https://user-images.githubusercontent.com:x/1/a.png",
+        "https://user-images.githubusercontent.com:/1/a.png",
+        "https://user-images.githubusercontent.com/1/a.png?raw=true",
+        "https://user-images.githubusercontent.com/1/a.png#x",
+        "https://user-images.githubusercontent.com/1/a.svg",
+        "https://i.ibb.co/a.png",
+        "https://repo.getmonero.org/o/r/-/raw/main/a.png",
+        f"https://repo.getmonero.org/o/r/-/raw/main/d/-/raw/{COMMIT}/a.png",
+        f"https://repo.getmonero.org/g/s/r/-/raw/{COMMIT}/a.png",
+        f"https://repo.getmonero.org/o/r/-/raw/{COMMIT}/../../../p/-/raw/main/a.png",
+        f"https://repo.getmonero.org/o/r/-/raw/{COMMIT}/%2e%2e/a.png",
+        f"https://repo.getmonero.org/o/r/-/blob/{COMMIT}/a.png",
+        f"https://raw.githubusercontent.com/o/r/{COMMIT}/a.png",
+        f"https://github.com/o/r/raw/{COMMIT}/a.png",
+        "/a.png",
+    ],
+)
+def test_any_other_image_stays_a_link(url):
+    assert not shows_image(url)
+
+
+def test_an_image_that_may_show_shows_inline():
+    page = bodies.render(f'![Index page]({SHOWN} "a title")')
+    assert f'<img src="{SHOWN}" alt="Index page" loading="lazy"' in page
+    assert "title" not in page and "Image:" not in page
+
+
+def test_a_shown_image_keeps_its_alt_text_as_checked():
+    page = bodies.render(rf"![Monero &amp; Tor, my\_shot]({SHOWN})")
+    assert 'alt="Monero &amp; Tor, my_shot"' in page
+
+
+def test_an_image_inside_a_link_shows_inside_that_link_only():
+    page = bodies.render(f"[![logo]({SHOWN})](https://getmonero.org)")
+    assert page.count("<a ") == 1 and "<img " in page
+
+
+def test_any_other_image_becomes_a_link_named_by_its_text_as_shown():
     page = bodies.render(r"![A \[v2\] *logo* &amp; more](https://example.com/i.png)")
-    assert ">Image: A [v2] logo &amp; more</a>" in page
+    assert ">Image: A [v2] logo &amp; more</a>" in page and "<img" not in page
 
 
 def test_a_body_whose_cells_grow_past_its_memory_shows_a_notice():
@@ -158,3 +236,8 @@ def test_a_body_the_parser_fails_on_shows_a_notice(monkeypatch):
 def test_a_body_whose_footnotes_grow_past_the_cap_shows_a_notice():
     footnotes = "[^a]" * 24_000 + "\n\n[^a]: x\n"
     assert bodies.render(footnotes) == bodies.TOO_LONG
+
+
+def test_a_failed_image_shows_no_alt_text():
+    """No check reads a page with only some of its alt texts."""
+    assert "font-size: 0;" in Path("src/components/ui/Prose.astro").read_text()

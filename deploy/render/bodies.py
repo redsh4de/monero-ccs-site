@@ -11,7 +11,7 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
-from safety import REMOVED, unlisted
+from safety import REMOVED, shows_image, unlisted
 
 TAGS = "details|summary|sup"
 ESCAPED_TAG = re.compile(rf"&lt;(/?({TAGS}))&gt;")
@@ -52,11 +52,15 @@ def allow_tags(raw: str) -> str:
 
 
 def image_as_link(image: Token, inside_link: bool) -> list[Token]:
-    """Turn an image into a link to it, or just its text inside another link."""
-    src = image.attrs["src"]
-    # its text as parsed: its source still holds escapes, entities and markup
+    """Keep an image that may show; turn any other into a link, or text in one."""
     parts = image.children or []
     alt = "".join("\n" if p.type.endswith("break") else p.content for p in parts)
+    src = image.attrs["src"]
+    if shows_image(str(src)):
+        # markdown-it would drop the alt text's escapes and entities
+        image.children = [Token("text", "", 0, content=alt)]
+        image.attrs["loading"] = "lazy"
+        return [image]
     text = Token("text", "", 0, content=f"Image: {alt or src}")
     if inside_link:
         return [text]
@@ -70,14 +74,13 @@ def image_as_link(image: Token, inside_link: bool) -> list[Token]:
 def narrow_inline(token: Token) -> None:
     children, links = [], 0
     for child in token.children or []:
+        # a title shows on hover, and no address check reads it
+        child.attrs.pop("title", None)
         if child.type == "image":
-            # a shown image would leak each visitor's IP to its host
             children += image_as_link(child, inside_link=links > 0)
             continue
         if child.type == "link_open":
             links += 1
-            # a title shows on hover, and no address check reads it
-            child.attrs.pop("title", None)
         elif child.type == "link_close":
             links -= 1
         elif child.type == "html_inline" and not ALLOWED_TAG.fullmatch(child.content):
@@ -85,8 +88,9 @@ def narrow_inline(token: Token) -> None:
             child = Token("text", "", 0, content=COMMENT.sub("", child.content))
         children.append(child)
     # Check the text as shown: markup and the allowed tags add no characters.
-    shown = "".join(child.content for child in children if child.type != "html_inline")
-    hrefs = " ".join(str(c.attrs["href"]) for c in children if c.type == "link_open")
+    shown = "".join(c.content for c in children if c.type != "html_inline")
+    urls = {"link_open": "href", "image": "src"}
+    hrefs = " ".join(str(c.attrs[urls[c.type]]) for c in children if c.type in urls)
     if any(unlisted(shown, set(), 0)) or any(unlisted(hrefs, set(), 0)):
         children = [Token("text", "", 0, content=REMOVED)]
     token.children = children

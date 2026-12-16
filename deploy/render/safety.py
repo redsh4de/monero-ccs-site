@@ -1,4 +1,4 @@
-"""Address checks and redaction, shared by the render, guards/ and the signer."""
+"""What the render, guards/ and the signer share: address checks, redaction, images."""
 
 import hashlib
 import html
@@ -14,6 +14,8 @@ BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 # html.unescape's own pattern, so each character it decodes keeps its place
 CHARREF = re.compile(r"&(#[0-9]+;?|#[xX][0-9a-fA-F]+;?|[^\t\n\f <&#;]{1,32};?)")
 TAG = re.compile(r"<[^<>]*>")
+# screen readers read it out, and some browsers copy it
+ALT = re.compile(r'<img\s[^<>]*?\salt="([^"<>]*)"')
 
 # Dropped, so a title cannot reorder the text next to an address. Written as
 # code points, so this file holds no invisible characters.
@@ -23,6 +25,23 @@ BIDI_CONTROLS = dict.fromkeys(
 # What XML 1.0 can hold, also written as escapes. A feed with any other
 # character, such as a vertical tab or half of a character, does not parse.
 NOT_XML = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+# Images that no author can change after review: a file at one commit on GitLab, or a
+# GitHub upload. No segment starts with a dot, so none leaves the commit. A project is
+# two names, so no branch passes for a commit.
+SEGMENT = r"/[\w-][\w.-]*"
+IMAGE_PATHS = {
+    "repo.getmonero.org": rf"(/\w[\w.-]*){{2}}/-/raw/[0-9a-f]{{40}}({SEGMENT})+",
+    "user-images.githubusercontent.com": rf"({SEGMENT})+",
+}
+
+
+def shows_image(url: str) -> bool:
+    """Return True if a page may show the image at url."""
+    image = r"\.(?i:png|jpe?g|gif|webp)"
+    return any(
+        re.fullmatch(rf"https://(?i:{re.escape(host)}){path}{image}", url, re.A)
+        for host, path in IMAGE_PATHS.items()
+    )
 
 
 def is_address(value: str) -> bool:
@@ -87,8 +106,11 @@ def unlisted(
     for tag in TAG.finditer(page):
         tags[tag.start() : tag.end()] = b"\1" * len(tag[0])
     outside = array("I", (i for i in range(len(text)) if not tags[where[i]]))
-    # whole for its attributes, and without tags for its text
-    for view in (range(len(text)), outside):
+    for alt in ALT.finditer(page):
+        tags[alt.start(1) : alt.end(1)] = bytes(len(alt[1]))
+    read_out = array("I", (i for i in range(len(text)) if not tags[where[i]]))
+    # whole for its attributes, without tags for its text, and with alt texts read out
+    for view in (range(len(text)), outside, read_out):
         # a copy loses format characters and combining marks, such as a zero-width space
         kept = array(
             "I", (i for i in view if unicodedata.category(text[i]) not in ("Cf", "Mn"))

@@ -8,10 +8,12 @@ import pytest
 import lib
 from harness import DEPLOY, EXAMPLE, REPO, run
 from installing import make_certificate
+from safety import IMAGE_PATHS
 from web import CURL_HERE
 
+IMG_SRC = " ".join(["'self'", *(f"https://{host}" for host in sorted(IMAGE_PATHS))])
 CSP = (
-    "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self';"
+    f"default-src 'none'; img-src {IMG_SRC}; style-src 'self'; font-src 'self';"
     " form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 )
 SITE = Path("/var/lib/ccs/site/1")

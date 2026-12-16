@@ -86,12 +86,30 @@ def test_a_link_that_leaves_the_site_is_refused(tmp_path, page):
 
 
 @pytest.mark.parametrize(
+    "src, passes",
+    [
+        ("https://user-images.githubusercontent.com/1/i.png", True),
+        ("https://example.com/i.png", False),
+        ("https://raw.githubusercontent.com/o/r/main/i.png", False),
+    ],
+)
+def test_a_proposal_body_shows_only_the_images_the_render_shows(tmp_path, src, passes):
+    body = f'<p><img src="{src}" alt="x" loading="lazy"></p>'
+    if passes:
+        check_site(*site(tmp_path, "BODY", body))
+    else:
+        with pytest.raises(Reject, match="image"):
+            check_site(*site(tmp_path, "BODY", body))
+
+
+@pytest.mark.parametrize(
     "page",
     [
         "<!--><a href=x>",
         "<script>",
         '<img srcset="/a.png 1x, https://evil.example/b.png 2x">',
         '<ol type="A"><li>x</li></ol>',
+        '<input type="image" src="/a.png">',
         '<meta name="og:image" content="https://evil.example/a.png">',
         '<meta property="og:image" property="og:title" content="//evil.example/a.png">',
     ],
