@@ -20,8 +20,4 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 handler = functools.partial(Handler, directory="dist")
-print("Serving dist/ on http://localhost:4321, Ctrl+C stops it", flush=True)
-try:
-    http.server.ThreadingHTTPServer(("", 4321), handler).serve_forever()
-except KeyboardInterrupt:
-    pass
+http.server.ThreadingHTTPServer(("", 4321), handler).serve_forever()

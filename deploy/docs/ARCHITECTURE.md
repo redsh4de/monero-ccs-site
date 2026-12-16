@@ -134,7 +134,7 @@ So `/var/lib/ccs/current` is the served site, and `/usr/local/lib/ccs/current` i
 installed release.
 
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
-keeps its state in `/var/lib/ccs-monitor/`.
+keeps its state in `/var/lib/private/ccs-monitor/`.
 
 ---
 
@@ -198,7 +198,6 @@ Two path units and two timers start all the work.
 `install.py` places one sandbox, `sandbox.conf`, beside each service on both machines.
 It takes away every privilege, device and namespace, and limits the system calls. Each
 unit opens only the sockets it needs, and the monitor only Tor's.
-`systemd-analyze security` rates each service 0.4 to 1.2 out of 10: SAFE or OK.
 
 nginx, which serves every visitor, gets a sandbox of its own,
 `web/nginx-sandbox.conf`:
@@ -207,8 +206,6 @@ nginx, which serves every visitor, gets a sandbox of its own,
   logs;
 - it writes only its logs and temporary files;
 - it sees its own folder as `/run`, so it cannot reach systemd.
-
-It rates 2.5, where Debian's own unit rates 9.4.
 
 ---
 

@@ -113,9 +113,8 @@ goes out once two release signers have attested the same bytes.
    ```
 
 7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account, and tell the operators which
-   machines need it, as in [Upgrade](../README.md#upgrade). Every install checks the
-   signatures, so that account needs no trust:
+   attested. Publish it from your development account, and tell the operators. Every
+   install checks the signatures, so that account needs no trust:
 
    ```sh
    cd release-site-vN
@@ -171,10 +170,6 @@ Every good signature should show the same line. The loop counts signatures as an
 does, from gpgv's status lines. A good one from a current key counts, a bad one rejects
 the folder, and one from a key you lack is skipped. gpgv's exit status is no guide: 0
 for an expired or revoked key's signature, and not 0 when a key you lack also signed.
-
-The folder follows the layout of Bitcoin Core's `guix.sigs`. To move the attestations to
-a repository of their own, keep that layout, and change only `get_attestations` in
-`release.py`.
 
 ---
 

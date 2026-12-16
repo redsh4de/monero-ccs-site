@@ -7,10 +7,10 @@ runs on neither server.
 
 ## Development
 
-Requires Node 22 or later, pnpm 11.4 or later, and podman. Run `pnpm dev` to see
+Requires Node 22.23.4 or later, pnpm 11.4 or later, and podman. Run `pnpm dev` to see
 the site with the sample data in `example-data/`. Every pnpm command runs the
-dependencies' code as you, so read "Maintainer setup" in
-[deploy/docs/RELEASING.md](deploy/docs/RELEASING.md#maintainer-setup) first.
+dependencies' code as you, so use an account that holds no keys or tokens. Maintainers
+first follow [Maintainer setup](deploy/docs/RELEASING.md#maintainer-setup).
 
 | Command            | Action                                                                      |
 | :----------------- | :-------------------------------------------------------------------------- |
@@ -23,12 +23,10 @@ dependencies' code as you, so read "Maintainer setup" in
 | `pnpm test:deploy` | Build, then run the deploy scripts' tests in `tests/deploy/`, in containers |
 | `pnpm format`      | Format with Prettier                                                        |
 
-`pnpm render` fills the pages that `pnpm build` made, so build first. CI and the release
-build use Node 26.8.1.
+`pnpm render` fills the pages that `pnpm build` made, so build first.
 
 The pages in `src/pages/templates/` are Jinja templates. Astro builds them with their
 `[[ ]]` and `[% %]` marks left in, and `deploy/render/` fills them with the proposal data.
-`dev/` holds the scripts behind `pnpm dev` and `pnpm render`.
 
 A test of a rule goes in `tests/`, in the file for its boundary, such as `test_site.py`.
 A test of a deploy script goes in `tests/deploy/`, in the file named after the script.
