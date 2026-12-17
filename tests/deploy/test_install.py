@@ -32,12 +32,12 @@ from web import lay_out
 USAGE = "  install.py backend site-vN"
 
 
-def test_install_names_every_package_of_the_render_image():
+def test_a_release_lists_every_package_of_the_render_image():
     image = (REPO / "dev/Containerfile.render").read_text()
     packages = re.findall(r"python3-[a-z0-9-]+", image)
     assert packages
-    install = (DEPLOY / "install.py").read_text().split()
-    assert [name for name in packages if name not in install] == []
+    listed = (DEPLOY / "packages").read_text().split()
+    assert [name for name in packages if name not in listed] == []
 
 
 BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK, host_key())
@@ -789,6 +789,45 @@ def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
     SYSTEMCTL_LOG.write_text("")
     upgraded.install("web", "site-v17", refusal="Back on release 2", PATH=path)
     assert "ccs-extra.timer" not in SYSTEMCTL_LOG.read_text()
+
+
+def test_an_upgrade_installs_the_packages_that_the_new_release_lists(
+    upgraded, tmp_path
+):
+    """The stand-ins for apt-get find the new package never, or only after an update."""
+
+    def add(tree: Path) -> None:
+        with open(tree / "deploy/web/packages", "a") as packages:
+            packages.write("new-package  # a comment, which apt never sees\n")
+
+    upgraded.publish(40, edit=add)
+    never = '#!/bin/sh\ncase "$*" in *new-package*) exit 100 ;; esac\n'
+    path = stand_in(tmp_path / "never", "apt-get", never)
+    upgraded.install("web", "site-v40", refusal="exit status 100", PATH=path)
+    assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
+    updated = tmp_path / "updated"
+    later = f"""#!/bin/sh
+case "$*" in *#*) exit 100 ;; *update*) touch {updated} ;;
+  *new-package*) [ -e {updated} ] ;; esac
+"""
+    path = stand_in(tmp_path / "later", "apt-get", later)
+    upgraded.install("web", "site-v40", PATH=path)
+    assert upgraded.installed() == str(LIB / "releases/40") and updated.exists()
+
+
+def test_a_new_releases_timer_starts_with_it_and_its_service_in_a_sandbox(upgraded):
+    def add(tree: Path) -> None:
+        shutil.copy(tree / "deploy/ccs-upgrade.timer", tree / "deploy/ccs-new.timer")
+        shutil.copy(
+            tree / "deploy/ccs-upgrade.service", tree / "deploy/ccs-new.service"
+        )
+
+    upgraded.publish(41, edit=add)
+    SYSTEMCTL_LOG.write_text("")
+    upgraded.install("web", "site-v41")
+    started = [row for row in SYSTEMCTL_LOG.read_text().splitlines() if "--now" in row]
+    assert any(row.startswith("enable") and "ccs-new.timer" in row for row in started)
+    assert (UNITS / "ccs-new.service.d/sandbox.conf").exists()
 
 
 def test_an_undo_that_stops_still_shows_its_log(upgraded):

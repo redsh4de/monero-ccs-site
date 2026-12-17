@@ -170,8 +170,10 @@ from the keys in `release-signers.gpg`, and skips any other.
 `install.py` switches a machine to a release only after it checks it. It:
 
 - refuses a release older than the installed one, unless that release is still on disk;
+- installs the Debian packages in `deploy/packages` and `deploy/<role>/packages`;
 - unpacks the release into `/usr/local/lib/ccs/releases/N`, and points
   `/usr/local/lib/ccs/current` at it;
+- starts the release's paths and timers, and removes the units only the old one had;
 - on the web server, renders with the new release and lets nginx check the new site
   first;
 - goes back to the old release and its settings when any part of the switch fails or is
@@ -180,6 +182,10 @@ from the keys in `release-signers.gpg`, and skips any other.
   dropped SSH session.
 
 The units run from `current`, so scripts, render and design change together.
+
+**An automatic upgrade runs the old release's `install.py`; `setup.sh` runs the new
+one's.** So a change to `install.py` reaches automatic upgrades one release late. A
+release must keep every path and unit name that the old `install.py` reads.
 
 ---
 

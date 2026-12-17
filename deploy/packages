@@ -1,0 +1,10 @@
+# Debian packages for both machines. web/ and backend/ list their own.
+# curl and git need ca-certificates for TLS, but only recommend it
+ca-certificates
+curl
+git
+gpgv
+python3-yaml
+python3-markdown-it
+python3-mdit-py-plugins
+python3-jinja2
