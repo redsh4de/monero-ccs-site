@@ -113,8 +113,12 @@ goes out once two release signers have attested the same bytes.
    ```
 
 7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account, and tell the operators. Every
-   install checks the signatures, so that account needs no trust:
+   attested. Publish it from your development account, and tell the operators to
+   install it. Every install checks the signatures, so that account needs no trust.
+   Where the operators chose automatic upgrades, the web server installs it after a day,
+   and the backend after two, as [Upgrade](../README.md#upgrade) explains. To stop it,
+   delete the GitHub release within a day. Then tell the operators to install the next
+   one by hand, or to go back first on machines that installed it:
 
    ```sh
    cd release-site-vN
@@ -135,7 +139,8 @@ N-1: the lockfile, against tag N-1 in your clone, and `deploy/` line by line, th
 `dist/` word by word. Release 1 compares with nothing, so it shows each of them whole.
 
 When the site really links to a new host, add it to `deploy/site-hosts`, where the
-change shows in the review.
+change shows in the review. Proposals then show images from it too, so also add it to
+`img-src` in `deploy/web/nginx.conf`.
 
 **A font or image shows only as `Bin`, and either can show a wrong address.** Each one
 is a file of the tag, so it changes only when that file did. Look at each one that

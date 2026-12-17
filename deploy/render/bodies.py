@@ -6,11 +6,13 @@ import re
 import resource
 import signal
 import traceback
+from pathlib import Path
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 from mdit_py_plugins.footnote import footnote_plugin
 
+from guards.markup import read_hosts, shows_image
 from safety import REMOVED, unlisted
 
 TAGS = "details|summary|sup"
@@ -44,6 +46,7 @@ class Markdown(MarkdownIt):
 
 
 MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+HOSTS = read_hosts(str(Path(__file__).resolve().parents[1] / "site-hosts"))
 
 
 def allow_tags(raw: str) -> str:
@@ -51,13 +54,21 @@ def allow_tags(raw: str) -> str:
     return ESCAPED_TAG.sub(r"<\1>", html.escape(COMMENT.sub("", raw), quote=True))
 
 
-def image_as_link(image: Token, inside_link: bool) -> list[Token]:
-    """Turn an image into a link to it, or just its text inside another link."""
-    src = image.attrs["src"]
+def alt_text(image: Token) -> str:
     # its text as parsed: its source still holds escapes, entities and markup
     parts = image.children or []
-    alt = "".join("\n" if p.type.endswith("break") else p.content for p in parts)
-    text = Token("text", "", 0, content=f"Image: {alt or src}")
+    return "".join("\n" if p.type.endswith("break") else p.content for p in parts)
+
+
+def image_as_link(image: Token, inside_link: bool) -> list[Token]:
+    """Keep an image from a listed host; turn any other into a link, or text in one."""
+    src = image.attrs["src"]
+    if shows_image(str(src), HOSTS):
+        # a title shows on hover, and no address check reads it
+        image.attrs.pop("title", None)
+        image.attrs["loading"] = "lazy"
+        return [image]
+    text = Token("text", "", 0, content=f"Image: {alt_text(image) or src}")
     if inside_link:
         return [text]
     return [
@@ -71,7 +82,7 @@ def narrow_inline(token: Token) -> None:
     children, links = [], 0
     for child in token.children or []:
         if child.type == "image":
-            # a shown image would leak each visitor's IP to its host
+            # one from an unlisted host would leak each visitor's IP to it
             children += image_as_link(child, inside_link=links > 0)
             continue
         if child.type == "link_open":
@@ -85,8 +96,13 @@ def narrow_inline(token: Token) -> None:
             child = Token("text", "", 0, content=COMMENT.sub("", child.content))
         children.append(child)
     # Check the text as shown: markup and the allowed tags add no characters.
-    shown = "".join(child.content for child in children if child.type != "html_inline")
-    hrefs = " ".join(str(c.attrs["href"]) for c in children if c.type == "link_open")
+    shown = "".join(
+        alt_text(c) if c.type == "image" else c.content
+        for c in children
+        if c.type != "html_inline"
+    )
+    urls = {"link_open": "href", "image": "src"}
+    hrefs = " ".join(str(c.attrs[urls[c.type]]) for c in children if c.type in urls)
     if any(unlisted(shown, set(), 0)) or any(unlisted(hrefs, set(), 0)):
         children = [Token("text", "", 0, content=REMOVED)]
     token.children = children

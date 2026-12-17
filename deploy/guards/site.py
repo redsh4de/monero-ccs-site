@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from guards.common import JSON_ERRORS, Reject
-from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
+from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts, shows_image
 from guards.values import read_list
 from safety import BIDI_CONTROLS, unlisted
 
@@ -74,6 +74,12 @@ def check_markup(
         check_tag(name, element, pairs)
         if tag.start() not in body:
             check_tag_links(name, element, pairs, allowed, listed)
+        elif element == "img":
+            src = html.unescape(dict(pairs).get("src", ""))
+            if not shows_image(src, allowed):
+                raise Reject(
+                    f"site: {name} shows an image from where it may not: {src[:80]}"
+                )
 
 
 def check_tag(name: str, element: str, pairs: list[tuple[str, str]]) -> None:

@@ -13,7 +13,7 @@ import pytest
 import lib
 from fake_tor import serve_socks
 from fetching import Fetcher
-from installing import CCS_BACK, LIB, PUSH_KEY, make_certificate, proposal, push_key
+from installing import CCS_BACK, PUSH_KEY, make_certificate, proposal
 from monitoring import publish_merge_requests
 from harness import DEPLOY, TAIL, run
 from signing import ADDRESS_LIST, make_etc, publish, write_list
@@ -31,11 +31,14 @@ pytestmark = pytest.mark.skipif(not BOOTED, reason=REASON)
 
 ORIGIN = Path("/srv/origin.git")
 PATHS_AND_TIMERS = """ccs-values.path ccs-monitor.timer ccs-fetch.path
-    ccs-fetch.timer""".split()
+    ccs-fetch.timer ccs-upgrade.timer""".split()
 PIPELINE = """ccs-values.service ccs-push.service ccs-fetch.service
     ccs-update.service""".split()
 FUNDING = "proposals/example-funding.html"
 MONITOR = Path("/var/lib/private/ccs-monitor")
+SETUP = "site-v1/deploy/setup.sh"
+ANSWERS = f"127.0.0.1\nlocalhost\n127.0.0.1\n{CCS_BACK}\n\ny\nyes\n"
+HOLD = Path("/etc/ccs/hold")
 
 
 def systemctl(*args: str) -> str:
@@ -108,14 +111,24 @@ def machine(tmp_path_factory, keys, host) -> None:
 
 
 @pytest.fixture(scope="module")
-def installed(machine) -> None:
-    """Install the backend, then the web server, as an operator does."""
-    run(DEPLOY / "install.py", "backend", "site-v1", "127.0.0.1", CCS_BACK, timeout=300)
+def installed(machine, host, tmp_path_factory) -> Path:
+    """Install both roles with setup.sh, after a wrong answer; return its folder."""
     Path("/etc/ssh/sshd_config.d/50-admin.conf").write_text(
         "PasswordAuthentication no\n"
     )
-    web = ("web", "site-v1", "127.0.0.1", push_key())
-    run(LIB / "current/deploy/install.py", *web, timeout=300)
+    ssh = Path("/root/.ssh")
+    ssh.mkdir(mode=0o700, exist_ok=True)
+    run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", ssh / "id_ed25519")
+    shutil.copy(ssh / "id_ed25519.pub", ssh / "authorized_keys")
+    (ssh / "known_hosts").write_text(run("ssh-keyscan", "127.0.0.1").stdout)
+    operator = tmp_path_factory.mktemp("operator")
+    for name in ["release-signers.gpg", "address-signers.gpg", ADDRESS_LIST.name]:
+        shutil.copy(f"/etc/ccs/{name}", operator)
+    shutil.copy(f"{ADDRESS_LIST}.asc", operator)
+    (operator / "site-v1").mkdir()
+    tar = host.state / "download/site-v1/ccs-site-v1.tar"
+    run("tar", "-xf", tar, "-C", operator / "site-v1")
+    run(SETUP, input=ANSWERS, cwd=operator, timeout=600)
     # git refuses a local repository owned by another user; live uses https://
     run("chown", "-R", "ccs-fetch:", ORIGIN)
     # a rootless container sets up no systemd credentials, so bind the key in place
@@ -127,6 +140,7 @@ def installed(machine) -> None:
     target = "/run/credentials/ccs-push.service/push_key"
     credential.write_text(f"[Service]\nBindReadOnlyPaths={key}:{target}\n")
     systemctl("daemon-reload")
+    return operator
 
 
 def test_both_roles_install_and_start_their_paths_and_timers(installed):
@@ -136,6 +150,16 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
     assert states == dict.fromkeys(PATHS_AND_TIMERS, "active\n"), journal(
         *PATHS_AND_TIMERS
     )
+
+
+def test_setup_gives_the_backend_the_host_key_from_the_web_servers_own_file(installed):
+    host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text()
+    assert Path("/etc/ccs/known_hosts").read_text() == f"127.0.0.1 {host_key}"
+
+
+def test_the_upgrade_unit_looks_for_the_next_release_as_its_role(installed, host):
+    start("ccs-upgrade.service")
+    assert host.calls("/download/site-v2/SHA256SUMS") == 1
 
 
 @pytest.fixture(scope="module")
@@ -314,3 +338,96 @@ def test_no_page_the_monitor_downloads_can_fill_the_disk(installed):
     """curl's --max-filesize counts the bytes it receives, not those it writes."""
     limit = systemctl("show", "-P", "LimitFSIZE", "ccs-monitor.service")
     assert int(limit) > lib.RELEASE_DOWNLOAD_CAP
+
+
+def test_setup_hands_the_push_key_to_no_shell(installed, tmp_path):
+    """A compromised backend's key file must not run code on the web server."""
+    public = Path(f"{PUSH_KEY}.pub")
+    key = public.read_text()
+    ran = tmp_path / "ran"
+    public.write_text(f"{key.strip()}'; touch {ran}; '\n")
+    try:
+        setup = run(SETUP, input=ANSWERS, refusal="the push key must be", cwd=installed)
+    finally:
+        public.write_text(key)
+    assert not ran.exists()
+    assert "[3/4] Installing the web server" in setup.stdout.splitlines()
+
+
+def test_setup_changes_nothing_unless_told_yes(installed):
+    copy = Path("/root/site-v1")
+    shutil.rmtree(copy)
+    run(SETUP, input=ANSWERS.replace("yes\n", "y\n"), refusal="", cwd=installed)
+    assert not copy.exists()
+
+
+def test_setup_stops_before_a_machine_on_a_newer_release(installed):
+    current = Path("/usr/local/lib/ccs/current")
+    release = current.readlink()
+    lib.swap(release.with_name("9"), current)
+    try:
+        newer = "127.0.0.1 runs site-v9, newer than site-v1."
+        run(SETUP, input=ANSWERS, refusal=newer, cwd=installed)
+    finally:
+        lib.swap(release, current)
+
+
+@pytest.fixture
+def apt_log():
+    """Stand in for apt-get; yield the log of its arguments."""
+    log, apt = Path("/tmp/apt.log"), Path("/usr/local/sbin/apt-get")
+    apt.write_text(f'#!/bin/sh\necho "$*" >>{log}\n')
+    apt.chmod(0o755)
+    yield log
+    apt.unlink()
+    log.unlink()
+
+
+def test_setup_installs_security_fixes_and_releases_when_told_to(installed, apt_log):
+    HOLD.touch()
+    answers = ANSWERS.replace("\n\ny\n", "\ny\ny\n")
+    run(SETUP, input=answers, cwd=installed, timeout=600)
+    assert "install -qq unattended-upgrades\n" in apt_log.read_text()
+    assert not HOLD.exists()
+
+
+def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_log):
+    none = Path("/usr/local/sbin/dpkg-query")
+    none.write_text("#!/bin/sh\n")
+    none.chmod(0o755)
+    try:
+        run(SETUP, input=ANSWERS, cwd=installed, timeout=600)
+    finally:
+        none.unlink()
+    assert "install -qq systemd-timesyncd\n" in apt_log.read_text()
+
+
+def test_setup_holds_both_machines_on_their_release_by_default(installed):
+    try:
+        answers = ANSWERS.replace("\n\ny\n", "\n\n\n")
+        run(SETUP, input=answers, cwd=installed, timeout=600)
+        assert HOLD.exists()
+    finally:
+        HOLD.unlink(missing_ok=True)
+
+
+def test_setup_stops_before_a_machine_that_is_not_debian_13(installed):
+    release, saved = Path("/etc/os-release"), Path("/etc/os-release.saved")
+    release.rename(saved)
+    release.write_text('ID=debian\nVERSION_ID="12"\n')
+    try:
+        reason = '127.0.0.1 runs debian12, not Debian 13. See "Set up"'
+        run(SETUP, input=ANSWERS, refusal=reason, cwd=installed)
+    finally:
+        saved.replace(release)
+
+
+def test_setup_names_the_readme_section_that_fixes_what_is_missing(installed, tmp_path):
+    script = installed / SETUP
+    missing = 'Missing release-signers.gpg here. See "Check the release"'
+    run(script, refusal=missing, cwd=tmp_path)
+    (tmp_path / "5").symlink_to(installed / "site-v1")
+    unnamed = 'Unpack the release into a folder named site-vN. See "Check the release"'
+    run("5/deploy/setup.sh", refusal=unnamed, cwd=tmp_path)
+    login = 'Cannot log in to 127.0.0.2 as root. See "Set up" in site-v1/deploy'
+    run(SETUP, input="127.0.0.2\n127.0.0.1\n\n\n\n", refusal=login, cwd=installed)

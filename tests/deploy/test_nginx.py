@@ -9,9 +9,12 @@ import lib
 from harness import DEPLOY, EXAMPLE, REPO, run
 from installing import make_certificate
 from web import CURL_HERE
+from guards.markup import read_hosts
 
+HOSTS = sorted(read_hosts(str(DEPLOY / "site-hosts")))
+IMG_SRC = " ".join(["'self'", *(f"https://{host}" for host in HOSTS)])
 CSP = (
-    "default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self';"
+    f"default-src 'none'; img-src {IMG_SRC}; style-src 'self'; font-src 'self';"
     " form-action 'none'; frame-ancestors 'none'; base-uri 'none'"
 )
 SITE = Path("/var/lib/ccs/site/1")
