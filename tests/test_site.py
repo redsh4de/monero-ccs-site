@@ -13,6 +13,7 @@ from guards.common import Reject
 from guards.site import check_site
 import safety
 import render
+from markupsafe import Markup
 
 LISTED = "8" + "A" * 94
 UNLISTED = "4" + "B" * 94
@@ -218,7 +219,7 @@ def test_a_listed_address_stays_when_the_data_beside_it_is_left_out(tmp_path):
     listed, data = "4" + "A" * 34 + CHECKSUMMED[:60], CHECKSUMMED[60:]
     (tmp_path / "page.html").write_text("<p>[[ link ]][[ data ]]</p>")
     run = render.Render({listed})
-    template = render.templates(tmp_path, ["page"], run.hole_for)["page"]
+    template = render.templates(tmp_path, ["page"])["page"]
     values = {"link": f"monero:{listed}", "data": data}
     text, _ = run.fill(template, values)
     assert text == f"<p>monero:{listed}</p>"
@@ -230,7 +231,7 @@ def test_a_value_that_shows_an_unlisted_address_beside_a_listed_one_is_left_out(
     listed = "4" + "A" * 34 + CHECKSUMMED[:60]
     (tmp_path / "page.html").write_text("<p>[[ value ]]</p>")
     run = render.Render({listed})
-    template = render.templates(tmp_path, ["page"], run.hole_for)["page"]
+    template = render.templates(tmp_path, ["page"])["page"]
     value = f"monero:{listed} {CHECKSUMMED}"
     text, _ = run.fill(template, {"value": value})
     assert text == "<p></p>"
@@ -246,10 +247,10 @@ def test_a_second_find_leaves_out_every_value_that_may_go(monkeypatch):
         return unlisted(page, *args)
 
     monkeypatch.setattr(safety, "unlisted", read)
-    holes = [f"{render.HOLE}{i}." for i in range(5)]
-    skeleton = f"<p>{''.join(holes[:4])}</p>\n<p>{holes[4]}</p>"
     texts = ["1" * 50, "-" + "1" * 45, "1" * 45 + "-", "1" * 50, "an idea"]
-    text, _ = render.kept(skeleton, texts, set())
+    *joined, idea = map(Markup, texts)
+    parts = ["<p>", *joined, "</p>\n<p>", idea, "</p>"]
+    text, _ = render.kept(parts, set())
     assert text == "<p></p>\n<p></p>"
     assert len(reads) == 2
 

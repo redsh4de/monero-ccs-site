@@ -10,13 +10,10 @@ Also writes <out-dir>.spans, where each proposal page holds its body, for
 guards/site.py.
 """
 
-import io
+import itertools
 import json
-import re
-import secrets
 import sys
-import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from email.utils import format_datetime
 from html import escape
 from pathlib import Path
@@ -41,16 +38,6 @@ NODES = tuple(
     " Operand And Or Not".split()
 )
 
-# Each value a page prints waits in a hole until the page is whole, so the
-# render knows where it lies. No template or value can guess a hole.
-HOLE = secrets.token_hex(16)
-HOLES = re.compile(f"{HOLE}([0-9]+)[.]")
-
-
-def hole_at(index: int) -> str:
-    return f"{HOLE}{index}."
-
-
 # bytes, about seven times the whole site, so a template cannot fill the disk
 OUTPUT_CAP = 100_000_000
 
@@ -68,7 +55,7 @@ def check_template(template: nodes.Template, name: str) -> None:
             raise ValueError(f"{name} uses {type(node).__name__}, which no page needs")
 
 
-def shown(value: object) -> str:
+def shown(value: object) -> Markup:
     """Return a printed value as the page holds it: escaped, without bidi controls."""
     if isinstance(value, str):
         value = value.translate(safety.BIDI_CONTROLS)
@@ -76,11 +63,10 @@ def shown(value: object) -> str:
 
 
 class Render:
-    """One run of the render: the listed addresses, and what its pages print."""
+    """One run of the render: the listed addresses, and how much its pages hold."""
 
     def __init__(self, listed: set[str]) -> None:
         self.listed = listed
-        self.printed: list[object] = []
         self.spent = 0
 
     def spend(self, size: int) -> None:
@@ -89,40 +75,34 @@ class Render:
         if self.spent > OUTPUT_CAP:
             sys.exit(f"render: the pages hold more than {OUTPUT_CAP} bytes")
 
-    # so Jinja calls this as it renders, for constants too
-    @jinja2.pass_eval_context
-    def hole_for(self, _: object, value: object) -> object:
-        """Return a hole for what a template prints, or stop on anything else."""
-        # an object's text holds its place in memory, so two renders would differ
-        if not isinstance(value, (str, int, float, jinja2.Undefined)):
-            raise TypeError(f"a template prints a {type(value).__name__}")
-        self.spend(len(shown(value).encode()))
-        self.printed.append(value)
-        return Markup(hole_at(len(self.printed) - 1))
-
     def fill(
-        self, template: jinja2.Template, values: Mapping[str, object]
-    ) -> tuple[str, list[tuple[object, range]]]:
-        """Return the page, and each value it prints with where it lies."""
-        self.printed.clear()
-        page = io.StringIO()
-        for chunk in template.generate(values):
-            self.spend(len(chunk.encode()))
-            page.write(chunk)
-        texts = [shown(value) for value in self.printed]
-        text, spans = kept(page.getvalue(), texts, self.listed)
-        return text, [(self.printed[i], at) for i, at in spans]
+        self, template: jinja2.Template, values: Mapping[str, object], decodes: int = 1
+    ) -> tuple[str, dict[str, range]]:
+        """Return the page, and where each value that it prints lies."""
+        parts = []
+        for part in template.generate(values):
+            self.spend(len(part.encode()))
+            parts.append(part)
+        return kept(parts, self.listed, decodes)
 
 
-def templates(
-    folder: Path, names: list[str], finalize: object
-) -> dict[str, jinja2.Template]:
+# so Jinja calls this as it renders, for constants too
+@jinja2.pass_eval_context
+def printed(_: object, value: object) -> object:
+    """Return what a template prints as Markup, which its own text never is."""
+    # an object's text holds its place in memory, so two renders would differ
+    if not isinstance(value, (str, int, float, jinja2.Undefined)):
+        raise TypeError(f"a template prints a {type(value).__name__}")
+    return shown(value)
+
+
+def templates(folder: Path, names: list[str]) -> dict[str, jinja2.Template]:
     """Compile every template up front, so a broken one stops the render early."""
     # sandboxed, as a dependency of the build could change a template
     loader = jinja2.FileSystemLoader(folder, encoding="utf-8")
     env = jinja2.sandbox.ImmutableSandboxedEnvironment(
         loader=loader,
-        finalize=finalize,
+        finalize=printed,
         autoescape=True,
         undefined=jinja2.StrictUndefined,
         # Astro writes the templates, and these do not clash with its braces
@@ -135,65 +115,48 @@ def templates(
     )
     for name in names:
         check_template(env.parse(loader.get_source(env, f"{name}.html")[0]), name)
-    return {name: env.get_template(f"{name}.html") for name in names}
-
-
-def filled(skeleton: str, texts: list[str]) -> tuple[str, list[tuple[int, range]]]:
-    """Return the skeleton with each hole filled, and where each text lies."""
-    parts, spans, size, last = [], [], 0, 0
-    for hole in HOLES.finditer(skeleton):
-        text = texts[int(hole[1])]
-        parts += [skeleton[last : hole.start()], text]
-        size += hole.start() - last
-        spans.append((int(hole[1]), range(size, size + len(text))))
-        size += len(text)
-        last = hole.end()
-    parts.append(skeleton[last:])
-    return "".join(parts), spans
+    pages = {name: env.get_template(f"{name}.html") for name in names}
+    return {**pages, "feed": env.from_string(FEED)}
 
 
 def kept(
-    skeleton: str, texts: list[str], listed: set[str], decodes: int = 1
-) -> tuple[str, list[tuple[int, range]]]:
-    """Return the skeleton with its holes filled, and where each text lies.
+    parts: list[str], listed: set[str], decodes: int = 1
+) -> tuple[str, dict[str, range]]:
+    """Return the parts as one text, and where each printed value lies in it.
 
-    A text that shows an address the list lacks, alone or with the text near it,
+    A value that shows an address the list lacks, alone or with the text near it,
     is left out, so no data makes guards/site.py refuse a file.
     """
-    texts, stay = list(texts), stays(texts, listed, decodes)
+    values = {i: part for i, part in enumerate(parts) if isinstance(part, Markup)}
+    may_go = [i for i, value in values.items() if not stays(value, listed, decodes)]
     for passes in range(2):
-        text, spans = filled(skeleton, texts)
-        out = touched(spans, safety.unlisted(text, listed, decodes), stay)
-        if not any(texts[i] for i in out):
-            return text, spans
-        # on a second find, every text that may go goes, so no data can chain finds
-        if passes == 1:
-            out = {i for i, _ in spans if not stay[i]}
-        for i in out:
-            texts[i] = ""
-    return filled(skeleton, texts)
+        text, spans = joined(parts)
+        found = list(safety.unlisted(text, listed, decodes))
+        out = [
+            i
+            for i in may_go
+            if any(s < spans[i].stop and spans[i].start < e for _, s, e in found)
+        ]
+        if not out:
+            break
+        # on a second find, every value that may go goes, so no data can chain finds
+        for i in may_go if passes else out:
+            parts[i] = ""
+    text, spans = joined(parts)
+    return text, {value: spans[i] for i, value in values.items()}
 
 
-def stays(texts: list[str], listed: set[str], decodes: int) -> list[bool]:
-    """Return which texts stay, such as a wallet's link: a listed address, no other."""
-    return [
-        not listed.isdisjoint(safety.ADDRESS.findall(text))
-        and not any(safety.unlisted(text, listed, decodes))
-        for text in texts
-    ]
+def joined(parts: list[str]) -> tuple[str, list[range]]:
+    """Return the parts as one text, and where each lies."""
+    ends = [0, *itertools.accumulate(map(len, parts))]
+    return "".join(parts), [range(*pair) for pair in itertools.pairwise(ends)]
 
 
-def touched(
-    spans: list[tuple[int, range]], found: Iterable[tuple], stay: list[bool]
-) -> set[int]:
-    """Return the texts that may go and overlap an address the list lacks."""
-    found = list(found)
-    return {
-        i
-        for i, at in spans
-        for _, start, end in found
-        if not stay[i] and start < at.stop and at.start < end
-    }
+def stays(text: str, listed: set[str], decodes: int) -> bool:
+    """Return whether a value stays, such as a wallet's link: a listed address only."""
+    return not listed.isdisjoint(safety.ADDRESS.findall(text)) and not any(
+        safety.unlisted(text, listed, decodes)
+    )
 
 
 def write(path: Path, text: str) -> None:
@@ -201,33 +164,31 @@ def write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
-def feed(proposals: list[content.Proposal], site_url: str, listed: set[str]) -> str:
-    """Return the Funding Required feed, each value left out as a page's can be."""
-    texts: list[str] = []
+FEED = """<rss version="2.0"><channel><title>Monero CCS: Funding Required</title>\
+<link>[[ site ]]/funding-required/</link>\
+<description>Proposals that need funding</description>\
+[% for item in items %]<item><title>[[ item.title ]]</title>\
+<link>[[ item.link ]]</link><guid>[[ item.link ]]</guid>\
+[% if item.date %]<pubDate>[[ item.date ]]</pubDate>[% endif %]\
+<description>[[ item.description ]]</description></item>[% endfor %]\
+</channel></rss>"""
 
-    def hole(value: str) -> str:
-        texts.append(shown(value))
-        return hole_at(len(texts) - 1)
 
-    rss = ET.Element("rss", version="2.0")
-    channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = "Monero CCS: Funding Required"
-    ET.SubElement(channel, "link").text = f"{site_url}/funding-required/"
-    ET.SubElement(channel, "description").text = "Proposals that need funding"
-    for proposal in proposals:
-        item = ET.SubElement(channel, "item")
-        ET.SubElement(item, "title").text = hole(proposal.title)
-        ET.SubElement(item, "link").text = hole(site_url + proposal.url)
-        ET.SubElement(item, "guid").text = hole(site_url + proposal.url)
-        if proposal.day:
-            ET.SubElement(item, "pubDate").text = hole(format_datetime(proposal.day))
-        # a reader shows the description as HTML, so its text is escaped as such
-        raised = f"Raised {proposal.raised} of {proposal.amount} XMR"
-        ET.SubElement(item, "description").text = hole(
-            escape(f"{raised}, by {proposal.author}")
-        )
-    skeleton = ET.tostring(rss, encoding="unicode")
-    return kept(skeleton, texts, listed, decodes=2)[0]
+def feed_items(
+    proposals: list[content.Proposal], site_url: str
+) -> list[dict[str, str]]:
+    return [
+        {
+            "title": it.title,
+            "link": site_url + it.url,
+            "date": format_datetime(it.day) if it.day else "",
+            # a reader shows it as HTML, so it is escaped here and again as it prints
+            "description": escape(
+                f"Raised {it.raised} of {it.amount} XMR, by {it.author}"
+            ),
+        }
+        for it in proposals
+    ]
 
 
 def write_proposals(
@@ -242,8 +203,7 @@ def write_proposals(
     for proposal in proposals:
         body = Markup(bodies.render(proposal.markdown))
         text, values = run.fill(template, {"it": proposal, "body": body})
-        # where the body went in, so nothing a template writes can widen it
-        at = next((at for value, at in values if value is body), range(0))
+        at = values.get(shown(body), range(0))
         spans[proposal.file] = [at.start, at.stop]
         write(out / proposal.file, text)
     # JSON, as a proposal's file name may hold any character
@@ -283,11 +243,12 @@ def main() -> None:
     site = content.build(given)
     run = Render(set(given.qr_codes))
     names = ["home", "proposal", "donate", *site.stage_pages]
-    pages = templates(template_dir, names, run.hole_for)
+    pages = templates(template_dir, names)
     write_proposals(run, pages["proposal"], site.proposals, out)
     write_lists(run, pages, site, out)
-    proposals = site.in_stage("funding-required")
-    write(out / "feed.xml", feed(proposals, given.site_url, run.listed))
+    items = feed_items(site.in_stage("funding-required"), given.site_url)
+    feed, _ = run.fill(pages["feed"], {"site": given.site_url, "items": items}, 2)
+    write(out / "feed.xml", feed)
     write_qr_codes(site.addresses_shown, given.qr_codes, out)
 
 
