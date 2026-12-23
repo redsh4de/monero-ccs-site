@@ -101,15 +101,15 @@ decoder.
 
 The folders in `deploy/` follow the machine that runs their files:
 
-| Folder           | Holds                                                                         | Runs on                                 |
-| :--------------- | :---------------------------------------------------------------------------- | :-------------------------------------- |
-| `deploy/` itself | `install.py`, the settings, the README and the shared scripts                 | Both servers                            |
-| `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                          |
-| `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                             |
-| `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                   |
-| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                            |
-| `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines  |
-| `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them |
+| Folder           | Holds                                                                         | Runs on                                   |
+| :--------------- | :---------------------------------------------------------------------------- | :---------------------------------------- |
+| `deploy/` itself | `install.py`, `setup.sh`, the settings, the README and the shared scripts     | Both servers; `setup.sh` on your computer |
+| `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                            |
+| `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                               |
+| `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                     |
+| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                              |
+| `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines    |
+| `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them   |
 
 Each script that imports the deploy's modules loads them through `modules.py`, from their
 own source, so a planted folder or a cached `.pyc` never runs. `modules.py` loads
@@ -170,8 +170,10 @@ from the keys in `release-signers.gpg`, and skips any other.
 `install.py` switches a machine to a release only after it checks it. It:
 
 - refuses a release older than the installed one, unless that release is still on disk;
+- installs the Debian packages in `deploy/packages` and `deploy/<role>/packages`;
 - unpacks the release into `/usr/local/lib/ccs/releases/N`, and points
   `/usr/local/lib/ccs/current` at it;
+- starts the release's paths and timers, and removes the units only the old one had;
 - on the web server, renders with the new release and lets nginx check the new site
   first;
 - goes back to the old release and its settings when any part of the switch fails or is
@@ -181,11 +183,15 @@ from the keys in `release-signers.gpg`, and skips any other.
 
 The units run from `current`, so scripts, render and design change together.
 
+**An automatic upgrade runs the old release's `install.py`; `setup.sh` runs the new
+one's.** So a change to `install.py` reaches automatic upgrades one release late. A
+release must keep every path and unit name that the old `install.py` reads.
+
 ---
 
 ## Units and timing
 
-Two path units and two timers start all the work.
+Two path units and three timers start all the work.
 
 | Unit                 | Starts when                                        | Runs                                             |
 | -------------------- | -------------------------------------------------- | ------------------------------------------------ |
@@ -194,10 +200,12 @@ Two path units and two timers start all the work.
 | `ccs-fetch.timer`    | Every hour, after a random wait of up to 5 minutes | `fetch.py`, for when the backend is silent       |
 | `ccs-update.service` | After every fetch, whatever its result             | `update.py`                                      |
 | `ccs-monitor.timer`  | Every 15 to 25 minutes                             | `monitor.py`                                     |
+| `ccs-upgrade.timer`  | Every hour, counted from boot                      | `upgrade.py`, which runs `install.py`            |
 
-`install.py` places one sandbox, `sandbox.conf`, beside each service on both machines.
-It takes away every privilege, device and namespace, and limits the system calls. Each
-unit opens only the sockets it needs, and the monitor only Tor's.
+Every `ccs-*` service runs in the sandbox of `sandbox.conf`, except `ccs-upgrade`, which
+runs `install.py` as root. The sandbox takes away every privilege, device and namespace,
+and limits the system calls. Each unit opens only the sockets it needs, and the monitor
+only Tor's.
 
 nginx, which serves every visitor, gets a sandbox of its own,
 `web/nginx-sandbox.conf`:

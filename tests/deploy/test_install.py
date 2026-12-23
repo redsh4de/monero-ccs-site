@@ -19,10 +19,12 @@ from installing import (
     PUSH_KEY,
     SYSTEMCTL_LOG,
     Machine,
+    host_key,
     make_certificate,
     push_key,
     values,
 )
+from guards.release import SUMS_CAP
 from harness import DEPLOY, REPO, replaced, run, stand_in
 from signing import publish
 from web import lay_out
@@ -30,17 +32,19 @@ from web import lay_out
 USAGE = "  install.py backend site-vN"
 
 
-def test_install_names_every_package_of_the_render_image():
+def test_a_release_lists_every_package_of_the_render_image():
     image = (REPO / "dev/Containerfile.render").read_text()
     packages = re.findall(r"python3-[a-z0-9-]+", image)
     assert packages
-    install = (DEPLOY / "install.py").read_text().split()
-    assert [name for name in packages if name not in install] == []
+    listed = (DEPLOY / "packages").read_text().split()
+    assert [name for name in packages if name not in listed] == []
 
 
-BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK)
+BACKEND = ("backend", "site-v1", "127.0.0.1", CCS_BACK, host_key())
 PUSHED = Path("/var/lib/ccs/in/values")
 SSHD_CONFIG = Path("/etc/ssh/sshd_config.d")
+UPGRADE_UNITS = ["ccs-upgrade.service", "ccs-upgrade.timer"]
+ROLE = "[Service]\nEnvironment=ROLE=%s\n"
 
 
 def ownership(path: Path) -> str:
@@ -50,8 +54,9 @@ def ownership(path: Path) -> str:
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory, keys):
-    """Return the machine with nothing installed, saved as "fresh"."""
+    """Return the machine with nothing installed and keys-only sshd, as "fresh"."""
     machine = Machine(tmp_path_factory.mktemp("machine"), keys)
+    (SSHD_CONFIG / "50-admin.conf").write_text("PasswordAuthentication no\n")
     machine.save("fresh")
     yield machine
     machine.stop()
@@ -70,7 +75,6 @@ def backend_install(machine) -> CompletedProcess[str]:
 def web_install(machine, backend_install) -> None:
     """Install the web server from release 1, add content and release 2, save "web"."""
     machine.restore("backend")
-    (SSHD_CONFIG / "50-admin.conf").write_text("PasswordAuthentication no\n")
     machine.install("web", "site-v1", "127.0.0.1", push_key(), first=True)
     lay_out(Path("/var/lib/ccs"))
     PUSHED.write_text(values())
@@ -118,24 +122,19 @@ def test_without_the_release_signers_keyring_nothing_is_installed(fresh):
 @pytest.mark.parametrize(
     "args",
     [
+        pytest.param(("backend", "v1", *BACKEND[2:]), id="a tag that is not site-vN"),
+        pytest.param(("both", *BACKEND[1:]), id="an unknown role"),
         pytest.param(
-            ("backend", "v1", "127.0.0.1", str(CCS_BACK)),
-            id="a tag that is not site-vN",
-        ),
-        pytest.param(
-            ("both", "site-v1", "127.0.0.1", str(CCS_BACK)), id="an unknown role"
-        ),
-        pytest.param(
-            ("backend", "site-v1", "127.0.0.1 x", str(CCS_BACK)),
+            ("backend", "site-v1", "127.0.0.1 x", *BACKEND[3:]),
             id="a web host with a second word",
         ),
         pytest.param(
-            ("backend", "site-v1", "127.0.0.1", "storage|x"),
+            (*BACKEND[:3], "storage|x", BACKEND[4]),
             id="a ccs-back folder that is not a plain path",
         ),
-        pytest.param(
-            ("backend", "site-v1", "127.0.0.1", str(CCS_BACK), "x"), id="an extra word"
-        ),
+        pytest.param(BACKEND[:4], id="no host key"),
+        pytest.param(("web", "site-v1"), id="a first web install without its key"),
+        pytest.param((*BACKEND, "x"), id="an extra word"),
     ],
 )
 def test_a_malformed_command_is_refused_with_the_usage(fresh, args):
@@ -160,7 +159,7 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
 )
 def test_the_public_name_as_web_host_is_refused(fresh, host, site):
     Path("/etc/ccs/config").write_text(f"SITE={site}\n")
-    args = ("backend", "site-v1", host, CCS_BACK)
+    args = ("backend", "site-v1", host, CCS_BACK, host_key())
     reason = "set WEB_HOST to the web server's own address, not the public name"
     fresh.install(*args, refusal=reason, first=True)
 
@@ -181,6 +180,7 @@ def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
 
 def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
     Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
+    Path("/etc/ccs/known_hosts").write_text(f"127.0.0.1 {host_key()}\n")
     reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
     fresh.install("backend", "site-v1", refusal=reason, first=True)
 
@@ -189,6 +189,11 @@ def test_the_backend_adds_a_setting_its_config_lacks(fresh):
     Path("/etc/ccs/config").write_text(f"RELEASES=file://{fresh.host}\n")
     fresh.install(*BACKEND, first=True)
     assert "WEB_HOST=127.0.0.1" in Path("/etc/ccs/config").read_text().splitlines()
+
+
+def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
+    reason = "no folder /srv/nowhere: is this the backend?"
+    fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
 
 
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
@@ -257,28 +262,17 @@ def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
     assert {path: ownership(path) for path in expected} == expected
 
 
-def test_the_web_servers_host_key_is_recorded_and_its_fingerprint_shown(
-    installed_backend, backend_install
-):
-    host_key = Path("/etc/ssh/ssh_host_ed25519_key.pub")
-    recorded = Path("/etc/ccs/known_hosts").read_text().split()
-    assert recorded[1:3] == host_key.read_text().split()[:2]
-    fingerprint = run("ssh-keygen", "-lf", host_key).stdout.split()[1]
-    assert fingerprint in backend_install.stdout
+def test_a_new_web_host_and_its_key_replace_the_known_host(installed_backend):
+    installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK, host_key())
+    known_hosts = Path("/etc/ccs/known_hosts").read_text()
+    assert known_hosts == f"127.0.0.2 {host_key()}\n"
 
 
-def test_a_new_web_hosts_key_is_recorded(installed_backend):
-    installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK)
-    run("ssh-keygen", "-F", "127.0.0.2", "-f", "/etc/ccs/known_hosts")
-
-
-def test_a_failed_switch_to_a_new_web_host_keeps_the_known_host_keys(installed_backend):
-    known_hosts = Path("/etc/ccs/known_hosts")
-    kept = known_hosts.read_text() + "# checked by hand\n"
-    known_hosts.write_text(kept)
-    args = ("backend", "site-v1", "192.0.2.1", CCS_BACK)
-    installed_backend.install(*args, refusal="Back on release 1")
-    assert known_hosts.read_text() == kept
+def test_a_host_key_with_a_second_line_is_refused(installed_backend):
+    """Such a line could mark any key as a certificate authority for any host."""
+    key = f"{host_key()}\n@cert-authority * {host_key()}"
+    args = ("backend", "site-v1", "127.0.0.1", CCS_BACK, key)
+    installed_backend.install(*args, refusal="the host key must be one line")
 
 
 def test_the_backends_alert_goes_only_through_the_monitors_proxy(
@@ -308,21 +302,12 @@ def test_the_backend_units_are_installed_each_service_with_the_sandbox(
     units = ["ccs-values.service", "ccs-values.path", "ccs-push.service"]
     units += ["ccs-monitor.service", "ccs-monitor.timer"]
     installed = {UNITS / unit: deploy / "backend" / unit for unit in units}
+    installed |= {UNITS / unit: deploy / unit for unit in UPGRADE_UNITS}
+    assert (UNITS / "ccs-upgrade.service.d/role.conf").read_text() == ROLE % "backend"
     for service in ("ccs-values", "ccs-push", "ccs-monitor"):
         installed[UNITS / f"{service}.service.d/sandbox.conf"] = deploy / "sandbox.conf"
     assert differing(installed) == []
     assert not (UNITS / "ccs-.service.d").exists()
-
-
-def test_the_backend_prints_the_files_still_to_place_and_the_web_servers_command(
-    installed_backend, backend_install
-):
-    lines = backend_install.stdout.splitlines()
-    assert [line for line in lines if line.startswith("Still to place")] == [
-        "Still to place by hand: /etc/ccs/addresses.txt",
-        "Still to place by hand: /etc/ccs/addresses.txt.asc",
-    ]
-    assert f"  install.py web site-v1 <backend IP address> '{push_key()}'" in lines
 
 
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
@@ -333,9 +318,13 @@ PASSWORDS = (
 )
 
 
-def test_an_sshd_that_takes_passwords_stops_the_web_install(installed_backend):
-    args = ("web", "site-v1", "127.0.0.1", push_key())
-    installed_backend.install(*args, refusal=PASSWORDS, first=True)
+@pytest.mark.parametrize("role", ["backend", "web"])
+def test_an_sshd_that_takes_passwords_stops_either_install(installed_backend, role):
+    (SSHD_CONFIG / "50-admin.conf").unlink()
+    web = ("web", "site-v1", "127.0.0.1", push_key())
+    installed_backend.install(
+        *(BACKEND if role == "backend" else web), refusal=PASSWORDS
+    )
 
 
 def test_the_web_install_leaves_sshds_config_as_it_was(installed_web):
@@ -391,6 +380,13 @@ def test_the_web_users_are_made_as_sysusers_conf_declares(installed_web):
     assert expiry != "", "ccs-update's account has no expiry date, so it is not locked"
 
 
+def test_apt_shows_only_its_errors_and_asks_no_questions(installed_web, tmp_path):
+    script = '#!/bin/sh\necho progress\necho "asks $DEBIAN_FRONTEND" >&2\n'
+    path = stand_in(tmp_path, "apt-get", script)
+    said = installed_web.install("web", "site-v1", PATH=path)
+    assert "progress" not in said.stdout and "asks noninteractive" in said.stderr
+
+
 def test_the_web_folders_are_made_and_a_changed_mode_is_put_back(installed_web):
     ccs = Path("/var/lib/ccs")
     expected = {
@@ -424,6 +420,8 @@ def test_the_web_units_and_nginx_site_are_installed_each_service_with_the_sandbo
     units = ["ccs-fetch.service", "ccs-fetch.path", "ccs-fetch.timer"]
     units += ["ccs-update.service"]
     installed = {UNITS / unit: deploy / "web" / unit for unit in units}
+    installed |= {UNITS / unit: deploy / unit for unit in UPGRADE_UNITS}
+    assert (UNITS / "ccs-upgrade.service.d/role.conf").read_text() == ROLE % "web"
     for service in ("ccs-fetch", "ccs-update"):
         installed[UNITS / f"{service}.service.d/sandbox.conf"] = deploy / "sandbox.conf"
     installed[Path("/etc/nginx/sites-enabled/ccs.conf")] = deploy / "web/nginx.conf"
@@ -459,13 +457,13 @@ def test_the_push_key_works_only_from_the_backends_address(installed_web):
         pytest.param(
             "127.0.0.1",
             'ssh-ed25519 AAAA" evil',
-            "the push key must be the one line",
+            "the push key must be one line",
             id="a key with a quote",
         ),
         pytest.param(
             "127.0.0.1",
             "{key}\n{key}",
-            "the push key must be the one line",
+            "the push key must be one line",
             id="a key with a second line",
         ),
         pytest.param("1.2.3.4 x", "{key}", USAGE, id="an address with a space"),
@@ -493,6 +491,146 @@ def test_an_upgrade_is_announced_on_the_alert_channel(installed_web, server):
     result = installed_web.install("web", "site-v2")
     assert server.alerts() == ["ccs install: site-v2, web role"]
     assert "The alert channel has the install." in result.stdout.splitlines()
+
+
+UPGRADE = LIB / "current/deploy/upgrade.py"
+FAILED = (
+    "ccs upgrade: site-v2 failed to install, web role; see journalctl -u ccs-upgrade"
+)
+
+
+@pytest.fixture
+def next_release(installed_web, server, keys) -> Path:
+    """Publish release 2 on server, and use server; return its SHA256SUMS."""
+    publish(server.state, 2, keys)
+    shutil.copy(server.credentials / "alert_url", "/etc/ccs/alert_url")
+    with open("/etc/ccs/config", "a") as config:
+        config.write(f"RELEASES={server.url}\n")
+    return server.state / "download/site-v2/SHA256SUMS"
+
+
+def check(server, times=1, role="web", refusal=None, **env) -> str:
+    """Run the hourly look for the next release that many times; return its stderr."""
+    env = {"RELEASES": server.url, **env}
+    for _ in range(times):
+        result = run(UPGRADE, role, refusal=refusal, env=env)
+    return result.stderr
+
+
+def test_24_checks_install_the_next_release_and_failed_ones_count_for_nothing(
+    installed_web, next_release, server
+):
+    sums = next_release.read_bytes()
+    check(server, 12)
+    server.fail()
+    check(server)
+    server.fail(False)
+    next_release.write_bytes(sums.ljust(SUMS_CAP + 1, b"\n"))
+    check(server)
+    next_release.write_bytes(sums)
+    check(server, 11)
+    assert installed_web.installed() == str(LIB / "releases/1")
+    check(server)
+    assert installed_web.installed() == str(LIB / "releases/2")
+    assert server.alerts() == ["ccs install: site-v2, web role"]
+
+
+def test_a_changed_sha256sums_starts_the_wait_again(
+    installed_web, next_release, server
+):
+    check(server, 23)
+    with open(next_release, "a") as sums:
+        sums.write("\n")
+    check(server)
+    assert installed_web.installed() == str(LIB / "releases/1")
+
+
+def test_a_failed_upgrade_alerts_once_and_tries_again_unless_it_went_back(
+    installed_web, next_release, server, tmp_path
+):
+    """The second stand-in stops install.py and upgrade.py, as systemd stops a unit."""
+    check(server, 23)
+    no_apt = stand_in(tmp_path / "apt", "apt-get", "#!/bin/sh\nexit 100\n")
+    check(server, 2, refusal="exit status 100", PATH=no_apt)
+    assert len(server.alerts()) == 1
+    stop = '#!/bin/sh\nkill -TERM "$PPID" "$(cut -d" " -f4 /proc/$PPID/stat)"\n'
+    stopped = stand_in(tmp_path / "stop", "systemd-sysusers", stop)
+    check(server, refusal="Back on release 1", PATH=stopped)
+    check(server)
+    assert installed_web.installed() == str(LIB / "releases/1")
+    assert server.alerts() == [FAILED] * 2
+    installed_web.install("web", "site-v1")
+    check(server, 24)
+    assert installed_web.installed() == str(LIB / "releases/2")
+
+
+def test_a_failed_upgrades_alert_is_posted_again_until_it_arrives(
+    installed_web, next_release, server, tmp_path
+):
+    check(server, 23)
+    alert_url = Path("/etc/ccs/alert_url")
+    working = alert_url.read_text()
+    alert_url.write_text("http://127.0.0.1:9/\n")
+    no_apt = stand_in(tmp_path / "apt", "apt-get", "#!/bin/sh\nexit 100\n")
+    check(server, 2, refusal="exit status 100", PATH=no_apt)
+    alert_url.write_text(working)
+    check(server)
+    assert server.alerts() == [FAILED, "ccs install: site-v2, web role"]
+
+
+def test_an_upgrade_killed_during_its_switch_alerts_at_the_next_check(
+    installed_web, next_release, server, tmp_path
+):
+    """The stand-in kills install.py and upgrade.py, as a power loss would."""
+    check(server, 23)
+    kill = '#!/bin/sh\nkill -KILL "$PPID" "$(cut -d" " -f4 /proc/$PPID/stat)"\n'
+    killed = stand_in(tmp_path, "systemd-sysusers", kill)
+    check(server, refusal="", PATH=killed)
+    check(server)
+    assert server.alerts() == [FAILED]
+
+
+def test_an_upgrade_installs_only_the_sha256sums_that_waited(
+    installed_web, next_release, server, tmp_path
+):
+    """The stand-in swaps the file between the last check and install.py's download."""
+    signed = next_release.rename(tmp_path / "signed")
+    next_release.write_text("another file\n")
+    check(server, 23)
+    script = f"#!/bin/sh\ncp {signed} {next_release}\n"
+    swap = stand_in(tmp_path / "apt", "apt-get", script)
+    refusal = "site-v2 isn't the one upgrade.py waited for"
+    check(server, refusal=refusal, PATH=swap)
+    assert installed_web.installed() == str(LIB / "releases/1")
+
+
+def test_the_hold_file_keeps_the_machine_from_looking(next_release, server):
+    Path("/etc/ccs/hold").touch()
+    check(server)
+    assert server.calls("/download/") == 0
+
+
+def test_the_backend_installs_24_checks_after_the_site_as_nobody_through_tor(
+    installed_backend, server, keys
+):
+    """The stand-in sits outside pytest's folders, which only root can enter."""
+    publish(server.state, 2, keys)
+    script = (
+        '#!/bin/sh\necho "$(id -un) $ALL_PROXY" >&2\n'
+        'exec env -u ALL_PROXY /usr/bin/curl "$@"\n'
+    )
+    path = stand_in(Path("/run/upgrade-curl"), "curl", script)
+    env = {"PATH": path, "http_proxy": "http://127.0.0.1:9"}
+    site = Path("/var/lib/ccs-monitor/releases/1")
+    site.mkdir(parents=True)
+    check(server, 24, "backend", **env)
+    assert server.calls("/download/") == 0
+    site.rename(site.with_name("2"))
+    said = check(server, 23, "backend", **env)
+    assert said == "nobody socks5h://localhost/run/tor/socks\n"
+    assert installed_backend.installed() == str(LIB / "releases/1")
+    check(server, 1, "backend", **env)
+    assert installed_backend.installed() == str(LIB / "releases/2")
 
 
 @pytest.fixture
@@ -565,15 +703,19 @@ def test_a_release_that_fails_to_render_is_refused_and_the_old_one_comes_back(
     assert differing(installed) == []
 
 
-def test_a_failed_backend_upgrade_brings_back_its_config(upgraded):
-    """The new web host's key cannot be read, after the config names it."""
+def test_a_failed_backend_upgrade_brings_back_its_config_and_known_host(
+    upgraded, tmp_path
+):
+    """The switch fails after it writes both, as it writes a drop-in; the undo works."""
     upgraded.publish(11)
-    config = Path("/etc/ccs/config").read_text()
-    Path("/etc/ccs/known_hosts").write_text("")
-    args = ("backend", "site-v11", "other.example", CCS_BACK)
-    upgraded.install(*args, refusal="Back on release 2")
+    files = [Path("/etc/ccs/config"), Path("/etc/ccs/known_hosts")]
+    kept = {path: path.read_text() for path in files}
+    install = '#!/bin/sh\ncase "$*" in *.path.d) rm "$0"; exit 1 ;; esac\n'
+    path = stand_in(tmp_path, "install", install + 'exec /usr/bin/install "$@"\n')
+    args = ("backend", "site-v11", "192.0.2.1", CCS_BACK, host_key())
+    upgraded.install(*args, refusal="Back on release 2", PATH=path)
     assert upgraded.installed() == str(LIB / "releases/2")
-    assert Path("/etc/ccs/config").read_text() == config
+    assert {path: path.read_text() for path in kept} == kept
 
 
 def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):
@@ -647,6 +789,45 @@ def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
     SYSTEMCTL_LOG.write_text("")
     upgraded.install("web", "site-v17", refusal="Back on release 2", PATH=path)
     assert "ccs-extra.timer" not in SYSTEMCTL_LOG.read_text()
+
+
+def test_an_upgrade_installs_the_packages_that_the_new_release_lists(
+    upgraded, tmp_path
+):
+    """The stand-ins for apt-get find the new package never, or only after an update."""
+
+    def add(tree: Path) -> None:
+        with open(tree / "deploy/web/packages", "a") as packages:
+            packages.write("new-package  # a comment, which apt never sees\n")
+
+    upgraded.publish(40, edit=add)
+    never = '#!/bin/sh\ncase "$*" in *new-package*) exit 100 ;; esac\n'
+    path = stand_in(tmp_path / "never", "apt-get", never)
+    upgraded.install("web", "site-v40", refusal="exit status 100", PATH=path)
+    assert sorted(os.listdir(LIB / "releases")) == ["1", "2"]
+    updated = tmp_path / "updated"
+    later = f"""#!/bin/sh
+case "$*" in *#*) exit 100 ;; *update*) touch {updated} ;;
+  *new-package*) [ -e {updated} ] ;; esac
+"""
+    path = stand_in(tmp_path / "later", "apt-get", later)
+    upgraded.install("web", "site-v40", PATH=path)
+    assert upgraded.installed() == str(LIB / "releases/40") and updated.exists()
+
+
+def test_a_new_releases_timer_starts_with_it_and_its_service_in_a_sandbox(upgraded):
+    def add(tree: Path) -> None:
+        shutil.copy(tree / "deploy/ccs-upgrade.timer", tree / "deploy/ccs-new.timer")
+        shutil.copy(
+            tree / "deploy/ccs-upgrade.service", tree / "deploy/ccs-new.service"
+        )
+
+    upgraded.publish(41, edit=add)
+    SYSTEMCTL_LOG.write_text("")
+    upgraded.install("web", "site-v41")
+    started = [row for row in SYSTEMCTL_LOG.read_text().splitlines() if "--now" in row]
+    assert any(row.startswith("enable") and "ccs-new.timer" in row for row in started)
+    assert (UNITS / "ccs-new.service.d/sandbox.conf").exists()
 
 
 def test_an_undo_that_stops_still_shows_its_log(upgraded):

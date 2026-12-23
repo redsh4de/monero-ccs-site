@@ -15,6 +15,6 @@ podman run --rm --network=none -v "$PWD:/w:ro,z" -w /w ccs-tests sh -eu -c '
     --explicit-package-bases --check-untyped-defs deploy/*.py deploy/*/*.py
   pydocstyle --convention=pep257 \
     --add-ignore=D100,D101,D102,D103,D105,D107 deploy dev tests
-  shellcheck dev/*.sh tests/*.sh tests/deploy/*.sh
+  shellcheck deploy/*.sh dev/*.sh tests/*.sh tests/deploy/*.sh
   python3 -B -m pytest -q tests
 '

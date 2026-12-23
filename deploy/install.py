@@ -1,10 +1,11 @@
 #!/usr/bin/python3 -I
 """Install one machine from a signed release, or upgrade it to a newer one.
 
-  install.py backend site-vN [<web server address> <ccs-back folder>]
+  install.py backend site-vN [<web server address> <ccs-back folder> '<its host key>']
   install.py web site-vN [<backend IP address> '<push key>']
 
-Exit: 0 installed, 1 refused or failed, 2 usage.
+Exit: 0 installed, 1 refused or failed, 2 usage, 3 the switch failed; the log says how
+far it went back.
 """
 
 import contextlib
@@ -41,15 +42,6 @@ TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
 # what an undo puts back as it was
 SAVED = [CONFIG, AUTHORIZED_KEYS, KNOWN_HOSTS]
 ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
-# curl and git need ca-certificates for TLS, but only recommend it
-PACKAGES = """
-    ca-certificates curl git gpgv
-    python3-yaml python3-markdown-it python3-mdit-py-plugins python3-jinja2
-""".split()
-ROLE_PACKAGES = {
-    "web": ["nginx", "openssh-server", "rsync"],
-    "backend": ["openssh-client", "tor", "libnss-systemd", "gpg"],
-}
 # sh runs it on each push; the \" are quotes inside the command="..." option. Its folder
 # stays tmpfiles.conf's /var/lib/ccs/in, whatever CCS_DIR install.py runs with.
 PUSH_COMMAND = (
@@ -60,6 +52,7 @@ PUSH_COMMAND = (
     r" && mv \"$f\" /var/lib/ccs/in/values"
 )
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
+ARGS = {"backend": 3, "web": 2}
 
 
 def usage() -> NoReturn:
@@ -152,25 +145,24 @@ def check_backend_config(settings: dict[str, str]) -> None:
             print(f"{name} is missing or malformed: {value!r}", file=sys.stderr)
             usage()
 
-    # the public name can point at the old site, and ssh would trust its key
+    # the public name can point at the old site
     public = settings.get("SITE", lib.SITE).split("://", 1)[-1].split("/", 1)[0]
     if settings["WEB_HOST"].lower().rstrip(".") == public.lower().rstrip("."):
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
+    if not os.path.isdir(settings["CCS_BACK"]):
+        raise lib.Stop(f"no folder {settings['CCS_BACK']}: is this the backend?")
     # values.py and the monitor read these as temporary users
     found = "\n".join(unreadable(settings["CCS_BACK"]))
     if found:
         raise lib.Stop(f"make ccs-back's files readable by all users: {found}")
 
 
-def check_push_key_args(backend_ip: str, push_key: str) -> None:
-    """Check the two values of the push key's line."""
-    # sshd matches from= to a host name only with UseDNS on
-    if not re.fullmatch(r"[0-9A-Fa-f.:]+", backend_ip):
-        usage()
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", push_key):
-        raise lib.Stop("the push key must be the one line install.py backend printed")
+def check_key(key: str, name: str) -> None:
+    """Stop unless the key is one line of an ed25519 public key file."""
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
+        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
 
 
 def make_keyrings_readable() -> None:
@@ -180,16 +172,29 @@ def make_keyrings_readable() -> None:
             path.chmod(0o644)
 
 
-def install_packages(role: str) -> None:
-    """Install the role's packages, but not the ones they only recommend."""
+def install_packages(deploy: Path, role: str) -> None:
+    """Install the packages a release lists for the role, and none they recommend."""
+    lists = [deploy / "packages", deploy / role / "packages"]
+    rows = [row for path in lists for row in path.read_text().splitlines()]
+    packages = [word for row in rows for word in row.partition("#")[0].split()]
+    # install waits while the daily security fixes hold dpkg's lock
+    apt = ["apt-get", "-qq", "-o", "DPkg::Lock::Timeout=300"]
     options = ["-y", "--no-upgrade", "--no-install-recommends"]
-    lib.run("apt-get", "install", *options, *PACKAGES, *ROLE_PACKAGES[role])
+    install = [*apt, "install", *options, *packages]
+    env = {**os.environ, "DEBIAN_FRONTEND": "noninteractive"}
+    if not lib.succeeds(*install, stdout=subprocess.DEVNULL, env=env):
+        # apt's lists may be as old as the setup
+        lib.run(*apt, "update", env=env)
+        lib.run(*install, stdout=subprocess.DEVNULL, env=env)
 
 
-def download_release(version: int, release: Path, old: Path | None, host: str) -> None:
-    """Download the release from host, verify it, then rename it into place.
+def download_release(
+    role: str, version: int, release: Path, old: Path | None, host: str
+) -> None:
+    """Download the release, verify it, install its packages, and move it into place.
 
-    A release older than the one installed is refused.
+    A release older than the one installed is refused, and so is one whose SHA256SUMS
+    is not the file that upgrade.py waited for.
     """
     if old and version < int(old.name):
         raise lib.Stop(f"{tag_for(version)} is older than the installed release")
@@ -205,15 +210,20 @@ def download_release(version: int, release: Path, old: Path | None, host: str) -
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
         ):
             raise lib.Stop(f"{tag_for(version)} doesn't verify")
+        waited = os.environ.get("SUMS_SHA256")
+        if waited and waited != lib.sha256((download / "SHA256SUMS").read_bytes()):
+            raise lib.Stop(f"{tag_for(version)} isn't the one upgrade.py waited for")
+        install_packages(tree / "deploy", role)
         lib.rename_synced(tree, release)
     finally:
         lib.remove(download)
 
 
-def unit_files(folder: Path) -> list[Path]:
-    """Return the folder's services, paths and timers."""
-    kinds = ["service", "path", "timer"]
-    return [unit for kind in kinds for unit in sorted(folder.glob(f"*.{kind}"))]
+def unit_files(release: Path, role: str, *kinds: str) -> list[Path]:
+    """Return the release's units of those kinds for the role."""
+    folders = [release / "deploy" / role, release / "deploy"]
+    found = [folder.glob(f"*.{kind}") for folder in folders for kind in kinds]
+    return [unit for units in found for unit in sorted(units)]
 
 
 def install_web_files(source: Path) -> None:
@@ -230,19 +240,26 @@ def install_web_files(source: Path) -> None:
 
 def install_files(release: Path, role: str, other: Path | None) -> None:
     """Install the role's units and files; remove each unit only the other has."""
-    source = release / "deploy" / role
-    others = unit_files(other / "deploy" / role) if other else []
-    for unit in others:
-        if (UNITS / unit.name).exists() and not (source / unit.name).exists():
+    kinds = ["service", "path", "timer"]
+    units = unit_files(release, role, *kinds)
+    names = [unit.name for unit in units]
+    for unit in unit_files(other, role, *kinds) if other else []:
+        if (UNITS / unit.name).exists() and unit.name not in names:
             lib.run("systemctl", "disable", "--now", "--", unit.name)
             lib.remove(UNITS / unit.name)
             lib.remove(UNITS / f"{unit.name}.d")
-    lib.run("install", "-m", "0644", *unit_files(source), UNITS)
-    for service in sorted(source.glob("*.service")):
-        sandbox = UNITS / f"{service.name}.d/sandbox.conf"
-        lib.run("install", "-D", "-m", "0644", release / "deploy/sandbox.conf", sandbox)
+    lib.run("install", "-m", "0644", *units, UNITS)
+    upgrade = UNITS / "ccs-upgrade.service.d"
+    lib.run("install", "-d", upgrade)
+    lib.write(upgrade / "role.conf", f"[Service]\nEnvironment=ROLE={role}")
+    for unit in units:
+        if unit.suffix == ".service" and unit.name != "ccs-upgrade.service":
+            sandbox = UNITS / f"{unit.name}.d/sandbox.conf"
+            lib.run(
+                "install", "-D", "-m", "0644", release / "deploy/sandbox.conf", sandbox
+            )
     if role == "web":
-        install_web_files(source)
+        install_web_files(release / "deploy/web")
 
 
 def write_backend_units(ccs_back: str) -> None:
@@ -262,7 +279,14 @@ def write_backend_units(ccs_back: str) -> None:
     )
 
 
-def start_backend(settings: dict[str, str]) -> None:
+def enable_units(release: Path, role: str) -> None:
+    """Start the release's paths and timers, now and at each boot."""
+    units = [unit.name for unit in unit_files(release, role, "path", "timer")]
+    lib.run("systemctl", "daemon-reload")
+    lib.run("systemctl", "enable", "--now", "--quiet", *units)
+
+
+def start_backend(release: Path, settings: dict[str, str]) -> None:
     """Make the backend's keys and files on the first install; start its units."""
     push_key, heartbeat_url = lib.ETC / "push_key", lib.ETC / "heartbeat_url"
     if not push_key.exists():
@@ -272,25 +296,9 @@ def start_backend(settings: dict[str, str]) -> None:
     heartbeat_url.touch()
     push_key.chmod(0o600)
     heartbeat_url.chmod(0o600)
-    web_host = settings["WEB_HOST"]
-    found = ["ssh-keygen", "-F", web_host, "-f", KNOWN_HOSTS]
-    if not lib.succeeds(*found, capture_output=True):
-        with open(KNOWN_HOSTS, "w") as file:
-            lib.run("ssh-keyscan", "-q", "-t", "ed25519", web_host, stdout=file)
-        if not lib.has_data(KNOWN_HOSTS):
-            raise lib.Stop(f"can't read {web_host}'s host key")
-
     write_backend_units(settings["CCS_BACK"])
-    lib.run("systemctl", "daemon-reload")
-    lib.run(
-        "systemctl", "enable", "--now", "tor", "ccs-values.path", "ccs-monitor.timer"
-    )
-
-    print(
-        "The web server's host key; check it matches"
-        " ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub there:"
-    )
-    lib.run("ssh-keygen", "-lf", KNOWN_HOSTS)
+    lib.run("systemctl", "enable", "--now", "--quiet", "tor")
+    enable_units(release, "backend")
 
 
 def write_push_key(backend_ip: str, push_key: str) -> None:
@@ -319,11 +327,11 @@ def renders() -> bool:
     return not CERT.exists() or lib.succeeds("nginx", "-t")
 
 
-def start_web(tag: str) -> None:
+def start_web(release: Path) -> None:
     """Start the units, and stop unless the new release renders."""
-    lib.run("systemctl", "daemon-reload")
-    lib.run("systemctl", "enable", "--now", "ccs-fetch.path", "ccs-fetch.timer")
+    enable_units(release, "web")
     if not renders():
+        tag = folder_tag(release)
         raise lib.Stop(f"{tag} failed to render, or nginx refused its site")
     if CERT.exists():
         lib.run("systemctl", "restart", "nginx")
@@ -332,7 +340,7 @@ def start_web(tag: str) -> None:
     else:
         print(
             "Put the certificate in /etc/ssl/ccs/ (fullchain.pem,"
-            " privkey.pem), then run this command again."
+            " privkey.pem), then run setup.sh again."
         )
 
 
@@ -353,9 +361,9 @@ def folder_tag(release: Path) -> str:
 def start_role(role: str, release: Path, settings: dict[str, str]) -> None:
     """Start the role on the release in current."""
     if role == "backend":
-        start_backend(settings)
+        start_backend(release, settings)
     else:
-        start_web(folder_tag(release))
+        start_web(release)
 
 
 @dataclass
@@ -373,9 +381,11 @@ class Install:
 def switch(install: Install) -> None:
     """Place the new release, write the settings given, and start the role."""
     place(install.role, install.new, install.old)
-    if any(install.given):
+    if install.given:
         if install.role == "backend":
+            web_host, _, host_key = install.given
             write_backend_config(install.settings)
+            lib.write(KNOWN_HOSTS, f"{web_host} {host_key}")
         else:
             write_push_key(*install.given)
     start_role(install.role, install.new, install.settings)
@@ -424,15 +434,7 @@ def announce(role: str, tag: str) -> None:
     if not lib.has_data(ALERT_URL):
         print(f"{ALERT_URL} is empty, so no alert reaches anyone yet.")
         return
-    env = {**os.environ, "CREDENTIALS_DIRECTORY": str(lib.ETC)}
-    if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend posts through Tor, so the alert service never learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    with tempfile.TemporaryDirectory() as folder:
-        message = f"ccs install: {tag}, {role} role"
-        posted = lib.post_alert(message, Path(folder, "outbox"), env)
-    if posted:
+    if lib.post_from_root(role, f"ccs install: {tag}, {role} role"):
         print("The alert channel has the install.")
     else:
         print(
@@ -441,24 +443,13 @@ def announce(role: str, tag: str) -> None:
         )
 
 
-def print_next_steps(role: str, tag: str) -> None:
-    """Name the files still to place, and on the backend the web server's command."""
-    for path in ADDRESS_FILES:
-        if not path.exists():
-            print(f"Still to place by hand: {path}")
-    if role == "backend":
-        push_key = (lib.ETC / "push_key.pub").read_text().rstrip("\n")
-        print("On the web server, run:")
-        print(f"  install.py web {tag} <backend IP address> '{push_key}'")
-
-
 def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
-    tag = folder_tag(install.new)
-    announce(install.role, tag)
-    print_next_steps(install.role, tag)
+    # the next release waits its full time again, even one that went back
+    lib.remove(lib.UPGRADE_DIR)
+    announce(install.role, folder_tag(install.new))
 
 
 def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
@@ -471,18 +462,25 @@ def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
             f"put the release signers' keyring in {lib.RELEASE_SIGNERS} first"
         )
     settings = load_config()
+    kept = KNOWN_HOSTS if role == "backend" else AUTHORIZED_KEYS
+    if not args and not kept.exists():
+        usage()
     if role == "backend":
-        if any(args):
-            settings.update(WEB_HOST=args[0], CCS_BACK=args[1])
+        if args:
+            settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
+            check_key(host_key, "host key")
         check_backend_config(settings)
     else:
-        if any(args) or not AUTHORIZED_KEYS.exists():
-            check_push_key_args(*args)
+        if args:
+            address, push_key = args
+            # sshd matches from= to a host name only with UseDNS on
+            if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
+                usage()
+            check_key(push_key, "push key")
         check_tls_key()
     make_keyrings_readable()
-    install_packages(role)
-    if role == "web":
-        check_keys_only()
+    install_packages(lib.DEPLOY, role)
+    check_keys_only()
     return settings
 
 
@@ -547,7 +545,7 @@ def switch_over(install: Install) -> None:
             go_back(install, saved)
         finally:
             show_log(stderr)
-        sys.exit(1)
+        sys.exit(lib.WENT_BACK)
     try:
         lib.remove(saved)
         finish(install)
@@ -565,9 +563,9 @@ def main() -> None:
     # raise would kill a running apt-get
     for number in STOPS:
         signal.signal(number, signal.SIG_DFL)
-    role, tag, *args = (sys.argv[1:] + ["", "", "", ""])[:4]
+    role, tag, *args = sys.argv[1:] if len(sys.argv) > 2 else ["", ""]
     version = version_of(tag)
-    if role not in ["backend", "web"] or version is None or len(sys.argv) > 5:
+    if role not in ARGS or version is None or len(args) not in (0, ARGS[role]):
         usage()
     lock = open(LOCK, "w")
     try:
@@ -582,7 +580,8 @@ def main() -> None:
     old = Path(os.readlink(current)) if current.is_symlink() else None
     downloaded = not new.is_dir()
     if downloaded:
-        download_release(version, new, old, settings.get("RELEASES", lib.RELEASES))
+        host = settings.get("RELEASES", lib.RELEASES)
+        download_release(role, version, new, old, host)
     switch_over(Install(role, new, old, downloaded, settings, args))
 
 

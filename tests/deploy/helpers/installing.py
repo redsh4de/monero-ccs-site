@@ -21,7 +21,8 @@ SYSTEMCTL_LOG = Path("/run/systemctl.log")
 # each system path the scripts or tests write; one left out leaks into later tests
 STATE = """etc/ccs usr/local/lib/ccs etc/systemd/system etc/tmpfiles.d etc/sysusers.d
     etc/nginx/sites-enabled etc/ssh/sshd_config.d etc/ssl/ccs var/lib/ccs srv/ccs-back
-    var/lib/systemd/linger home etc/passwd etc/group etc/shadow etc/gshadow""".split()
+    var/lib/ccs-upgrade var/lib/ccs-monitor var/lib/systemd/linger home etc/passwd
+    etc/group etc/shadow etc/gshadow""".split()
 # with MERGE, a start returns at once, as systemd does when a run is already going
 SYSTEMCTL = f"""#!/bin/sh
 echo "$*" >>{SYSTEMCTL_LOG}
@@ -37,8 +38,13 @@ def values() -> str:
 
 
 def push_key() -> str:
-    """Return the backend's public push key, as install.py backend prints it."""
+    """Return the backend's public push key, as setup.sh gives it to install.py web."""
     return Path(f"{PUSH_KEY}.pub").read_text().strip()
+
+
+def host_key() -> str:
+    """Return this machine's SSH host key, as setup.sh gives it to install.py."""
+    return Path("/etc/ssh/ssh_host_ed25519_key.pub").read_text().strip()
 
 
 def proposal(

@@ -1,0 +1,7 @@
+[Unit]
+Description=Install the next CCS release once it has stayed published
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/ccs/config
+ExecStart=/usr/local/lib/ccs/current/deploy/upgrade.py ${ROLE}

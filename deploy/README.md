@@ -11,21 +11,13 @@ design.
 
 ## Set up
 
-Set up the backend first: its install prints the command for the web server.
+Both machines must run Debian 13, and let you in as root with your SSH key, never a
+password. `setup.sh` installs them over SSH, from your own computer. Before you run it:
 
-```
-.. BACKEND .....................                      .. WEB SERVER ..................
-:                              :                      :                              :
-: +--------------------------+ :     the command      : +--------------------------+ :
-: |  1. install.py backend   |------------------------->|    2. install.py web     | :
-: +--------------------------+ :                      : +--------------------------+ :
-:                              :                      :                              :
-: +--------------------------+ :   its fingerprint    : +--------------------------+ :
-: |    4. compare the two    |<-------------------------|    3. ssh-keygen -lf     | :
-: +--------------------------+ :                      : +--------------------------+ :
-:                              :                      :                              :
-................................                      ................................
-```
+- Load your key into `ssh-agent`, as `setup.sh` never asks for a passphrase.
+- Connect to each machine once, and check its host key against your provider's console.
+- For another address, port or key, give the machine's address its own entry in your
+  `~/.ssh/config`. The backend always pushes to the web server's port 22.
 
 Watch both machines' disks with your usual monitoring. A full or read-only disk stops
 the site's updates, but not the site.
@@ -37,11 +29,11 @@ ccs.getmonero.org.
 
 ### Check the release
 
-Check the release once, on your own computer, and copy it to both machines. Its
-`install.py` runs as root, and nothing on a new machine checks it first. Both machines
-also need four files in `/etc/ccs/`. The release signers give you `release-signers.gpg`.
-The address signer gives you `address-signers.gpg`, `addresses.txt` and
-`addresses.txt.asc`, made as in [The address list](docs/RELEASING.md#the-address-list).
+Check the release once, on your own computer. Its scripts run as root, and nothing on a
+new machine checks them first. Both machines also need four files in `/etc/ccs/`, which
+`setup.sh` copies. The release signers give you `release-signers.gpg`. The address
+signer gives you `address-signers.gpg`, `addresses.txt` and `addresses.txt.asc`, made as
+in [The address list](docs/RELEASING.md#the-address-list).
 
 1. In a folder with the four files, show the keyrings' fingerprints. Compare each with
    the one its owner publishes, for example in `utils/gpg_keys/` of the monero
@@ -65,51 +57,38 @@ The address signer gives you `address-signers.gpg`, `addresses.txt` and
    sha256sum --check SHA256SUMS
    ```
 
-3. Copy the four files and the release to both machines. The web server refuses values
-   that the backend stamped over 5 minutes ahead, so `systemd-timesyncd` keeps the clocks
-   right:
+3. Unpack it beside the four files:
 
    ```sh
-   for host in <backend address> <web server address>; do
-     ssh "root@$host" 'apt install -y systemd-timesyncd && install -d /etc/ccs site-vN'
-     scp release-signers.gpg address-signers.gpg addresses.txt addresses.txt.asc \
-       "root@$host:/etc/ccs/"
-     ssh "root@$host" tar -xf - -C site-vN <ccs-site-vN.tar
-   done
+   mkdir site-vN && tar -xf ccs-site-vN.tar -C site-vN
    ```
 
-### The backend
+### Install
 
-Run these steps as root on the backend, in `site-vN/`.
-
-1. Install, with the web server's address and ccs-back's storage folder, usually
-   `/var/www/ccs-back/storage/app`:
+1. Put the certificate on the web server, in `/etc/ssl/ccs/` as `fullchain.pem` and
+   `privkey.pem`. The first time, copy the current site's, since ccs.getmonero.org still
+   points at the old site.
+2. In the folder with the four files, run `setup.sh`, and answer its questions:
 
    ```sh
-   deploy/install.py backend site-vN <web server address> <ccs-back folder>
+   site-vN/deploy/setup.sh
    ```
 
-2. Compare the host key fingerprint that the install printed with
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the web server.
+   Nothing changes until you type `yes`. `setup.sh` never replaces one of the four files
+   that a machine already has: for that, see
+   [Keys and certificates](#keys-and-certificates). A machine with no time service also
+   gets `systemd-timesyncd`.
 
-**Keep ccs-back's wallet files readable only by their owner.**
+   Two questions default to `n`:
 
-### The web server
+   - Debian's security fixes: `y` installs them every day. Once they are on, `n` does
+     not stop them: run `apt-get purge unattended-upgrades` on the machine.
+   - New site releases: see [Upgrade](#upgrade).
 
-Run these steps as root on the web server, in `site-vN/`.
+   If `setup.sh` stops, fix what it names and run it again.
 
-1. Put the certificate in `/etc/ssl/ccs/`, as `fullchain.pem` and `privkey.pem`. The
-   first time, copy the current site's, since ccs.getmonero.org still points at the old
-   site.
-2. Run the command that the backend's install printed, with the backend's IP address. It
-   checks the nginx site and restarts nginx in its sandbox:
-
-   ```sh
-   deploy/install.py web site-vN <backend IP address> '<push key>'
-   ```
-
-3. Put the alert channel's URL in `/etc/ccs/alert_url`. Use one channel for both
-   machines: a fault on one often alerts on the other.
+3. Put the alert channel's URL in the web server's `/etc/ccs/alert_url`. Use one channel
+   for both machines: a fault on one often alerts on the other.
 
    Each alert goes to that URL as a plain-text POST. So use a service that takes one,
    such as an ntfy topic, or a chat bridge's webhook. A service that wants JSON, such as
@@ -119,6 +98,8 @@ Run these steps as root on the web server, in `site-vN/`.
    ```sh
    printf '%s\n' 'https://ntfy.sh/<your topic>' >/etc/ccs/alert_url
    ```
+
+**Keep ccs-back's wallet files readable only by their owner.**
 
 ### Switch over
 
@@ -147,21 +128,37 @@ shows at the next install.
 
 ## Upgrade
 
-Install each release on both machines, the web server first: a site older than the
-backend raises `old-release`. On each machine, run:
+To upgrade, run `setup.sh` with the new release, as in [Install](#install). Only the
+signers tell you of a new release.
 
-```sh
-/usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
-```
+To let the machines upgrade themselves, answer `y` when `setup.sh` asks about new site
+releases. Each machine looks for the next release every hour, and installs it once 24
+checks have found the same files. The backend starts to count once its monitor has seen
+the release on the site, so the web server always goes first.
 
-To go back, use the opposite order: the backend first. The previous release stays on
-disk, so going back one release needs no download. Run the same command with its name.
+When an automatic upgrade fails, the machine posts
+`ccs upgrade: site-vN failed to install`, and tries again every hour. When the switch
+itself fails, it goes back to its old release and waits for you. Read
+`journalctl -u ccs-upgrade`, then run `setup.sh` with a fixed release.
+
+To go back to the release before, which stays on disk:
+
+1. Run `touch /etc/ccs/hold` on both machines, so neither upgrades itself again.
+   `setup.sh` also creates this file when you answer `n`, and deletes it when you answer
+   `y`.
+2. Run this on the backend first, as the monitor alerts on a site older than the
+   backend's release. Then run it on the web server, with `web`:
+
+   ```sh
+   /usr/local/lib/ccs/current/deploy/install.py backend site-vN
+   ```
 
 After a power loss or a `kill -9` during an install, install either release again.
 
 **Upgrade the render's Debian packages on both machines together.** Otherwise the
 monitor finds pages that differ. These are `python3-yaml`, `python3-markdown-it`,
-`python3-mdit-py-plugins` and `python3-jinja2`.
+`python3-mdit-py-plugins` and `python3-jinja2`. Daily security fixes can reach the two
+machines a day apart, so the monitor may alert until both have them.
 
 ---
 
@@ -201,8 +198,8 @@ rm -rf /usr/local/lib/ccs/releases/N
 /usr/local/lib/ccs/releases/M/deploy/install.py web site-vN   # or backend
 ```
 
-With no other release on disk, use release N's own `install.py`, copied as in
-[Check the release](#check-the-release).
+With no other release on disk, run `setup.sh` again with release N, as in
+[Install](#install).
 
 ### Rebuild a machine
 
@@ -210,21 +207,15 @@ With no other release on disk, use release N's own `install.py`, copied as in
 `/var/lib/ccs/state/values`.** That file holds each proposal's pinned address. Nothing
 else on the machine matters.
 
-1. Copy the release to it, as in [Check the release](#check-the-release), and restore
-   `/etc/ccs/`.
-2. Install it, as in [The web server](#the-web-server). The push key is in the backend's
-   `/etc/ccs/push_key.pub`.
-3. Put the saved `values` back:
+1. Restore `/etc/ccs/` and the certificate. Run `setup.sh` again, as in
+   [Install](#install), with the newest release either machine runs.
+2. Put the saved `values` back:
    `install -o ccs-update -g ccs-update -m 644 values /var/lib/ccs/state/`.
-4. On the backend, read the new host key, as in
-   [SSH keys and addresses](#ssh-keys-and-addresses).
 
 **To rebuild the backend, you need only its `/etc/ccs/`.**
 
-1. Copy the release to it, as in [Check the release](#check-the-release), and restore
-   `/etc/ccs/`.
-2. Install it, as in [The backend](#the-backend).
-3. On the web server, run the command that `install.py backend` prints.
+Restore its `/etc/ccs/`, then run `setup.sh` again, as in [Install](#install), with the
+newest release either machine runs.
 
 ### After a compromise
 
@@ -278,17 +269,10 @@ change.** The web server uses it at the next push.
 
 ### SSH keys and addresses
 
-When the push key leaks, the backend's address changes, or the web server's host key
-changes:
-
-1. On the backend, delete what changed: `rm /etc/ccs/push_key*` for a new push key, or
-   `rm /etc/ccs/known_hosts` for a new host key.
-2. Run `/usr/local/lib/ccs/current/deploy/install.py backend site-vN`, with the
-   installed release.
-3. Compare the host key fingerprint that it prints with
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the web server.
-4. For a new push key or address, run the command that it prints on the web server, with
-   the backend's IP address.
+When the push key leaks, either machine's address changes, or the web server's host key
+changes, run `setup.sh` again, as in [Install](#install). Use the newest release either
+machine runs, checked as in [Check the release](#check-the-release). For a new push key,
+first run `rm /etc/ccs/push_key*` on the backend.
 
 ### TLS certificate renewals
 
