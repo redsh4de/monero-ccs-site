@@ -124,9 +124,7 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
    gh release create site-vN ccs-site-vN.tar SHA256SUMS SHA256SUMS.asc --notes ""
    ```
 
-   Machines with automatic upgrades on install it by themselves: the web server after
-   about a day, and the backend about a day later. If something is wrong with it,
-   [stop it](#stop-a-release) within 22 hours.
+   If something is wrong with it, [stop it](#stop-a-release).
 
    When the render needs a new package, ask the operators to run `setup.sh` the same
    day. The monitor alerts until both machines have it.
@@ -146,9 +144,8 @@ changed, in your development account.
 
 ### Stop a release
 
-1. **Within 22 hours, delete the release on GitHub.** After that, machines with
-   automatic upgrades on start to install it. Keep its three files, as the next build
-   compares with them.
+1. Delete the release on GitHub. Keep its three files, as the next build compares with
+   them.
 2. Tell the operators. A machine that installed it goes back, as in
    [Go back a release](../README.md#go-back-a-release).
 3. Put the three files in `<folder>/download/site-vN/`, and build the next release with

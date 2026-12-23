@@ -89,12 +89,8 @@ machines:
    Nothing changes until you type `yes`. If `setup.sh` stops, fix what it names and run
    it again.
 
-   Two of the questions default to `n`:
-
-   - Debian's security fixes: `y` installs them every day. A later `n` does not turn
-     them off. For that, run `apt-get purge unattended-upgrades` on the machine.
-   - New site releases: `y` turns [automatic upgrades](#automatic-upgrades) on, and `n`
-     turns them off. To keep them on, answer `y` at each run.
+   `y` to Debian's security fixes installs them every day. A later `n` does not turn
+   them off. For that, run `apt-get purge unattended-upgrades` on the machine.
 
    `setup.sh` keeps any of the four files that a machine already has. To replace one,
    see [Keys and certificates](#keys-and-certificates). It also installs
@@ -144,34 +140,18 @@ the causes in [ALERTS.md](docs/ALERTS.md#when-no-alert-arrives).
 After a power loss or a `kill -9` during an install, install the new release or the one
 before it again.
 
-### Automatic upgrades
-
-To let the machines upgrade themselves, answer `y` when `setup.sh` asks about new site
-releases. Each machine looks for the next release every hour, and installs it once 24
-checks have found the same files. The backend starts to count only when its monitor has
-seen the release on the site, so the web server always goes first.
-
-When an automatic upgrade fails, the machine posts
-`ccs upgrade: site-vN failed to install`, and tries again every hour. If the new release
-fails after the machine switches to it, the machine goes back to the old one and stops
-trying. Read `journalctl -u ccs-upgrade`, then run `setup.sh` with a fixed release.
-
-To stop automatic upgrades, run `touch /etc/ccs/hold` on both machines. `setup.sh`
-creates this file when you answer `n`, and deletes it when you answer `y`.
-
 ### Go back a release
 
 The release before the current one stays on disk.
 
-1. [Stop automatic upgrades](#automatic-upgrades) on both machines.
-2. On the backend, install the old release. The backend goes first, as the monitor
+1. On the backend, install the old release. The backend goes first, as the monitor
    alerts on a site older than the backend's release:
 
    ```sh
    /usr/local/lib/ccs/current/deploy/install.py backend site-vN
    ```
 
-3. On the web server, run the same command with `web` in place of `backend`.
+2. On the web server, run the same command with `web` in place of `backend`.
 
 ### Debian packages
 

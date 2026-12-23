@@ -21,7 +21,7 @@ SYSTEMCTL_LOG = Path("/run/systemctl.log")
 # each system path the scripts or tests write; one left out leaks into later tests
 STATE = """etc/ccs usr/local/lib/ccs etc/systemd/system etc/tmpfiles.d etc/sysusers.d
     etc/nginx/sites-enabled etc/ssh/sshd_config.d etc/ssl/ccs var/lib/ccs srv/ccs-back
-    var/lib/ccs-upgrade var/lib/ccs-monitor var/lib/systemd/linger home etc/passwd
+    var/lib/systemd/linger home etc/passwd
     etc/group etc/shadow etc/gshadow""".split()
 # with MERGE, a start returns at once, as systemd does when a run is already going
 SYSTEMCTL = f"""#!/bin/sh

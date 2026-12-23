@@ -42,9 +42,6 @@ ADDRESS_SIGNERS = ETC / "address-signers.gpg"
 ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
-UPGRADE_DIR = Path("/var/lib/ccs-upgrade")
-# the monitor keeps only the release that the site runs
-SITE_RELEASES = Path("/var/lib/ccs-monitor/releases")
 # mktemp's template for a push in flight, in IN_DIR
 PUSH_TEMPLATE = "values.XXXXXX"
 # TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
@@ -60,7 +57,6 @@ class Stop(Exception):
 
 # what a failed step raises
 FAILED = (OSError, subprocess.SubprocessError, Stop, Reject)
-WENT_BACK = 3
 
 
 def log(message: str) -> None:
@@ -288,19 +284,14 @@ def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) 
         outbox.unlink()
 
 
-def request_env(role: str) -> dict[str, str]:
-    """Return the environment for the role's requests, the backend's through Tor."""
+def post_from_root(role: str, message: str) -> bool:
+    """Post the message to the alert URL in /etc/ccs; False when it fails."""
     env = dict(os.environ)
     if role == "backend":
         env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
         # the backend reaches out through Tor, so no service learns its address
         env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    return env
-
-
-def post_from_root(role: str, message: str) -> bool:
-    """Post the message to the alert URL in /etc/ccs; False when it fails."""
-    env = {**request_env(role), "CREDENTIALS_DIRECTORY": str(ETC)}
+    env["CREDENTIALS_DIRECTORY"] = str(ETC)
     with tempfile.TemporaryDirectory() as folder:
         return post_alert(message, Path(folder, "outbox"), env)
 

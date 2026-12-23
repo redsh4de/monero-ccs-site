@@ -4,8 +4,7 @@
   install.py backend site-vN [<web server address> <ccs-back folder> '<its host key>']
   install.py web site-vN [<backend IP address> '<push key>']
 
-Exit: 0 installed, 1 refused or failed, 2 usage, 3 the switch failed; the log says how
-far it went back.
+Exit: 0 installed, 1 refused or failed, 2 usage.
 """
 
 import contextlib
@@ -193,8 +192,7 @@ def download_release(
 ) -> None:
     """Download the release, verify it, install its packages, and move it into place.
 
-    A release older than the one installed is refused, and so is one whose SHA256SUMS
-    is not the file that upgrade.py waited for.
+    A release older than the one installed is refused.
     """
     if old and version < int(old.name):
         raise lib.Stop(f"{tag_for(version)} is older than the installed release")
@@ -210,9 +208,6 @@ def download_release(
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
         ):
             raise lib.Stop(f"{tag_for(version)} doesn't verify")
-        waited = os.environ.get("SUMS_SHA256")
-        if waited and waited != lib.sha256((download / "SHA256SUMS").read_bytes()):
-            raise lib.Stop(f"{tag_for(version)} isn't the one upgrade.py waited for")
         install_packages(tree / "deploy", role)
         lib.rename_synced(tree, release)
     finally:
@@ -221,9 +216,8 @@ def download_release(
 
 def unit_files(release: Path, role: str, *kinds: str) -> list[Path]:
     """Return the release's units of those kinds for the role."""
-    folders = [release / "deploy" / role, release / "deploy"]
-    found = [folder.glob(f"*.{kind}") for folder in folders for kind in kinds]
-    return [unit for units in found for unit in sorted(units)]
+    folder = release / "deploy" / role
+    return [unit for kind in kinds for unit in sorted(folder.glob(f"*.{kind}"))]
 
 
 def install_web_files(source: Path) -> None:
@@ -249,11 +243,8 @@ def install_files(release: Path, role: str, other: Path | None) -> None:
             lib.remove(UNITS / unit.name)
             lib.remove(UNITS / f"{unit.name}.d")
     lib.run("install", "-m", "0644", *units, UNITS)
-    upgrade = UNITS / "ccs-upgrade.service.d"
-    lib.run("install", "-d", upgrade)
-    lib.write(upgrade / "role.conf", f"[Service]\nEnvironment=ROLE={role}")
     for unit in units:
-        if unit.suffix == ".service" and unit.name != "ccs-upgrade.service":
+        if unit.suffix == ".service":
             sandbox = UNITS / f"{unit.name}.d/sandbox.conf"
             lib.run(
                 "install", "-D", "-m", "0644", release / "deploy/sandbox.conf", sandbox
@@ -447,8 +438,6 @@ def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
-    # the next release waits its full time again, even one that went back
-    lib.remove(lib.UPGRADE_DIR)
     announce(install.role, folder_tag(install.new))
 
 
@@ -545,7 +534,7 @@ def switch_over(install: Install) -> None:
             go_back(install, saved)
         finally:
             show_log(stderr)
-        sys.exit(lib.WENT_BACK)
+        sys.exit(1)
     try:
         lib.remove(saved)
         finish(install)
