@@ -3,17 +3,15 @@ import { stableId } from "@/utils/stableId";
 
 interface Tab {
   label: string;
-  count?: number;
   // a template condition: the tab shows only if it holds
   when?: string;
 }
 
 interface Props {
   tabs: Tab[];
-  class?: string;
 }
 
-const { tabs, class: className } = Astro.props;
+const { tabs } = Astro.props;
 
 if (!tabs || tabs.length === 0 || tabs.length > 5) {
   throw new Error("<SectionTabs> takes one to five tabs");
@@ -24,7 +22,7 @@ const open = (tab: Tab) => (tab.when ? `[% if ${tab.when} %]` : "");
 const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
 ---
 
-<div class:list={["section-tabs", className]} id={uid}>
+<div class="section-tabs" id={uid}>
   {
     tabs.map((tab, index) => (
       <>
@@ -48,9 +46,6 @@ const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
           <Fragment set:html={open(tab)} />
           <label for={`${uid}-${index}`} class="tab-label">
             {tab.label}
-            {tab.count !== undefined && (
-              <span class="tab-count">{tab.count}</span>
-            )}
           </label>
           <Fragment set:html={close(tab)} />
         </>
@@ -112,15 +107,6 @@ const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
     color: var(--heading-color);
   }
 
-  .tab-count {
-    font-size: var(--font-size-xs);
-    font-weight: var(--font-weight-medium);
-    background: var(--border-color);
-    color: var(--paragraph-subtitle);
-    padding: 0.15em 0.5em;
-    border-radius: var(--radius-xl);
-  }
-
   .tab-panels {
     position: relative;
   }
@@ -143,30 +129,6 @@ const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
   .tab-input:nth-of-type(5):checked ~ .tab-labels .tab-label:nth-child(5) {
     color: var(--orange-text);
     border-bottom-color: var(--orange-text);
-  }
-
-  .tab-input:nth-of-type(1):checked
-    ~ .tab-labels
-    .tab-label:nth-child(1)
-    .tab-count,
-  .tab-input:nth-of-type(2):checked
-    ~ .tab-labels
-    .tab-label:nth-child(2)
-    .tab-count,
-  .tab-input:nth-of-type(3):checked
-    ~ .tab-labels
-    .tab-label:nth-child(3)
-    .tab-count,
-  .tab-input:nth-of-type(4):checked
-    ~ .tab-labels
-    .tab-label:nth-child(4)
-    .tab-count,
-  .tab-input:nth-of-type(5):checked
-    ~ .tab-labels
-    .tab-label:nth-child(5)
-    .tab-count {
-    background: color-mix(in srgb, var(--monero-orange) 15%, transparent);
-    color: var(--monero-orange);
   }
 
   .tab-input:nth-of-type(1):focus-visible ~ .tab-labels .tab-label:nth-child(1),
