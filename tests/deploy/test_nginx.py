@@ -32,7 +32,7 @@ def nginx():
     (SITE / "file.unknown").write_text("x\n")
     (SITE / "leak.html").symlink_to("/etc/passwd")
     (SITE / "inner.html").symlink_to(SITE / "index.html")
-    current = Path("/var/lib/ccs/current")
+    current = Path("/var/lib/ccs/live")
     current.unlink(missing_ok=True)
     current.symlink_to(SITE)
     make_certificate()

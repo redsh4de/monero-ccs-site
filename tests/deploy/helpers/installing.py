@@ -143,7 +143,7 @@ class Machine:
         return os.readlink(LIB / "current")
 
     def served(self) -> int:
-        status = Path("/var/lib/ccs/current/status.json").read_text()
+        status = Path("/var/lib/ccs/live/status.json").read_text()
         return json.loads(status)["release"]
 
     def stop(self) -> None:

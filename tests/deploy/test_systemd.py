@@ -313,7 +313,7 @@ def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
     alerts = Path("/run/private/ccs-monitor/alerts")
     item = b'{"":{}},'
     body = b'{"merge_requests":[' + item * ((size - 30) // len(item)) + b"{}]}"
-    Path("/var/lib/ccs/current/status.json").resolve().write_bytes(body)
+    Path("/var/lib/ccs/live/status.json").resolve().write_bytes(body)
     (alerts / "status").write_text(f"{int(time.time()) - 700} 0 -\n")
     owner = alerts.stat()
     os.chown(alerts / "status", owner.st_uid, owner.st_gid)

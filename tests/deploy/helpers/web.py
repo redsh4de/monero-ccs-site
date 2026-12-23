@@ -48,7 +48,7 @@ class WebServer:
     def __init__(self, root: Path):
         self.ccs = root / "ccs"
         self.lib = root / "lib"
-        self.current = self.ccs / "current"
+        self.current = self.ccs / "live"
         self.pushed = int(time.time()) - 2000
         lay_out(self.ccs)
 
