@@ -1,35 +1,42 @@
 # Monero CCS site
 
-The frontend for the Monero Community Crowdfunding System, built with
-[Astro](https://astro.build) to match the new getmonero.org. It builds to static files
-with no client-side JavaScript, and nginx serves those files. Node only builds them, and
-runs on neither server.
+The website of the Monero Community Crowdfunding System, ccs.getmonero.org. It is static
+HTML with no client-side JavaScript, served by nginx.
+
+[Astro](https://astro.build) builds the pages. The ones in `src/pages/templates/` are
+Jinja templates: Astro leaves their `[[ ]]` and `[% %]` marks in, and
+[the render](deploy/render/README.md) fills them with proposal data. Both servers run
+the render, but neither runs Node.
+
+- Run the live site: [deploy/README.md](deploy/README.md)
+- How it works: [ARCHITECTURE.md](deploy/docs/ARCHITECTURE.md)
+- Build and sign a release: [RELEASING.md](deploy/docs/RELEASING.md)
 
 ## Development
 
-Requires Node 22.23.4 or later, pnpm 11.4 or later, and podman. Run `pnpm dev` to see
-the site with the sample data in `example-data/`. Every pnpm command runs the
-dependencies' code as you, so use an account that holds no keys or tokens. Maintainers
-first follow [Maintainer setup](deploy/docs/RELEASING.md#maintainer-setup).
+**Use an account that holds no keys or tokens.** Every pnpm command runs the
+dependencies' code as you. If you are a maintainer, first follow
+[Maintainer setup](deploy/docs/RELEASING.md#maintainer-setup).
 
-| Command            | Action                                                                      |
-| :----------------- | :-------------------------------------------------------------------------- |
-| `pnpm install`     | Install dependencies                                                        |
-| `pnpm dev`         | Serve the site on http://localhost:4321, and rebuild it on each change      |
-| `pnpm build`       | Build the static pages and templates                                        |
-| `pnpm render`      | Render `example-data/` into `dist/`, in the render container                |
-| `pnpm check`       | Type check, lint, and check the formatting                                  |
-| `pnpm test`        | Lint the deploy's Python and shell, then run `tests/`, in a container       |
-| `pnpm test:deploy` | Build, then run the deploy scripts' tests in `tests/deploy/`, in containers |
-| `pnpm format`      | Format with Prettier                                                        |
+You need Node 22.23.4 or later, pnpm 11.4 or later, and podman.
 
-`pnpm render` fills the pages that `pnpm build` made, so build first.
+```sh
+pnpm install
+pnpm dev
+```
 
-The pages in `src/pages/templates/` are Jinja templates. Astro builds them with their
-`[[ ]]` and `[% %]` marks left in, and `deploy/render/` fills them with the proposal data.
+This serves the site at http://localhost:4321 with the sample data in `example-data/`.
+It rebuilds on each change. Reload the page to see it.
 
-A test of a rule goes in `tests/`, in the file for its boundary, such as `test_site.py`.
-A test of a deploy script goes in `tests/deploy/`, in the file named after the script.
-[tests/deploy/README.md](tests/deploy/README.md) explains the deploy tests.
-[deploy/README.md](deploy/README.md) explains how to run the live site, and
-[deploy/docs/ARCHITECTURE.md](deploy/docs/ARCHITECTURE.md) how it works.
+| Command            | Action                                                                 |
+| :----------------- | :--------------------------------------------------------------------- |
+| `pnpm build`       | Build the static pages and templates into `dist/`                      |
+| `pnpm render`      | Fill the templates in `dist/` with `example-data/`, after `pnpm build` |
+| `pnpm check`       | Check types, lint and formatting                                       |
+| `pnpm format`      | Format with Prettier                                                   |
+| `pnpm test`        | Lint the Python and shell, then run `tests/`                           |
+| `pnpm test:deploy` | Build, then run the [deploy tests](tests/deploy/README.md)             |
+
+Put a test of a rule in `tests/`, in the file for what it guards, such as
+`test_site.py`. Put a test of a deploy script in `tests/deploy/`, in the file named
+after the script.

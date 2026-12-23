@@ -5,8 +5,6 @@ separate signing account, set up as in [Maintainer setup](#maintainer-setup).
 [ARCHITECTURE.md](ARCHITECTURE.md#the-release-from-tag-to-install) explains the build
 and the install.
 
----
-
 ## Maintainer setup
 
 **Keep development and signing apart.** Every pnpm command and editor extension runs
@@ -29,9 +27,9 @@ dependency code with your account's rights.
 
 - Sign on a second machine, or as a second user who logs in on their own console. Never
   switch to that user from your desktop's terminal.
-- Give that account rootless Podman, GNU `tar`, `git` 2.41 or later, `curl`,
-  `gpg`, `less` and Python 3.12 or later. Its OpenSSL must be 3.2 or later, whose Keccak
-  checks an address. Give it no Node, pnpm, editor or AI agent.
+- Give that account rootless Podman, GNU `tar`, `git` 2.41 or later, `curl`, `gpg`,
+  `less` and Python 3.12 or later. Its OpenSSL must be 3.2 or later, whose Keccak checks
+  an address. Give it no Node, pnpm, editor or AI agent.
 - Clone over HTTPS without credentials. The signing account holds no GitHub token and no
   browser session.
 - Put `release-signers.gpg` in its home, built from fingerprints you checked yourself.
@@ -51,8 +49,6 @@ dependency code with your account's rights.
   other maintainer's approval, admins included.
 - Make any token fine-grained, for this repository only, with a short expiry.
 
----
-
 ## Build and sign
 
 Each release signer builds the same tag, reads every change, and attests it. A release
@@ -67,6 +63,9 @@ goes out once two release signers have attested the same bytes.
 ```
 
 ### Each release signer
+
+**The second signer starts at step 2 once the first signer's attestation is on `main`.**
+Until then, `release.py` cannot see it, and says the release needs two attestations.
 
 1. The first signer tags the commit in their development account, and pushes the tag:
 
@@ -83,11 +82,15 @@ goes out once two release signers have attested the same bytes.
    git fetch origin main tag site-vN tag site-vK  # K is N-1; for release 1, leave it out
    ```
 
-3. Stay on the last release you signed, `site-vM`, whose scripts you read in its review.
-   They check release N-1, and run its scripts if those differ.
+3. Choose the release whose scripts you run:
 
-   If you never signed a release, check out `site-vK`, where K is N-1, and read its
-   scripts whole. For release 1, check out `site-v1` itself, and read them whole:
+   - If you signed a release before, stay on the last one you signed, `site-vM`. You
+     read its scripts in its review. They check release N-1, and run its scripts if
+     those differ.
+   - If you never signed one, check out `site-vK`, and read its scripts whole.
+   - For release 1, check out `site-v1` itself, and read its scripts whole.
+
+   To read the scripts whole:
 
    ```sh
    scripts="deploy/signer/release.py deploy/modules.py deploy/lib.py deploy/alerts.py
@@ -122,23 +125,11 @@ goes out once two release signers have attested the same bytes.
    ```
 
    Machines with automatic upgrades on install it by themselves: the web server after
-   about a day, and the backend about a day later.
-
-   To stop a release, delete it on GitHub within 22 hours, but keep its three files, as
-   the next build compares with them. Put them in `<folder>/download/site-vN/`, and
-   build with `RELEASES=file://<folder>`. Then ask the operators to run `setup.sh` with
-   the next release. A machine that installed the bad one goes back first, as in
-   [Upgrade](../README.md#upgrade).
+   about a day, and the backend about a day later. If something is wrong with it,
+   [stop it](#stop-a-release) within 22 hours.
 
    When the render needs a new package, ask the operators to run `setup.sh` the same
    day. The monitor alerts until both machines have it.
-
-**The second signer builds once the first signer's attestation is on `main`.** Until
-then, `release.py` cannot see it, and says the release needs two attestations.
-
-**A change to the scripts takes effect one release later.** Release N-1's scripts build
-release N. So a new pnpm pin goes into `release.py` one release before the new
-`packageManager` goes into `package.json`.
 
 ### Read the changes
 
@@ -153,7 +144,22 @@ change shows in the review.
 is a file of the tag, so it changes only when that file did. Look at each one that
 changed, in your development account.
 
----
+### Stop a release
+
+1. **Within 22 hours, delete the release on GitHub.** After that, machines with
+   automatic upgrades on start to install it. Keep its three files, as the next build
+   compares with them.
+2. Tell the operators. A machine that installed it goes back, as in
+   [Go back a release](../README.md#go-back-a-release).
+3. Put the three files in `<folder>/download/site-vN/`, and build the next release with
+   `RELEASES=file://<folder>`.
+4. Ask the operators to run `setup.sh` with the next release.
+
+### Change the release scripts
+
+**A change to the scripts takes effect one release later.** Release N-1's scripts build
+release N. So a new pnpm pin goes into `release.py` one release before the new
+`packageManager` goes into `package.json`.
 
 ## Attestations
 
@@ -183,8 +189,6 @@ does, from gpgv's status lines. A good one from a current key counts, a bad one 
 the folder, and one from a key you lack is skipped. gpgv's exit status is no guide: 0
 for an expired or revoked key's signature, and not 0 when a key you lack also signed.
 
----
-
 ## The address list
 
 A Core Team member, the address signer, makes the list once for each wallet.
@@ -208,8 +212,6 @@ A Core Team member, the address signer, makes the list once for each wallet.
 Anyone with the view key can make the same subaddresses and compare. When ccs-back gives
 out an address beyond the list, the `addresses` alert fires: make a longer list the same
 way.
-
----
 
 ## Keys
 
