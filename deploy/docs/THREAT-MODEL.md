@@ -21,7 +21,7 @@ input once, with a size cap, decides on those bytes, and refuses anything unexpe
 The push key can only replace `/var/lib/ccs/in/values`, and only from the backend's
 address.
 
-Some code only extracts data. `export_tree` in `lib.py` reads the merge history, and
+Some code only extracts data. `export_tree` in `gittree.py` reads the merge history, and
 `mrs.py` reads GitLab's JSON. `status.py restore` rebuilds the monitor's merge request
 input from `status.json`, and `fetch.py` reads the `gitlab` line. Their output feeds
 only the render, which escapes everything it shows, or the fetch schedule.

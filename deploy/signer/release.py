@@ -229,12 +229,12 @@ def check_control_bytes(deploy: Path) -> None:
 def build_site(build: Build, image: str) -> None:
     """Build the site from the tag's source into work/src, and check the build."""
     src = build.work / "src"
-    lib.untar(lib.git_archive(build.git, build.tag), src)
+    gittree.untar(gittree.git_archive(build.git, build.tag), src)
     install_packages(build, image)
     run_node(build, image, "src", "node_modules/astro/bin/astro.mjs", "build")
     # deploy/ runs as root, so it comes from the tag, out of the build's reach
     shutil.rmtree(src / "deploy")
-    lib.untar(lib.git_archive(build.git, build.tag, "deploy"), src)
+    gittree.untar(gittree.git_archive(build.git, build.tag, "deploy"), src)
     check_control_bytes(src / "deploy")
     hosts = src / "deploy/site-hosts"
     if not lib.accepts(built.check_build, src / "dist", hosts, build.work / "tag"):
@@ -271,8 +271,8 @@ def get_attestations(build: Build) -> Path:
     tree = f"{ATTESTATIONS_REF}:{path}"
     exists = ["git", "-C", build.git, "cat-file", "-e", tree]
     if lib.succeeds(*exists, stderr=subprocess.DEVNULL):
-        lib.check_tree_size(build.git, tree, 1000, 1000000)
-        archive = lib.git_archive(build.git, ATTESTATIONS_REF, path)
+        gittree.check_tree_size(build.git, tree, 1000, 1000000)
+        archive = gittree.git_archive(build.git, ATTESTATIONS_REF, path)
         lib.piped(archive, "tar", "-x", "-C", folder, "--strip-components=2")
     else:
         print(f"No attestations of {build.tag} to compare with.")
@@ -394,10 +394,17 @@ def sign_release(build: Build, trusted: bytes) -> int:
     quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if not lib.succeeds("gpg", "--verify", mine, sums, **quiet):
         raise lib.Stop("your signature doesn't verify with your own key")
+    write_attestation(build, mine)
+    join_signatures(build, trusted + mine.read_bytes())
+    return 0
+
+
+def write_attestation(build: Build, signature: Path) -> None:
+    """Write the builder's attestation, and say where it goes."""
     folder = build.out / "attestations" / build.tag / build.builder
     folder.mkdir(parents=True)
-    shutil.copyfile(sums, folder / "SHA256SUMS")
-    shutil.copyfile(mine, folder / "SHA256SUMS.asc")
+    shutil.copyfile(build.out / "SHA256SUMS", folder / "SHA256SUMS")
+    shutil.copyfile(signature, folder / "SHA256SUMS.asc")
     if not is_release_signer(build.keyring, folder):
         lib.log(
             f"your key isn't a current key in {build.keyring}, so this attests the "
@@ -405,8 +412,6 @@ def sign_release(build: Build, trusted: bytes) -> int:
         )
     under = f"attestations/{build.tag}/{build.builder}/"
     print(f"Your attestation is in {folder}/. Add it to the repository under {under}.")
-    join_signatures(build, trusted + mine.read_bytes())
-    return 0
 
 
 def join_signatures(build: Build, signatures: bytes) -> None:
@@ -458,7 +463,7 @@ def take_tag(build: Build) -> None:
     A submodule, a .gitattributes or an odd name can hide a change from review. In
     work/tag, out of the build's reach, guards/build.py reads the files.
     """
-    lib.check_tree_size(build.git, build.tag, 10000, 100000000)
+    gittree.check_tree_size(build.git, build.tag, 10000, 100000000)
     try:
         odd = b"\n".join(gittree.odd_entries(str(build.git), build.tag))
     except OSError as error:
@@ -466,7 +471,7 @@ def take_tag(build: Build) -> None:
     if odd:
         files = cat_v(odd).decode()
         raise lib.Stop(f"more than plain files, so {build.tag} isn't built: {files}")
-    lib.untar(lib.git_archive(build.git, build.tag), build.work / "tag")
+    gittree.untar(gittree.git_archive(build.git, build.tag), build.work / "tag")
 
 
 def hand_over(build: Build, scripts: Path) -> int:

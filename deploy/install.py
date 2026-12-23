@@ -25,6 +25,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from alerts import post_from_root  # noqa: E402
 from guards.release import tag_for, unpack_release, version_of  # noqa: E402
 from guards.values import VALUES_CAP  # noqa: E402
 
@@ -135,8 +136,17 @@ def unreadable(ccs_back: str) -> list[str]:
     return found
 
 
-def check_backend_config(settings: dict[str, str]) -> None:
-    """Check the two settings, given or from the config."""
+def check_key(key: str, name: str) -> None:
+    """Stop unless the key is one line of an ed25519 public key file."""
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
+        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
+
+
+def check_backend(settings: dict[str, str], args: list[str]) -> None:
+    """Put the arguments into the settings, and check both for the backend."""
+    if args:
+        settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
+        check_key(host_key, "host key")
     patterns = {"WEB_HOST": r"[A-Za-z0-9.:-]+", "CCS_BACK": r"/[A-Za-z0-9._/-]+"}
     for name, pattern in patterns.items():
         value = settings.get(name, "")
@@ -158,10 +168,15 @@ def check_backend_config(settings: dict[str, str]) -> None:
         raise lib.Stop(f"make ccs-back's files readable by all users: {found}")
 
 
-def check_key(key: str, name: str) -> None:
-    """Stop unless the key is one line of an ed25519 public key file."""
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
-        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
+def check_web(args: list[str]) -> None:
+    """Check the web server's arguments and its TLS key."""
+    if args:
+        address, push_key = args
+        # sshd matches from= to a host name only with UseDNS on
+        if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
+            usage()
+        check_key(push_key, "push key")
+    check_tls_key()
 
 
 def make_keyrings_readable() -> None:
@@ -425,7 +440,7 @@ def announce(role: str, tag: str) -> None:
     if not lib.has_data(ALERT_URL):
         print(f"{ALERT_URL} is empty, so no alert reaches anyone yet.")
         return
-    if lib.post_from_root(role, f"ccs install: {tag}, {role} role"):
+    if post_from_root(role, f"ccs install: {tag}, {role} role"):
         print("The alert channel has the install.")
     else:
         print(
@@ -455,18 +470,9 @@ def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
     if not args and not kept.exists():
         usage()
     if role == "backend":
-        if args:
-            settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
-            check_key(host_key, "host key")
-        check_backend_config(settings)
+        check_backend(settings, args)
     else:
-        if args:
-            address, push_key = args
-            # sshd matches from= to a host name only with UseDNS on
-            if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
-                usage()
-            check_key(push_key, "push key")
-        check_tls_key()
+        check_web(args)
     make_keyrings_readable()
     install_packages(lib.DEPLOY, role)
     check_keys_only()

@@ -57,6 +57,14 @@ def json_texts(value: object) -> Iterator[str]:
         yield str(value)
 
 
+def read_json(name: str, page: str) -> list[str]:
+    """Return every text in a served JSON file."""
+    try:
+        return list(json_texts(json.loads(page)))
+    except JSON_ERRORS:
+        raise Reject(f"site: {name} isn't JSON") from None
+
+
 def check_markup(
     name: str, page: str, allowed: set[str], listed: set[str], body: range
 ) -> None:
@@ -146,15 +154,13 @@ def check_page(
         raise Reject(f"site: {name} holds an & that starts no character reference")
     # a feed reader decodes the XML, then shows the description as HTML
     decodes = 2 if path.suffix == ".xml" else 1
-    texts, text = [page], page
-    for _ in range(decodes):
-        text = html.unescape(text)
     if JSON_SERVED.fullmatch(name):
-        try:
-            texts = list(json_texts(json.loads(page)))
-        except JSON_ERRORS:
-            raise Reject(f"site: {name} isn't JSON") from None
+        texts = read_json(name, page)
         text = "".join(texts)
+    else:
+        texts, text = [page], page
+        for _ in range(decodes):
+            text = html.unescape(text)
     if text.translate(BIDI_CONTROLS) != text:
         raise Reject(f"site: {name} holds a bidi control, which reorders text")
     shown = next((f for t in texts for f in unlisted(t, listed, decodes)), None)

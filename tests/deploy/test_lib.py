@@ -1,4 +1,4 @@
-"""lib.py and alerts.py: what the deploy scripts share."""
+"""lib.py, gittree.py and alerts.py: what the deploy scripts share."""
 
 import os
 import subprocess
@@ -10,6 +10,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+import gittree
 import lib
 from alerts import Alerts
 from fetching import merge, new_repository
@@ -37,7 +38,7 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
     merged, tmp_path
 ):
     out = tmp_path / "out"
-    lib.export_tree(merged / ".git", "master", out)
+    gittree.export_tree(merged / ".git", "master", out)
     assert (out / "proposals/a.md").is_file()
     assert (out / "proposals/b c.md").is_file()
     assert (out / "mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
@@ -48,7 +49,7 @@ def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path)
     """A merge request's description can quote another's line."""
     quoted = "monero-project/ccs-proposals!7\n\nSee merge request "
     merge(merged, "five", "g.md", "x\n", quoted + "monero-project/ccs-proposals!12")
-    lib.export_tree(merged / ".git", "master", tmp_path / "out")
+    gittree.export_tree(merged / ".git", "master", tmp_path / "out")
     assert "12\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
 
 
@@ -58,27 +59,27 @@ def test_export_tree_maps_a_name_that_was_once_a_folder(merged, tmp_path):
     run("git", "-C", merged, "rm", "-q", "-r", "g.md")
     run("git", "-C", merged, "commit", "-q", "-m", "remove g.md")
     merge(merged, "six", "g.md", "x\n", "monero-project/ccs-proposals!13")
-    lib.export_tree(merged / ".git", "master", tmp_path / "out")
+    gittree.export_tree(merged / ".git", "master", tmp_path / "out")
     assert "13\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
 
 
 def test_check_tree_size_refuses_a_tree_one_entry_past_its_cap(merged):
     """The four files of the tip count against a cap of three."""
-    lib.check_tree_size(merged / ".git", "master", 4, 1000000)
+    gittree.check_tree_size(merged / ".git", "master", 4, 1000000)
     with pytest.raises(lib.Stop, match="holds more than 3 entries"):
-        lib.check_tree_size(merged / ".git", "master", 3, 1000000)
+        gittree.check_tree_size(merged / ".git", "master", 3, 1000000)
 
 
 def test_export_tree_refuses_a_commit_of_endless_folders(merged, tmp_path):
     commit = bomb(merged, "master")
     with pytest.raises(lib.Stop, match="holds more than 2000 entries"):
-        lib.export_tree(merged / ".git", commit, tmp_path / "out")
+        gittree.export_tree(merged / ".git", commit, tmp_path / "out")
 
 
 def test_export_tree_refuses_a_commit_too_big_for_the_render(merged, tmp_path):
     merge(merged, "big", "big.md", "0" * 4_000_001, "monero-project/ccs-proposals!12")
     with pytest.raises(lib.Stop, match="or 4000000 bytes"):
-        lib.export_tree(merged / ".git", "master", tmp_path / "out")
+        gittree.export_tree(merged / ".git", "master", tmp_path / "out")
 
 
 def test_export_tree_writes_each_file_as_the_tree_holds_it(merged, tmp_path):
@@ -87,7 +88,7 @@ def test_export_tree_writes_each_file_as_the_tree_holds_it(merged, tmp_path):
     merge(merged, "attributes", ".gitattributes", "*.md export-subst\n", request)
     merge(merged, "grows", "g.md", "$Format:%B$\n", request)
     # from the checkout, as the monitor archives one, whose own attributes count
-    lib.export_tree(merged, "master", tmp_path / "out")
+    gittree.export_tree(merged, "master", tmp_path / "out")
     assert (tmp_path / "out/proposals/g.md").read_text() == "$Format:%B$\n"
 
 
@@ -109,7 +110,7 @@ def test_export_tree_reads_no_file_an_old_commit_added(merged, tmp_path):
         *git, *GIT_USER, "commit-tree", before, "-p", merge.stdout.strip(), "-m", "x"
     )
     start = time.monotonic()
-    lib.export_tree(merged, taken.stdout.strip(), tmp_path / "out")
+    gittree.export_tree(merged, taken.stdout.strip(), tmp_path / "out")
     assert time.monotonic() - start < 3
     assert (tmp_path / "out/mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
 
@@ -122,13 +123,13 @@ def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, cap
     body = f"tree {tree}\nparent {'1' * 40}\nauthor {who}\ncommitter {who}\n\nx\n"
     tip = run(*git, "hash-object", "-t", "commit", "-w", "--stdin", input=body)
     with pytest.raises(OSError, match="git exited"):
-        lib.export_tree(merged, tip.stdout.strip(), tmp_path / "out")
+        gittree.export_tree(merged, tip.stdout.strip(), tmp_path / "out")
 
 
 def test_export_tree_fails_on_an_unknown_commit(merged, tmp_path):
     unknown = "0" * 39 + "1"
     with pytest.raises(lib.Stop, match=unknown):
-        lib.export_tree(merged / ".git", unknown, tmp_path / "out")
+        gittree.export_tree(merged / ".git", unknown, tmp_path / "out")
 
 
 class AlertFolder:
@@ -271,7 +272,7 @@ def test_an_unsigned_list_counts_as_empty(etc_ccs, tmp_path):
 
 def test_a_failed_consumer_leaves_no_producer_running(merged):
     merge(merged, "big", "big.md", "0" * 1_000_000, "monero-project/ccs-proposals!12")
-    archive = lib.git_archive(merged, "master")
+    archive = gittree.git_archive(merged, "master")
     with pytest.raises(subprocess.CalledProcessError):
         lib.piped(archive, "false")
     assert archive.poll() is not None

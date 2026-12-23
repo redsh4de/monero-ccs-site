@@ -90,6 +90,36 @@ def decoded(page: str) -> tuple[str, array]:
     return "".join(parts), where
 
 
+def views(page: str, decodes: int) -> Iterator[tuple[str, array]]:
+    """Yield each text a reader can take from the page, and where its characters lie.
+
+    They are the whole page, for its attributes, the text without its tags, and that
+    text with the images' alt texts. Its entities are decoded `decodes` times.
+    """
+    text, where = page, array("I", range(len(page)))
+    for _ in range(decodes):
+        text, inner = decoded(text)
+        where = array("I", (where[i] for i in inner))
+    # a copy loses format characters and combining marks, such as a zero-width space
+    kept = [unicodedata.category(char) not in ("Cf", "Mn") for char in text]
+    # tags as the page holds them, as an encoded < in an attribute ends none
+    hidden = bytearray(len(page))
+
+    def view() -> tuple[str, array]:
+        shown = array(
+            "I", (i for i, k in enumerate(kept) if k and not hidden[where[i]])
+        )
+        return "".join(text[i] for i in shown), array("I", (where[i] for i in shown))
+
+    yield view()
+    for tag in TAG.finditer(page):
+        hidden[tag.start() : tag.end()] = b"\1" * len(tag[0])
+    yield view()
+    for alt in ALT.finditer(page):
+        hidden[alt.start(1) : alt.end(1)] = bytes(len(alt[1]))
+    yield view()
+
+
 def unlisted(
     page: str, listed: set[str], decodes: int = 1
 ) -> Iterator[tuple[str, int, int]]:
@@ -97,26 +127,7 @@ def unlisted(
 
     The page is read as it copies, with its entities decoded `decodes` times.
     """
-    text, where = page, array("I", range(len(page)))
-    for _ in range(decodes):
-        text, inner = decoded(text)
-        where = array("I", (where[i] for i in inner))
-    # tags as the page holds them, as an encoded < in an attribute ends none
-    tags = bytearray(len(page))
-    for tag in TAG.finditer(page):
-        tags[tag.start() : tag.end()] = b"\1" * len(tag[0])
-    outside = array("I", (i for i in range(len(text)) if not tags[where[i]]))
-    for alt in ALT.finditer(page):
-        tags[alt.start(1) : alt.end(1)] = bytes(len(alt[1]))
-    read_out = array("I", (i for i in range(len(text)) if not tags[where[i]]))
-    # whole for its attributes, without tags for its text, and with alt texts read out
-    for view in (range(len(text)), outside, read_out):
-        # a copy loses format characters and combining marks, such as a zero-width space
-        kept = array(
-            "I", (i for i in view if unicodedata.category(text[i]) not in ("Cf", "Mn"))
-        )
-        shown = "".join(text[i] for i in kept)
-        places = array("I", (where[i] for i in kept))
+    for shown, places in views(page, decodes):
         for run in ADDRESS_RUN.finditer(shown):
             rest = run[0]
             # so the text next to a listed address is not taken for an address

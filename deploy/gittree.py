@@ -1,8 +1,11 @@
-"""Read a git tree or its history for the deploy scripts, a record at a time."""
+"""Read a git tree or its history, and write its files, for the deploy scripts."""
 
 import re
 import subprocess
 from collections.abc import Iterator
+from pathlib import Path
+
+import lib
 
 PLAIN_MODES = {b"100644", b"100755"}
 PLAIN_NAME = re.compile(rb"[][A-Za-z0-9._/-]+")
@@ -92,3 +95,45 @@ def merges(git_dir: str, commit: str) -> Iterator[bytes]:
         # a name in a folder is an old path the root name matched, not a hash
         elif b"/" not in name:
             message_next = True
+
+
+def check_tree_size(git_dir: Path, tree: str, entries: int, cap: int) -> None:
+    """Raise Stop when the tree holds more entries, folders included, or bytes."""
+    try:
+        fits = size(str(git_dir), tree, entries, cap)
+    except Exception:
+        fits = False
+    if not fits:
+        raise lib.Stop(
+            f"{tree} can't be listed, or holds more than {entries} entries "
+            f"or {cap} bytes"
+        )
+
+
+def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:
+    """Start git archive of the tree, its tar on the process's stdout.
+
+    Attributes come from an empty tree, so no .gitattributes can change a file.
+    """
+    git = ["git", "-C", str(git_dir)]
+    none = lib.output(*git, "hash-object", "-t", "tree", "/dev/null").strip()
+    archive = [*git, f"--attr-source={none}", "archive", "--worktree-attributes"]
+    return subprocess.Popen([*archive, tree, *paths], stdout=subprocess.PIPE)
+
+
+def untar(archive: subprocess.Popen, folder: Path) -> None:
+    """Unpack the archive's tar into folder, and fail when either side fails."""
+    lib.piped(archive, "tar", "-x", "-C", folder, "--no-same-owner")
+
+
+def export_tree(git_dir: Path, commit: str, folder: Path) -> None:
+    """Write the commit's files, and the merge request behind each, into folder.
+
+    Its caps, 2000 files and 4 MB, are about 6 and 3 times the proposals of 2026.
+    """
+    check_tree_size(git_dir, commit, 2000, 4000000)
+    (folder / "proposals").mkdir(parents=True, exist_ok=True)
+    (folder / "mr").mkdir(parents=True, exist_ok=True)
+    untar(git_archive(git_dir, commit), folder / "proposals")
+    with open(folder / "mr/merged.tsv", "wb") as merged:
+        merged.writelines(line + b"\n" for line in merges(str(git_dir), commit))
