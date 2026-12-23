@@ -3,8 +3,6 @@
 To run the deploy, see [README.md](../README.md). [THREAT-MODEL.md](THREAT-MODEL.md) covers
 the threats and the input checks.
 
----
-
 ## Parts and data flow
 
 Data flows one way, from the backend to the web server, and the monitor checks the
@@ -136,8 +134,6 @@ installed release.
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
 keeps its state in `/var/lib/private/ccs-monitor/`.
 
----
-
 ## The release, from tag to install
 
 Two maintainers build the same release from one tag, and a machine installs it only with
@@ -187,8 +183,6 @@ The units run from `current`, so scripts, render and design change together.
 one's.** So a change to `install.py` reaches automatic upgrades one release late. A
 release must keep every path and unit name that the old `install.py` reads.
 
----
-
 ## Units and timing
 
 Two path units and three timers start all the work.
@@ -214,8 +208,6 @@ nginx, which serves every visitor, gets a sandbox of its own,
   logs;
 - it writes only its logs and temporary files;
 - it sees its own folder as `/run`, so it cannot reach systemd.
-
----
 
 ## What the monitor checks
 

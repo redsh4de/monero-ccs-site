@@ -1,18 +1,20 @@
 # The render
 
-`render.py` fills the templates with an input folder, and writes the pages that show
-proposal data. These are the home, stage, proposal and donate pages,
-`/index.php/projects`, and the RSS feed of Funding Required, `/feed.xml`. Its
-docstring gives its arguments. The input folder holds:
+`render.py` fills the templates with data from an input folder. It writes the home,
+stage, proposal and donate pages, `/index.php/projects`, and `/feed.xml`, the RSS feed
+of Funding Required. For its arguments, see its docstring.
 
-| Path             | Contents                                                    | Source                   |
-| :--------------- | :---------------------------------------------------------- | :----------------------- |
-| `proposals/*.md` | The proposal files                                          | ccs-proposals repository |
-| `mr/open.json`   | The open merge requests, with the files that each one adds  | GitLab API               |
-| `mr/merged.tsv`  | The merge request that added each file                      | ccs-proposals history    |
-| `values`         | Amounts raised, contributions and addresses                 | Backend                  |
-| `addresses`      | The verified address list, with each address's QR code      | Address list             |
-| `site`           | The address the site is served at, for the feed's links     | `SITE` in the config     |
+To run it on `example-data/`, use `pnpm render` after `pnpm build`. Both that and
+`pnpm dev` run it in the image of `dev/Containerfile.render`, with production's versions
+of Python and the Debian packages it needs.
 
-The render needs Python 3 and the Debian 13 packages in `dev/Containerfile.render`.
-`pnpm render` runs the render in that image, so `pnpm dev` shows the site with production's versions.
+The input folder holds:
+
+| Path             | Contents                                                   | Source                   |
+| :--------------- | :--------------------------------------------------------- | :----------------------- |
+| `proposals/*.md` | The proposal files                                         | ccs-proposals repository |
+| `mr/open.json`   | The open merge requests, with the files that each one adds | GitLab API               |
+| `mr/merged.tsv`  | The merge request that added each file                     | ccs-proposals history    |
+| `values`         | Amounts raised, contributions and addresses                | Backend                  |
+| `addresses`      | The verified address list, with each address's QR code     | Address list             |
+| `site`           | The address the site is served at, for the feed's links    | `SITE` in the config     |
