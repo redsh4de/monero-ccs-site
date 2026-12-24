@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from guards.common import Reject
-from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
+from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_names
 from guards.style import check_style
 from safety import unlisted
 
@@ -40,9 +40,12 @@ def sha256(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def check_build(dist: str, hosts_path: str, tag_files: str) -> None:
-    """Refuse a built site that holds anything a release may not."""
-    allowed = read_hosts(hosts_path)
+def check_build(dist: str, deploy: str, tag_files: str) -> None:
+    """Refuse a built site that holds anything a release may not.
+
+    deploy is the tag's own, so a tag can list a host or CSS name it starts to use.
+    """
+    hosts, css = (read_names(f"{deploy}/{name}") for name in ("site-hosts", "site-css"))
     files = Path(tag_files).rglob("*")
     tag_hashes = {sha256(p) for p in files if p.is_file() and not p.is_symlink()}
     paths = sorted(Path(dist).rglob("*"))
@@ -53,12 +56,15 @@ def check_build(dist: str, hosts_path: str, tag_files: str) -> None:
             raise Reject("build: a name holds more than A-Z a-z 0-9 . _ - /")
         if path.is_dir() and not path.is_symlink():
             continue
-        check_built_file(path, name, tag_hashes, built, allowed)
+        check_built_file(path, name, tag_hashes)
+        if path.suffix not in BINARY_SUFFIXES:
+            raw = path.read_text(encoding="utf-8", errors="replace")
+            if path.suffix == ".css":
+                check_style(f"build: {name}", raw, built, css)
+            check_built_text(name, raw, hosts)
 
 
-def check_built_file(
-    path: Path, name: Path, tag_hashes: set[str], built: set[str], allowed: set[str]
-) -> None:
+def check_built_file(path: Path, name: Path, tag_hashes: set[str]) -> None:
     """Refuse a file of the build that the site does not serve, or a swapped one."""
     if not path.is_file() or path.is_symlink():
         raise Reject(f"build: {name} isn't a plain file")
@@ -68,17 +74,12 @@ def check_built_file(
     if path.suffix in BINARY_SUFFIXES:
         if sha256(path) not in tag_hashes:
             raise Reject(f"build: {name} isn't byte for byte a file of the tag")
-        return
-    raw = path.read_text(encoding="utf-8", errors="replace")
-    if path.suffix == ".css":
-        check_style(f"build: {name}", raw, built)
-    if path.suffix == ".html" and loose_ampersand(raw):
-        raise Reject(f"build: {name} holds an & that starts no character reference")
-    check_built_text(name, raw, allowed)
 
 
 def check_built_text(name: Path, raw: str, allowed: set[str]) -> None:
     """Refuse a page or stylesheet of the build that could show what it may not."""
+    if name.suffix == ".html" and loose_ampersand(raw):
+        raise Reject(f"build: {name} holds an & that starts no character reference")
     text = html.unescape(raw)
     odd = ODD_CHARACTER.search(text)
     if odd:

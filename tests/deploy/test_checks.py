@@ -356,7 +356,7 @@ def site(tmp_path):
 
 
 def build(dist, tag_files):
-    check_build(dist, DEPLOY / "site-hosts", tag_files)
+    check_build(dist, DEPLOY, tag_files)
 
 
 def plant(dist, where, text):
@@ -638,6 +638,19 @@ def test_a_stylesheet_that_could_show_text_is_refused(text, site, tag_files):
     plant(site, "css", text)
     with pytest.raises(Reject, match="could show text of its own"):
         build(site, tag_files)
+
+
+def test_a_css_property_passes_once_the_tags_own_list_names_it(
+    site, tag_files, tmp_path
+):
+    plant(site, "css", ".x{tab-size:4}")
+    with pytest.raises(Reject, match="could show text of its own: tab-size:4"):
+        build(site, tag_files)
+    for name in ("site-hosts", "site-css"):
+        shutil.copy(DEPLOY / name, tmp_path)
+    with open(tmp_path / "site-css", "a") as listed:
+        listed.write("tab-size\n")
+    check_build(site, tmp_path, tag_files)
 
 
 def test_a_template_that_could_finish_a_character_reference_is_refused(site, tag_files):

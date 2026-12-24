@@ -9,6 +9,7 @@ on:
     paths:
       - "deploy/*.py"
       - deploy/site-hosts
+      - deploy/site-css
       - "deploy/signer/**"
       - "deploy/guards/**"
       - deploy/render/safety.py

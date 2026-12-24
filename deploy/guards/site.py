@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from guards.common import JSON_ERRORS, Reject
-from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
+from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_names
 from guards.values import read_list
 from safety import BIDI_CONTROLS, shows_image, unlisted
 
@@ -126,7 +126,7 @@ def check_tag_links(
 
 def check_site(site: str, list_path: str, hosts_path: str) -> None:
     """Refuse a rendered site with an unlisted address, odd markup or a stray link."""
-    allowed = read_hosts(hosts_path)
+    allowed = read_names(hosts_path)
     listed = {row["address"] for row in read_list(list_path)}
     spans_file = Path(f"{Path(site)}.spans")
     spans = json.loads(spans_file.read_text()) if spans_file.exists() else {}

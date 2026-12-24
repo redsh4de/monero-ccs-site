@@ -12,10 +12,10 @@ BINARY_SUFFIXES = {".woff2", ".avif", ".png"}
 REFERENCE = re.compile(r"&(?:#[0-9]+;|#[xX][0-9a-fA-F]+;|([A-Za-z][A-Za-z0-9]*;))?")
 
 
-def read_hosts(path: str) -> set[str]:
-    """Return the hosts the site may name, one a line; # starts a comment."""
-    rows = lines(read_capped(path, LIST_CAP, "hosts"), "hosts")
-    return {row.split("#", 1)[0].strip().lower() for row in rows} - {""}
+def read_names(path: str) -> set[str]:
+    """Return the names that site-hosts or site-css lists; # starts a comment."""
+    rows = lines(read_capped(path, LIST_CAP, path), path)
+    return {row.split("#", 1)[0].strip() for row in rows} - {""}
 
 
 def loose_ampersand(text: str) -> bool:

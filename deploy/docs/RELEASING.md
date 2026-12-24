@@ -135,8 +135,9 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
 N-1: the lockfile, against tag N-1 in your clone, and `deploy/` line by line, then
 `dist/` word by word. Release 1 compares with nothing, so it shows each of them whole.
 
-When the site really links to a new host, add it to `deploy/site-hosts`, where the
-change shows in the review.
+When the site really links to a new host, add it to `deploy/site-hosts`. When its CSS
+uses a new property, function or at-rule, add that to `deploy/site-css`. Either change
+shows in the review.
 
 **A font or image shows only as `Bin`, and either can show a wrong address.** Each one
 is a file of the tag, so it changes only when that file did. Look at each one that

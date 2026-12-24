@@ -236,8 +236,8 @@ def build_site(build: Build, image: str) -> None:
     shutil.rmtree(src / "deploy")
     gittree.untar(gittree.git_archive(build.git, build.tag, "deploy"), src)
     check_control_bytes(src / "deploy")
-    hosts = src / "deploy/site-hosts"
-    if not lib.accepts(built.check_build, src / "dist", hosts, build.work / "tag"):
+    dist, deploy = src / "dist", src / "deploy"
+    if not lib.accepts(built.check_build, dist, deploy, build.work / "tag"):
         raise lib.Stop("the build holds what a release may not, so it isn't signed")
 
 
