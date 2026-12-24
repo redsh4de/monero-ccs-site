@@ -43,22 +43,22 @@ def differs(path: str) -> str:
     return f"ccs monitor: page {path} differs from the expected render ({page(path)})"
 
 
-def assert_alerts_after_ten_minutes(monitored, path: str) -> None:
+def assert_alerts_after_thirty_minutes(monitored, path: str) -> None:
     monitored.monitor()
-    monitored.age(page(path), 500)
+    monitored.age(page(path), 1700)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age(page(path), 700)
+    monitored.age(page(path), 1900)
     monitored.monitor()
     assert monitored.server.alerts() == [differs(path)]
 
 
-def test_a_changed_page_alerts_after_ten_minutes_and_resolves_when_fixed(monitored):
+def test_a_changed_page_alerts_after_30_minutes_and_resolves_when_fixed(monitored):
     path = "proposals/example-funding.html"
     monitored.flip(path)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age(page(path), 700)
+    monitored.age(page(path), 1900)
     monitored.monitor()
     assert monitored.server.alerts() == [differs(path)]
     monitored.flip(path)
@@ -68,7 +68,7 @@ def test_a_changed_page_alerts_after_ten_minutes_and_resolves_when_fixed(monitor
 
 def test_a_failing_page_reminds_once_a_day(monitored):
     monitored.flip("index.html")
-    assert_alerts_after_ten_minutes(monitored, "index.html")
+    assert_alerts_after_thirty_minutes(monitored, "index.html")
     monitored.age(page("index.html"), 80000, field=1)
     monitored.monitor()
     assert monitored.server.alerts() == [differs("index.html")]
@@ -93,7 +93,7 @@ def test_a_changed_stylesheet_alerts(monitored):
 def test_a_changed_qr_code_alerts(monitored):
     qr = next(path for path in monitored.expected() if path.startswith("qr/"))
     monitored.flip(qr)
-    assert_alerts_after_ten_minutes(monitored, qr)
+    assert_alerts_after_thirty_minutes(monitored, qr)
 
 
 def test_the_fixed_always_checked_pages_alert_in_one_message(monitored):
@@ -101,7 +101,7 @@ def test_the_fixed_always_checked_pages_alert_in_one_message(monitored):
         monitored.flip(path)
     monitored.monitor()
     for path in ALWAYS:
-        monitored.age(page(path), 700)
+        monitored.age(page(path), 1900)
     monitored.monitor()
     posts = [sorted(post.split("|")) for post in monitored.server.alerts()]
     assert posts == [sorted(differs(path) for path in ALWAYS)]
@@ -195,13 +195,13 @@ def test_a_failing_sampled_page_is_compared_again_after_the_sample_moves_on(moni
     path, files = "how-to-ccs/index.html", monitored.expected()
     (monitored.state / "sample-offset").write_text(f"{files.index(path)}\n")
     monitored.flip(path)
-    assert_alerts_after_ten_minutes(monitored, path)
+    assert_alerts_after_thirty_minutes(monitored, path)
 
 
 def test_an_always_checked_page_missing_from_the_render_alerts(monitored):
     path = "donate/index.html"
     (monitored.state / "expected" / path).unlink()
-    assert_alerts_after_ten_minutes(monitored, path)
+    assert_alerts_after_thirty_minutes(monitored, path)
     (monitored.state / "rendered").unlink()
     monitored.monitor()
     assert monitored.failures() == []
@@ -664,6 +664,6 @@ def test_a_run_whose_alert_is_not_sent_requests_no_heartbeat(monitored):
     monitored.monitor()
     before = monitored.server.calls("/heartbeat")
     (monitored.server.credentials / "alert_url").write_text("http://127.0.0.1:9/x\n")
-    monitored.age(page("index.html"), 700)
+    monitored.age(page("index.html"), 1900)
     assert "alert not sent" in monitored.monitor().stderr
     assert monitored.server.calls("/heartbeat") == before

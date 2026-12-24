@@ -158,17 +158,29 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def role_env(role: str) -> dict[str, str]:
+    """Return the environment for the role's requests.
+
+    The backend reaches out through Tor, so no service learns its address.
+    """
+    if role != "backend":
+        return dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    return {**env, "ALL_PROXY": "socks5h://localhost/run/tor/socks"}
+
+
 def release_url(version: int, name: str, host: str = RELEASES) -> str:
     return f"{host}/download/{tag_for(version)}/{name}"
 
 
-def get_release(version: int, folder: Path, host: str = RELEASES) -> None:
+def get_release(version: int, folder: Path, host: str = RELEASES, **options) -> None:
     """Download the release's three files from host into folder, or raise Stop."""
     limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
     try:
         for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
             url = release_url(version, name, host)
-            run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
+            to = ["-o", folder / name]
+            run("curl", "--disable", "-fsS", "-L", *limits, *to, url, **options)
     except FAILED as error:
         raise Stop(f"can't download {tag_for(version)}") from error
 

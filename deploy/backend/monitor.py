@@ -388,7 +388,9 @@ def compare_page(path: str, circuit: str) -> None:
     url = f"{lib.SITE}/{urllib.parse.quote(asked)}"
     fetched = fetch_url(url, page, circuit, *BROWSER)
     same = fetched and is_same(page, EXPECTED_DIR / path)
-    check(page_check(path), not same, f"page {path} differs from the expected render")
+    text = f"page {path} differs from the expected render"
+    # a donation can change the site during a run, or during two in a row
+    check(page_check(path), not same, text, hold=1800)
 
 
 def compare_pages(circuit: str) -> None:

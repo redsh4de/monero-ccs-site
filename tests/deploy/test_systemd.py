@@ -86,7 +86,7 @@ def text(path: str | Path) -> str:
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory, keys, host) -> None:
-    """Set up both servers' outside world, nginx and ssh."""
+    """Set up both servers' outside world, Tor, nginx and ssh."""
     root = tmp_path_factory.mktemp("machine")
     fetcher = Fetcher(root, host)
     publish_merge_requests(host)
@@ -106,6 +106,11 @@ def machine(tmp_path_factory, keys, host) -> None:
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()
+    # a stand-in takes Tor's socket; masked, Tor cannot take it back
+    systemctl("stop", "tor", "tor@default")
+    systemctl("mask", "tor@default")
+    Path("/run/tor").mkdir(exist_ok=True)
+    serve_socks(Path("/run/tor/socks"))
     systemctl("start", "ssh", "nginx")
 
 
@@ -155,7 +160,7 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
 def pushed(installed) -> int:
     """Change ccs-back's JSON; return its time when the page shows A, or after 60 s."""
     since = time.monotonic_ns() // 1000
-    (CCS_BACK / "proposals.json").touch()
+    (CCS_BACK / "complete.json").touch()
     deadline = time.monotonic() + 60
     while A not in get(FUNDING)[1] and time.monotonic() < deadline:
         time.sleep(1)
@@ -222,24 +227,18 @@ def test_nginx_still_serves_after_a(pushed, action):
 
 
 def test_log_rotations_signal_makes_nginx_start_a_new_log(installed):
-    log = Path("/var/log/nginx/access.log")
-    log.rename(log.with_name("access.log.1"))
+    log = Path("/var/log/nginx/error.log")
+    log.rename(log.with_name("error.log.1"))
     run("/etc/init.d/nginx", "rotate", env={"_SYSTEMCTL_SKIP_REDIRECT": "1"})
     deadline = time.monotonic() + 5
-    while text(log) in ("", "no such file") and time.monotonic() < deadline:
-        get("index.html")
+    while not log.exists() and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert text(log) not in ("", "no such file"), "nginx wrote no new access.log"
+    assert log.exists(), "nginx opened no new error.log"
 
 
 @pytest.fixture(scope="module")
 def monitored(pushed) -> None:
     """Run the monitor once, under its unit."""
-    # a stand-in takes Tor's socket; masked, Tor cannot take it back
-    systemctl("stop", "tor", "tor@default")
-    systemctl("mask", "tor@default")
-    Path("/run/tor").mkdir(exist_ok=True)
-    serve_socks(Path("/run/tor/socks"))
     trusted = "/usr/local/share/ca-certificates/ccs-test.crt"
     shutil.copy("/etc/ssl/ccs/fullchain.pem", trusted)
     run("update-ca-certificates")

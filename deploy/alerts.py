@@ -119,11 +119,6 @@ def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) 
 
 def post_from_root(role: str, message: str) -> bool:
     """Post the message to the alert URL in /etc/ccs; False when it fails."""
-    env = dict(os.environ)
-    if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend reaches out through Tor, so no service learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    env["CREDENTIALS_DIRECTORY"] = str(lib.ETC)
+    env = {**lib.role_env(role), "CREDENTIALS_DIRECTORY": str(lib.ETC)}
     with tempfile.TemporaryDirectory() as folder:
         return post_alert(message, Path(folder, "outbox"), env)

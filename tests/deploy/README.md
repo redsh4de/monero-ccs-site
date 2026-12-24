@@ -15,7 +15,7 @@ one test:
 
 ```sh
 sh tests/deploy/run.sh tests/deploy/test_update.py
-sh tests/deploy/run.sh 'tests/deploy/test_update.py::test_a_bad_values_line_keeps_the_old_values'
+sh tests/deploy/run.sh 'tests/deploy/test_update.py::test_an_older_push_is_ignored'
 ```
 
 `run.sh` needs only podman, and tests the `dist/` that is already built. After a change
@@ -42,7 +42,7 @@ network, so every run includes it.
 ## Read a failure
 
 1. Read the test's name. It states the guarantee that broke, such as
-   `test_a_bad_values_line_keeps_the_old_values`.
+   `test_an_older_push_is_ignored`.
 2. Find the command to look at:
    - If a script exits with a status the test does not expect, the failure shows its
      command, status and last 40 lines of output.

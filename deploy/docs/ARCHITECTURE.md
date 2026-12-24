@@ -126,10 +126,7 @@ The web server keeps its data in `/var/lib/ccs/`:
 | `state/`  | The `values` applied last, with the pins, and the hash of the inputs rendered | `update.py`          |
 | `work/`   | One run's input and output, made afresh each run                              | `update.py`          |
 | `site/`   | The site that nginx serves, and the one before it                             | `update.py`          |
-| `current` | A link to the site in `site/` that nginx serves                               | `update.py`          |
-
-So `/var/lib/ccs/current` is the served site, and `/usr/local/lib/ccs/current` is the
-installed release.
+| `live`    | A link to the site in `site/` that nginx serves                               | `update.py`          |
 
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
 keeps its state in `/var/lib/private/ccs-monitor/`.
@@ -167,6 +164,7 @@ from the keys in `release-signers.gpg`, and skips any other.
 
 - refuses a release older than the installed one, unless that release is still on disk;
 - installs the Debian packages in `deploy/packages` and `deploy/<role>/packages`;
+- downloads the release from GitHub, on the backend through Tor;
 - unpacks the release into `/usr/local/lib/ccs/releases/N`, and points
   `/usr/local/lib/ccs/current` at it;
 - starts the release's paths and timers, and removes the units only the old one had;
@@ -185,7 +183,7 @@ Two path units and two timers start all the work.
 
 | Unit                 | Starts when                                        | Runs                                             |
 | -------------------- | -------------------------------------------------- | ------------------------------------------------ |
-| `ccs-values.path`    | ccs-back rewrites `proposals.json`                 | `values.py`, then the push in `ccs-push.service` |
+| `ccs-values.path`    | ccs-back rewrites `complete.json`, its last file   | `values.py`, then the push in `ccs-push.service` |
 | `ccs-fetch.path`     | A push lands in `/var/lib/ccs/in/values`           | `fetch.py`                                       |
 | `ccs-fetch.timer`    | Every hour, after a random wait of up to 5 minutes | `fetch.py`, for when the backend is silent       |
 | `ccs-update.service` | After every fetch, whatever its result             | `update.py`                                      |
@@ -200,7 +198,7 @@ nginx, which serves every visitor, gets a sandbox of its own,
 
 - it keeps only the rights to bind ports 80 and 443, drop to www-data, and open its
   logs;
-- it writes only its logs and temporary files;
+- it writes only its logs and temporary files, and logs no visits;
 - it sees its own folder as `/run`, so it cannot reach systemd.
 
 ## What the monitor checks

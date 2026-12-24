@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from harness import replaced
+from harness import replaced, run
 from web import A, B, C, COMMIT, DIST
 
 UNLISTED = "4" + "U" * 94
@@ -130,12 +130,13 @@ def test_a_donation_renders_a_new_tree(rendered):
     assert "Raised 12 of 25 XMR" in rendered.page("feed.xml")
 
 
-def test_unchanged_files_keep_their_inode(rendered):
-    stylesheet = sorted((rendered.current / "_astro").glob("*.css"))[0]
-    inode = stylesheet.stat().st_ino
+@pytest.mark.parametrize("pattern", ["_astro/*.css", "ideas/index.html"])
+def test_an_unchanged_file_keeps_its_inode_and_so_its_time(rendered, pattern):
+    path = next(rendered.current.glob(pattern)).relative_to(rendered.current)
+    inode = (rendered.current / path).stat().st_ino
     rendered.push(raised="12")
     rendered.update()
-    assert (rendered.current / "_astro" / stylesheet.name).stat().st_ino == inode
+    assert (rendered.current / path).stat().st_ino == inode
 
 
 def test_two_trees_are_kept(rendered):
@@ -165,6 +166,20 @@ def test_a_push_giving_an_address_to_another_proposal_is_refused(rendered, sign_
     assert "example-no-address shows the address of example-funding" in refused.stderr
     assert rendered.applied() == applied
     assert A not in rendered.page("proposals/example-no-address.html")
+
+
+def test_a_renamed_proposal_keeps_its_address_once_its_old_pin_is_deleted(
+    rendered, sign_list
+):
+    sign_list(A, B)
+    rendered.update()
+    rendered.push(edit=lambda text: text.replace(" example-funding ", " renamed "))
+    refused = rendered.update()
+    assert "renamed shows the address of example-funding" in refused.stderr
+    values = rendered.ccs / "state/values"
+    run("sed", "-i", "/^pin example-funding /d", values)
+    rendered.update()
+    assert f"pin renamed {A}\n" in values.read_text()
 
 
 def test_a_push_moving_a_proposal_to_another_listed_address_is_refused(

@@ -57,14 +57,15 @@ def render_site(commit: str) -> None:
 def switch_site() -> None:
     """Point nginx's link at a new copy of WORK_DIR/out.
 
-    Unchanged files stay hard links to the current site, so they keep their time.
+    Unchanged files stay hard links to the current site, so they keep their time, and
+    browsers their copies.
     """
     current = os.path.realpath(lib.CCS_DIR / "live")
     site = os.path.realpath(lib.CCS_DIR / "site")
     new = Path(tempfile.mkdtemp(dir=site))
     new.chmod(0o755)
     link = f"--link-dest={current}"
-    lib.run("rsync", "-a", "--checksum", link, f"{WORK_DIR}/out/", f"{new}/")
+    lib.run("rsync", "-r", "--perms", "--checksum", link, f"{WORK_DIR}/out/", f"{new}/")
     # on disk before it goes live, so a crash cannot serve an empty file
     lib.run("sync", "-f", new)
     lib.swap(new, lib.CCS_DIR / "live")

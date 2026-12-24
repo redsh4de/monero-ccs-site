@@ -149,6 +149,23 @@ def test_a_symlink_is_refused(nginx, path):
     assert status(path) == 403
 
 
+@pytest.mark.parametrize(
+    "path", ["/", "/feed.xml", "/index.php/projects", "_astro/*.css"]
+)
+def test_text_is_sent_compressed(nginx, path):
+    path = built(path) if "*" in path else path
+    assert "content-encoding: gzip" in head(path, "-H", "Accept-Encoding: gzip")
+
+
+def test_no_log_names_a_visitor(nginx):
+    for path in ("/", "/missing.html", "/leak.html", "/proposals/"):
+        status(path)
+        plain(path)
+    plain("/.well-known/acme-challenge/missing")
+    logs = [path.read_text() for path in Path("/var/log/nginx").glob("*.log")]
+    assert logs and not any("127.0.0.1" in log for log in logs)
+
+
 def test_only_astro_files_are_cached_for_good(nginx):
     assert headers(built("_astro/*.css"), "Cache-Control") == ["max-age=315360000"]
     assert headers("/", "Cache-Control") == []

@@ -287,8 +287,16 @@ def test_the_backends_alert_goes_only_through_the_monitors_proxy(
     assert f"\nEnvironment=ALL_PROXY={log.read_text()}" in monitor
 
 
-def test_the_values_path_watches_ccs_backs_json(installed_backend):
-    expected = f"[Path]\nPathChanged=\nPathChanged={CCS_BACK}/proposals.json\n"
+def test_the_backend_downloads_a_release_only_through_tor(installed_backend, server):
+    """No Tor runs here, so a request that arrives went around it."""
+    around = {"RELEASES": server.url, "NO_PROXY": "*"}
+    refusal = "can't download site-v2"
+    installed_backend.install("backend", "site-v2", refusal=refusal, **around)
+    assert server.log("access.log") == []
+
+
+def test_the_values_path_watches_the_json_that_ccs_back_writes_last(installed_backend):
+    expected = f"[Path]\nPathChanged=\nPathChanged={CCS_BACK}/complete.json\n"
     assert (UNITS / "ccs-values.path.d/path.conf").read_text() == expected
 
 

@@ -217,7 +217,7 @@ def download_release(
     # beside releases/, so the move is one rename and leaves no partial release
     download = Path(tempfile.mkdtemp(prefix="tmp.", dir=LIB))
     try:
-        lib.get_release(version, download, host)
+        lib.get_release(version, download, host, env=lib.role_env(role))
         tree = download / "tree"
         if not lib.accepts(
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
@@ -274,7 +274,7 @@ def write_backend_units(ccs_back: str) -> None:
     # the empty PathChanged= clears the unit's own path
     lib.write(
         UNITS / "ccs-values.path.d/path.conf",
-        f"[Path]\nPathChanged=\nPathChanged={ccs_back}/proposals.json",
+        f"[Path]\nPathChanged=\nPathChanged={ccs_back}/complete.json",
     )
     # the monitor renders what the web server sends: it must not see the wallet's files
     lib.write(

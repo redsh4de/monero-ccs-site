@@ -2,7 +2,8 @@
 Description=Write the CCS values when ccs-back rewrites its JSON
 
 [Path]
-PathChanged=/var/www/ccs-back/storage/app/proposals.json
+# ccs-back writes it last, after proposals.json
+PathChanged=/var/www/ccs-back/storage/app/complete.json
 
 [Install]
 WantedBy=multi-user.target

@@ -276,7 +276,7 @@ change. The web server uses the list from the next push.
    install -m 0644 addresses.txt addresses.txt.asc /etc/ccs/
    ```
 
-2. Do the same on the other within 10 minutes. After that, the monitor alerts on pages
+2. Do the same on the other within 30 minutes. After that, the monitor alerts on pages
    that differ.
 
 ### SSH keys and addresses
