@@ -1,4 +1,4 @@
-"""The alert rule: when a failing check alerts, repeats, and resolves.
+"""Post alerts: when a failing check alerts, repeats and resolves, and how.
 
 Each check's state is one line in its own file: when it began failing, when it
 last alerted (0 for never), and its newest text. A state changes only once its
@@ -8,6 +8,9 @@ message is posted, so no alert is lost.
 import contextlib
 import glob
 import os
+import subprocess
+import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 import lib
@@ -62,7 +65,7 @@ class Alerts:
         messages = [message for message, _, _ in posting]
         if rest:
             messages.append(f"and {rest} more next run")
-        posted = lib.post_alert("\n".join(messages), self.folder / ".outbox")
+        posted = post_alert("\n".join(messages), self.folder / ".outbox")
         if posted:
             for _, action, name in posting:
                 self.mark_posted(action, name)
@@ -81,3 +84,46 @@ class Alerts:
             return
         since, _, text = state.read_text().removesuffix("\n").split(" ", 2)
         lib.write(state, f"{since} {self.now} {text}")
+
+
+def credential(name: str, env: Mapping[str, str] = os.environ) -> str:
+    """Return the text of the systemd credential name, or ""."""
+    folder = env.get("CREDENTIALS_DIRECTORY", "/nonexistent")
+    return lib.read(Path(folder, name)).strip()
+
+
+def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> bool:
+    """Request the URL held in the credential name; False without one.
+
+    The URL reaches curl on stdin, so ps never shows it.
+    """
+    url = credential(name, env)
+    if not url:
+        return False
+    command = ["curl", "--disable", "-fsS", "-m", "20", "-K", "-", *curl]
+    quiet = {"stdout": subprocess.DEVNULL, "text": True, "env": env}
+    return lib.succeeds(*command, input=f"url = {url}\n", **quiet)
+
+
+def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
+    """Post the message to the alert URL through the file outbox; False when it fails.
+
+    curl reads a message that starts with @ as a file name, so it goes in a file.
+    """
+    lib.write(outbox, message)
+    try:
+        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
+    finally:
+        outbox.unlink()
+
+
+def post_from_root(role: str, message: str) -> bool:
+    """Post the message to the alert URL in /etc/ccs; False when it fails."""
+    env = dict(os.environ)
+    if role == "backend":
+        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
+        # the backend reaches out through Tor, so no service learns its address
+        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
+    env["CREDENTIALS_DIRECTORY"] = str(lib.ETC)
+    with tempfile.TemporaryDirectory() as folder:
+        return post_alert(message, Path(folder, "outbox"), env)

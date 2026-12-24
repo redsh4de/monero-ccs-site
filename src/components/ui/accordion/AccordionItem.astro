@@ -1,33 +1,17 @@
 ---
-import type { HTMLTag } from "astro/types";
 import MaskIcon from "../icons/MaskIcon.astro";
 
-export interface Props {
+interface Props {
   title: string;
-  variant?: "default" | "card";
-  name?: string | undefined;
   open?: boolean;
-  headingLevel?: 2 | 3 | 4 | 5 | 6 | undefined;
 }
 
-const {
-  title,
-  variant = "default",
-  name,
-  open = false,
-  headingLevel,
-} = Astro.props;
-const Title = (headingLevel ? `h${headingLevel}` : "span") as HTMLTag;
+const { title, open = false } = Astro.props;
 ---
 
-<details
-  class="item"
-  data-variant={variant !== "default" ? variant : undefined}
-  name={name}
-  open={open}
->
+<details class="item" open={open}>
   <summary class="header">
-    <Title class="title">{title}</Title>
+    <h2 class="title">{title}</h2>
     <span class="icon">
       <MaskIcon name="chevron-down" />
     </span>
@@ -39,17 +23,20 @@ const Title = (headingLevel ? `h${headingLevel}` : "span") as HTMLTag;
 
 <style>
   .item {
-    border-bottom: 1px solid var(--border-color);
+    margin-bottom: var(--space-sm);
+    border-radius: var(--radius-lg);
+    background: var(--card-color);
+    padding: 0 var(--space-lg);
 
     &:last-child {
-      border-bottom: none;
+      margin-bottom: 0;
     }
   }
 
   .header {
     display: flex;
     align-items: center;
-    padding: var(--space-xl) 0;
+    padding: var(--space-lg) 0;
     cursor: pointer;
     list-style: none;
     user-select: none;
@@ -85,7 +72,7 @@ const Title = (headingLevel ? `h${headingLevel}` : "span") as HTMLTag;
   }
 
   .content {
-    padding: 0 0 var(--space-xl) 0;
+    padding: 0 0 var(--space-lg);
     color: var(--paragraph-main);
     line-height: var(--line-height-body);
     font-weight: var(--font-weight-normal);
@@ -97,29 +84,9 @@ const Title = (headingLevel ? `h${headingLevel}` : "span") as HTMLTag;
     & > :global(:last-child) {
       margin-bottom: 0;
     }
-  }
 
-  .item[data-variant="card"] {
-    border: none;
-    margin-bottom: var(--space-sm);
-    border-radius: var(--radius-lg);
-    background: var(--card-color);
-    padding: 0 var(--space-lg);
-
-    &:last-child {
-      margin-bottom: 0;
-    }
-
-    > .header {
-      padding: var(--space-lg) 0;
-    }
-
-    > .content {
-      padding: 0 0 var(--space-lg) 0;
-
-      & :global(pre) {
-        background: var(--bg-color);
-      }
+    & :global(pre) {
+      background: var(--bg-color);
     }
   }
 
@@ -130,10 +97,6 @@ const Title = (headingLevel ? `h${headingLevel}` : "span") as HTMLTag;
   }
 
   @media screen and (width <= 900px) {
-    .header {
-      padding: var(--space-md) 0;
-    }
-
     .title {
       font-size: var(--font-size-base);
     }

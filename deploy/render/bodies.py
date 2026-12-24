@@ -6,6 +6,7 @@ import re
 import resource
 import signal
 import traceback
+from typing import NoReturn
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -128,6 +129,29 @@ def to_html(markdown: str) -> str:
     return page
 
 
+def render_in_child(markdown: str, pipe: int) -> NoReturn:
+    """Limit this process, write the body's HTML to the pipe, and exit."""
+    status = 1
+    try:
+        with open("/proc/self/statm", encoding="ascii") as file:
+            held = int(file.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+        resource.setrlimit(resource.RLIMIT_AS, (held + BODY_MEMORY,) * 2)
+        resource.setrlimit(resource.RLIMIT_CPU, (BODY_SECONDS,) * 2)
+        # from here a failure is the body's, a parser bug it trips included
+        status = OVER
+        page = to_html(markdown)
+        if len(page) <= PAGE_CAP:
+            with open(pipe, "wb") as out:
+                out.write(page.encode())
+            status = 0
+    except MemoryError:
+        pass
+    except BaseException:
+        traceback.print_exc()
+    finally:
+        os._exit(status)
+
+
 def render(markdown: str) -> str:
     """Return the body as HTML, made in a child held to its own limits, or TOO_LONG.
 
@@ -138,25 +162,7 @@ def render(markdown: str) -> str:
     read, write = os.pipe()
     child = os.fork()
     if child == 0:
-        status = 1
-        try:
-            with open("/proc/self/statm", encoding="ascii") as file:
-                held = int(file.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
-            resource.setrlimit(resource.RLIMIT_AS, (held + BODY_MEMORY,) * 2)
-            resource.setrlimit(resource.RLIMIT_CPU, (BODY_SECONDS,) * 2)
-            # from here a failure is the body's, a parser bug it trips included
-            status = OVER
-            page = to_html(markdown)
-            if len(page) <= PAGE_CAP:
-                with open(write, "wb") as pipe:
-                    pipe.write(page.encode())
-                status = 0
-        except MemoryError:
-            pass
-        except BaseException:
-            traceback.print_exc()
-        finally:
-            os._exit(status)
+        render_in_child(markdown, write)
     os.close(write)
     with open(read, "rb") as pipe:
         data = pipe.read()

@@ -63,10 +63,8 @@ says `heartbeat not sent`.
 
 ## Install messages
 
-Each install posts `ccs install: site-vN, <role> role`. A failed automatic upgrade posts
-`ccs upgrade: site-vN failed to install`: see
-[Automatic upgrades](../README.md#automatic-upgrades). These are not alerts: they carry
-no alert name, and do not repeat.
+Each install posts `ccs install: site-vN, <role> role`. This is not an alert: it carries
+no alert name, and does not repeat.
 
 ## How alerts work
 

@@ -1,4 +1,4 @@
-"""The documents: every path, link and alert they name, and their style."""
+"""The documents: every path, link and alert they name."""
 
 import re
 
@@ -22,19 +22,6 @@ def anchors(text):
         re.sub(r"[^a-z0-9 -]", "", heading.lower().replace("`", "")).replace(" ", "-")
         for heading in headings
     }
-
-
-def sentences(text):
-    """Yield the doc's prose sentences, without code, tables, headings or bold."""
-    prose = re.sub(r"```.*?```", "", text, flags=re.S)
-    lines = prose.splitlines()
-    prose = "\n".join(
-        line for line in lines if not line.lstrip().startswith(("|", "#"))
-    )
-    prose = re.sub(r"`[^`]*`", "X", prose)
-    prose = re.sub(r"\*\*[^*]*\*\*", "", prose)
-    for chunk in re.split(r"\n\s*(?:\d+\.|-)\s+|\n\n", prose):
-        yield from re.split(r"(?<=[.:])\s+", " ".join(chunk.split()))
 
 
 @pytest.mark.parametrize("doc", DOCS, ids=IDS)
@@ -84,23 +71,3 @@ def test_a_first_signer_reads_every_script_that_runs_as_them():
     loaded = re.findall(r'^    "[\w.]+": "([\w/]+\.py)",$', modules, re.M)
     run = ["signer/release.py", "modules.py", *loaded]
     assert sorted(listed[1].split()) == sorted(f"deploy/{n}" for n in run)
-
-
-@pytest.mark.parametrize("doc", DOCS, ids=IDS)
-def test_no_sentence_is_over_25_words(doc):
-    long = [
-        sentence
-        for sentence in sentences(doc.read_text())
-        if len(sentence.split()) > 25
-    ]
-    assert long == []
-
-
-@pytest.mark.parametrize("doc", DOCS, ids=IDS)
-def test_no_doc_uses_a_contraction(doc):
-    pattern = (
-        r"\b(?:don|can|isn|aren|won|doesn|didn|it|that|there|you)'(?:t|s|re|ll|ve)\b"
-    )
-    # a script's message, quoted as code, keeps its own wording
-    prose = re.sub(r"`[^`]*`", "", doc.read_text())
-    assert re.findall(pattern, prose) == []

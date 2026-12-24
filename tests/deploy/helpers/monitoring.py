@@ -119,7 +119,7 @@ class Monitored:
         fetcher.fetch()
         env = {"CCS_DIR": str(fetcher.ccs), "SITE": site_server.url}
         run(built.release(1) / "deploy/web/update.py", env=env)
-        shutil.copytree((fetcher.ccs / "current").resolve(), built.site)
+        shutil.copytree((fetcher.ccs / "live").resolve(), built.site)
         site_server.serve(built.site)
         built.monitor()
         server.stop()

@@ -31,14 +31,13 @@ pytestmark = pytest.mark.skipif(not BOOTED, reason=REASON)
 
 ORIGIN = Path("/srv/origin.git")
 PATHS_AND_TIMERS = """ccs-values.path ccs-monitor.timer ccs-fetch.path
-    ccs-fetch.timer ccs-upgrade.timer""".split()
+    ccs-fetch.timer""".split()
 PIPELINE = """ccs-values.service ccs-push.service ccs-fetch.service
     ccs-update.service""".split()
 FUNDING = "proposals/example-funding.html"
 MONITOR = Path("/var/lib/private/ccs-monitor")
 SETUP = "site-v1/deploy/setup.sh"
-ANSWERS = f"127.0.0.1\nlocalhost\n127.0.0.1\n{CCS_BACK}\n\ny\nyes\n"
-HOLD = Path("/etc/ccs/hold")
+ANSWERS = f"127.0.0.1\nlocalhost\n127.0.0.1\n{CCS_BACK}\n\nyes\n"
 
 
 def systemctl(*args: str) -> str:
@@ -152,11 +151,6 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
     )
 
 
-def test_the_upgrade_unit_looks_for_the_next_release_as_its_role(installed, host):
-    start("ccs-upgrade.service")
-    assert host.calls("/download/site-v2/SHA256SUMS") == 1
-
-
 @pytest.fixture(scope="module")
 def pushed(installed) -> int:
     """Change ccs-back's JSON; return its time when the page shows A, or after 60 s."""
@@ -258,10 +252,6 @@ def test_a_monitor_run_under_its_unit_finds_nothing_wrong(monitored):
     assert {path.name: path.read_text() for path in alerts.glob("[!.]*")} == {}
 
 
-def test_the_monitor_keeps_the_sites_release_where_the_upgrade_looks(monitored):
-    assert [path.name for path in lib.SITE_RELEASES.iterdir()] == ["1"]
-
-
 def test_the_monitor_renders_the_site_inside_its_view(monitored):
     assert A in text(MONITOR / "expected" / FUNDING)
 
@@ -323,7 +313,7 @@ def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
     alerts = Path("/run/private/ccs-monitor/alerts")
     item = b'{"":{}},'
     body = b'{"merge_requests":[' + item * ((size - 30) // len(item)) + b"{}]}"
-    Path("/var/lib/ccs/current/status.json").resolve().write_bytes(body)
+    Path("/var/lib/ccs/live/status.json").resolve().write_bytes(body)
     (alerts / "status").write_text(f"{int(time.time()) - 700} 0 -\n")
     owner = alerts.stat()
     os.chown(alerts / "status", owner.st_uid, owner.st_gid)
@@ -394,7 +384,7 @@ def apt_log():
 
 
 def test_setup_installs_security_fixes_when_told_to(installed, apt_log):
-    answers = ANSWERS.replace("\n\ny\n", "\ny\ny\n")
+    answers = ANSWERS.replace("\n\nyes\n", "\ny\nyes\n")
     run(SETUP, input=answers, cwd=installed, timeout=600)
     assert "install -qq unattended-upgrades\n" in apt_log.read_text()
 
@@ -410,17 +400,14 @@ def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_lo
     assert "install -qq systemd-timesyncd\n" in apt_log.read_text()
 
 
-def test_setup_holds_both_machines_and_keeps_their_files_by_default(installed):
+def test_setup_keeps_the_files_that_a_machine_already_has(installed):
     """A new list goes to both machines by hand, as the README says."""
     listed = installed / ADDRESS_LIST.name
     kept = listed.read_text()
     listed.write_text(f"{kept}# a newer list\n")
     try:
-        answers = ANSWERS.replace("\n\ny\n", "\n\n\n")
-        run(SETUP, input=answers, cwd=installed, timeout=600)
-        assert HOLD.exists()
+        run(SETUP, input=ANSWERS, cwd=installed, timeout=600)
     finally:
-        HOLD.unlink(missing_ok=True)
         listed.write_text(kept)
     assert ADDRESS_LIST.read_text() == kept
 
@@ -444,4 +431,4 @@ def test_setup_names_the_readme_section_that_fixes_what_is_missing(installed, tm
     unnamed = 'Unpack the release into a folder named site-vN. See "Check the release"'
     run("5/deploy/setup.sh", refusal=unnamed, cwd=tmp_path)
     login = 'Cannot log in to 127.0.0.2 as root. See "Set up" in site-v1/deploy'
-    run(SETUP, input="127.0.0.2\n127.0.0.1\n\n\n\n", refusal=login, cwd=installed)
+    run(SETUP, input="127.0.0.2\n127.0.0.1\n\n\n", refusal=login, cwd=installed)

@@ -4,8 +4,7 @@
   install.py backend site-vN [<web server address> <ccs-back folder> '<its host key>']
   install.py web site-vN [<backend IP address> '<push key>']
 
-Exit: 0 installed, 1 refused or failed, 2 usage, 3 the switch failed; the log says how
-far it went back.
+Exit: 0 installed, 1 refused or failed, 2 usage.
 """
 
 import contextlib
@@ -26,6 +25,7 @@ from typing import NoReturn
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 import lib  # noqa: E402
+from alerts import post_from_root  # noqa: E402
 from guards.release import tag_for, unpack_release, version_of  # noqa: E402
 from guards.values import VALUES_CAP  # noqa: E402
 
@@ -136,8 +136,17 @@ def unreadable(ccs_back: str) -> list[str]:
     return found
 
 
-def check_backend_config(settings: dict[str, str]) -> None:
-    """Check the two settings, given or from the config."""
+def check_key(key: str, name: str) -> None:
+    """Stop unless the key is one line of an ed25519 public key file."""
+    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
+        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
+
+
+def check_backend(settings: dict[str, str], args: list[str]) -> None:
+    """Put the arguments into the settings, and check both for the backend."""
+    if args:
+        settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
+        check_key(host_key, "host key")
     patterns = {"WEB_HOST": r"[A-Za-z0-9.:-]+", "CCS_BACK": r"/[A-Za-z0-9._/-]+"}
     for name, pattern in patterns.items():
         value = settings.get(name, "")
@@ -159,10 +168,15 @@ def check_backend_config(settings: dict[str, str]) -> None:
         raise lib.Stop(f"make ccs-back's files readable by all users: {found}")
 
 
-def check_key(key: str, name: str) -> None:
-    """Stop unless the key is one line of an ed25519 public key file."""
-    if not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]+=*( [A-Za-z0-9@._-]+)?", key):
-        raise lib.Stop(f"the {name} must be one line of an ed25519 public key file")
+def check_web(args: list[str]) -> None:
+    """Check the web server's arguments and its TLS key."""
+    if args:
+        address, push_key = args
+        # sshd matches from= to a host name only with UseDNS on
+        if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
+            usage()
+        check_key(push_key, "push key")
+    check_tls_key()
 
 
 def make_keyrings_readable() -> None:
@@ -193,8 +207,7 @@ def download_release(
 ) -> None:
     """Download the release, verify it, install its packages, and move it into place.
 
-    A release older than the one installed is refused, and so is one whose SHA256SUMS
-    is not the file that upgrade.py waited for.
+    A release older than the one installed is refused.
     """
     if old and version < int(old.name):
         raise lib.Stop(f"{tag_for(version)} is older than the installed release")
@@ -210,9 +223,6 @@ def download_release(
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
         ):
             raise lib.Stop(f"{tag_for(version)} doesn't verify")
-        waited = os.environ.get("SUMS_SHA256")
-        if waited and waited != lib.sha256((download / "SHA256SUMS").read_bytes()):
-            raise lib.Stop(f"{tag_for(version)} isn't the one upgrade.py waited for")
         install_packages(tree / "deploy", role)
         lib.rename_synced(tree, release)
     finally:
@@ -221,9 +231,8 @@ def download_release(
 
 def unit_files(release: Path, role: str, *kinds: str) -> list[Path]:
     """Return the release's units of those kinds for the role."""
-    folders = [release / "deploy" / role, release / "deploy"]
-    found = [folder.glob(f"*.{kind}") for folder in folders for kind in kinds]
-    return [unit for units in found for unit in sorted(units)]
+    folder = release / "deploy" / role
+    return [unit for kind in kinds for unit in sorted(folder.glob(f"*.{kind}"))]
 
 
 def install_web_files(source: Path) -> None:
@@ -249,11 +258,8 @@ def install_files(release: Path, role: str, other: Path | None) -> None:
             lib.remove(UNITS / unit.name)
             lib.remove(UNITS / f"{unit.name}.d")
     lib.run("install", "-m", "0644", *units, UNITS)
-    upgrade = UNITS / "ccs-upgrade.service.d"
-    lib.run("install", "-d", upgrade)
-    lib.write(upgrade / "role.conf", f"[Service]\nEnvironment=ROLE={role}")
     for unit in units:
-        if unit.suffix == ".service" and unit.name != "ccs-upgrade.service":
+        if unit.suffix == ".service":
             sandbox = UNITS / f"{unit.name}.d/sandbox.conf"
             lib.run(
                 "install", "-D", "-m", "0644", release / "deploy/sandbox.conf", sandbox
@@ -434,7 +440,7 @@ def announce(role: str, tag: str) -> None:
     if not lib.has_data(ALERT_URL):
         print(f"{ALERT_URL} is empty, so no alert reaches anyone yet.")
         return
-    if lib.post_from_root(role, f"ccs install: {tag}, {role} role"):
+    if post_from_root(role, f"ccs install: {tag}, {role} role"):
         print("The alert channel has the install.")
     else:
         print(
@@ -447,8 +453,6 @@ def finish(install: Install) -> None:
     """Keep the release before, to go back to by name, and say what was installed."""
     if install.old != install.new:
         lib.keep(f"{LIB}/releases/", install.new, install.old or "")
-    # the next release waits its full time again, even one that went back
-    lib.remove(lib.UPGRADE_DIR)
     announce(install.role, folder_tag(install.new))
 
 
@@ -466,18 +470,9 @@ def prepare_machine(role: str, args: list[str]) -> dict[str, str]:
     if not args and not kept.exists():
         usage()
     if role == "backend":
-        if args:
-            settings["WEB_HOST"], settings["CCS_BACK"], host_key = args
-            check_key(host_key, "host key")
-        check_backend_config(settings)
+        check_backend(settings, args)
     else:
-        if args:
-            address, push_key = args
-            # sshd matches from= to a host name only with UseDNS on
-            if not re.fullmatch(r"[0-9A-Fa-f.:]+", address):
-                usage()
-            check_key(push_key, "push key")
-        check_tls_key()
+        check_web(args)
     make_keyrings_readable()
     install_packages(lib.DEPLOY, role)
     check_keys_only()
@@ -545,7 +540,7 @@ def switch_over(install: Install) -> None:
             go_back(install, saved)
         finally:
             show_log(stderr)
-        sys.exit(lib.WENT_BACK)
+        sys.exit(1)
     try:
         lib.remove(saved)
         finish(install)

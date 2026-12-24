@@ -8,13 +8,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from typing import Any
 from pathlib import Path
 
-import gittree
 from guards import values
 from guards.common import Reject, read_capped
 from guards.release import TAR_CAP, release_name, tag_for
@@ -42,9 +40,6 @@ ADDRESS_SIGNERS = ETC / "address-signers.gpg"
 ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
-UPGRADE_DIR = Path("/var/lib/ccs-upgrade")
-# the monitor keeps only the release that the site runs
-SITE_RELEASES = Path("/var/lib/ccs-monitor/releases")
 # mktemp's template for a push in flight, in IN_DIR
 PUSH_TEMPLATE = "values.XXXXXX"
 # TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
@@ -60,7 +55,6 @@ class Stop(Exception):
 
 # what a failed step raises
 FAILED = (OSError, subprocess.SubprocessError, Stop, Reject)
-WENT_BACK = 3
 
 
 def log(message: str) -> None:
@@ -257,99 +251,9 @@ def keep(prefix: str, first: Path | str, second: Path | str) -> None:
             remove(Path(path))
 
 
-def credential(name: str, env: Mapping[str, str] = os.environ) -> str:
-    """Return the text of the systemd credential name, or ""."""
-    folder = env.get("CREDENTIALS_DIRECTORY", "/nonexistent")
-    return read(Path(folder, name)).strip()
-
-
-def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> bool:
-    """Request the URL held in the credential name; False without one.
-
-    The URL reaches curl on stdin, so ps never shows it.
-    """
-    url = credential(name, env)
-    if not url:
-        return False
-    command = ["curl", "--disable", "-fsS", "-m", "20", "-K", "-", *curl]
-    quiet = {"stdout": subprocess.DEVNULL, "text": True, "env": env}
-    return succeeds(*command, input=f"url = {url}\n", **quiet)
-
-
-def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
-    """Post the message to the alert URL through the file outbox; False when it fails.
-
-    curl reads a message that starts with @ as a file name, so it goes in a file.
-    """
-    write(outbox, message)
-    try:
-        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
-    finally:
-        outbox.unlink()
-
-
-def request_env(role: str) -> dict[str, str]:
-    """Return the environment for the role's requests, the backend's through Tor."""
-    env = dict(os.environ)
-    if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend reaches out through Tor, so no service learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    return env
-
-
-def post_from_root(role: str, message: str) -> bool:
-    """Post the message to the alert URL in /etc/ccs; False when it fails."""
-    env = {**request_env(role), "CREDENTIALS_DIRECTORY": str(ETC)}
-    with tempfile.TemporaryDirectory() as folder:
-        return post_alert(message, Path(folder, "outbox"), env)
-
-
-def check_tree_size(git_dir: Path, tree: str, entries: int, size: int) -> None:
-    """Raise Stop when the tree holds more entries, folders included, or bytes."""
-    try:
-        fits = gittree.size(str(git_dir), tree, entries, size)
-    except Exception:
-        fits = False
-    if not fits:
-        raise Stop(
-            f"{tree} can't be listed, or holds more than {entries} entries "
-            f"or {size} bytes"
-        )
-
-
-def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:
-    """Start git archive of the tree, its tar on the process's stdout.
-
-    Attributes come from an empty tree, so no .gitattributes can change a file.
-    """
-    git = ["git", "-C", str(git_dir)]
-    none = output(*git, "hash-object", "-t", "tree", "/dev/null").strip()
-    archive = [*git, f"--attr-source={none}", "archive", "--worktree-attributes"]
-    return subprocess.Popen([*archive, tree, *paths], stdout=subprocess.PIPE)
-
-
 def piped(first: subprocess.Popen, *command: object) -> None:
     """Run the command on the output of first, and fail when either fails."""
     with first:
         run(*command, stdin=first.stdout)
     if first.returncode != 0:
         raise subprocess.CalledProcessError(first.returncode, first.args)
-
-
-def untar(archive: subprocess.Popen, folder: Path) -> None:
-    """Unpack the archive's tar into folder, and fail when either side fails."""
-    piped(archive, "tar", "-x", "-C", folder, "--no-same-owner")
-
-
-def export_tree(git_dir: Path, commit: str, folder: Path) -> None:
-    """Write the commit's files, and the merge request behind each, into folder.
-
-    Its caps, 2000 files and 4 MB, are about 6 and 3 times the proposals of 2026.
-    """
-    check_tree_size(git_dir, commit, 2000, 4000000)
-    (folder / "proposals").mkdir(parents=True, exist_ok=True)
-    (folder / "mr").mkdir(parents=True, exist_ok=True)
-    untar(git_archive(git_dir, commit), folder / "proposals")
-    with open(folder / "mr/merged.tsv", "wb") as merged:
-        merged.writelines(line + b"\n" for line in gittree.merges(str(git_dir), commit))

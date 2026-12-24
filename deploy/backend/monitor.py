@@ -20,8 +20,9 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
+import gittree  # noqa: E402
 import lib  # noqa: E402
-from alerts import Alerts  # noqa: E402
+from alerts import Alerts, credential, request_url  # noqa: E402
 from guards import keys, site, snapshot, values  # noqa: E402
 from guards.release import unpack_release  # noqa: E402
 from guards.common import Reject, read_capped  # noqa: E402
@@ -148,13 +149,13 @@ def read_status(circuit: str) -> tuple[int, str, bytes]:
     with open(RUN_DIR / "certs", "w") as certs:
         url = f"{lib.SITE}/status.json"
         fetched = fetch_url(url, STATUS, circuit, "-w", "%{certs}", stdout=certs)
+    data = b""
+    names: tuple[int, str] | None = None
     if fetched:
         check_certificate()
-    cap = snapshot.STATUS_CAP
-    data = lib.checked(read_capped, STATUS, cap, "status") if fetched else b""
-    names: tuple[int, str] | None = (
-        lib.checked(snapshot.check_status, data) if data else None
-    )
+        data = lib.checked(read_capped, STATUS, snapshot.STATUS_CAP, "status")
+    if data:
+        names = lib.checked(snapshot.check_status, data)
     release, commit = require("status", names, "status.json is missing or malformed")
     return release, commit, data
 
@@ -296,7 +297,7 @@ def render_expected(release: Path, commit: str, inputs_hash: str) -> None:
     # with rendered gone, a render cut short is redone next run
     shutil.rmtree(EXPECTED_DIR, ignore_errors=True)
     rendered.unlink(missing_ok=True)
-    lib.export_tree(CHECKOUT, commit, RUN_DIR / "in")
+    gittree.export_tree(CHECKOUT, commit, RUN_DIR / "in")
     lib.render(release, RUN_DIR / "in", EXPECTED_DIR)
     lib.write(rendered, inputs_hash)
 
@@ -426,7 +427,7 @@ def send_heartbeat() -> None:
 
     A heartbeat service sees the monitor or Tor stop, which no alert can show.
     """
-    if lib.credential("heartbeat_url") and not lib.request_url("heartbeat_url"):
+    if credential("heartbeat_url") and not request_url("heartbeat_url"):
         lib.log("heartbeat not sent")
 
 

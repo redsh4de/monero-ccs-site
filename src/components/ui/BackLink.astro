@@ -3,14 +3,12 @@ import MaskIcon from "./icons/MaskIcon.astro";
 
 interface Props {
   href: string;
-  size?: "sm" | "lg";
-  class?: string;
 }
 
-const { href, size = "sm", class: className, ...rest } = Astro.props;
+const { href } = Astro.props;
 ---
 
-<a {href} class:list={["back-link", className]} data-size={size} {...rest}>
+<a {href} class="back-link">
   <span class="icon-wrap">
     <MaskIcon name="chevron-left" />
   </span>
@@ -43,17 +41,6 @@ const { href, size = "sm", class: className, ...rest } = Astro.props;
 
     .label {
       white-space: nowrap;
-    }
-
-    &[data-size="lg"] {
-      --icon-size: 1.25rem;
-
-      font-size: var(--font-size-2xl);
-      color: var(--monero-orange);
-
-      &:hover {
-        opacity: 0.8;
-      }
     }
 
     &:hover {

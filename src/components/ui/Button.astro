@@ -1,27 +1,18 @@
 ---
 import type { HTMLAttributes } from "astro/types";
 
-type As = "button" | "a" | "span";
-type Variant = "primary" | "secondary" | "outline" | "text" | "danger";
+type Variant = "primary" | "secondary" | "text";
 
-interface Props extends HTMLAttributes<As> {
+interface Props extends Omit<HTMLAttributes<"button" | "a">, "type"> {
   variant?: Variant;
   class?: string;
   href?: string | undefined;
-  target?: string;
-  rel?: string;
-  as?: As;
-  type?: "button" | "submit" | "reset";
 }
 
 const {
   variant = "primary",
   class: className = "",
   href,
-  target,
-  rel,
-  as = "button",
-  type = "button",
   ...rest
 }: Props = Astro.props;
 ---
@@ -30,32 +21,21 @@ const {
   href ? (
     <a
       href={href}
-      target={target}
-      rel={rel}
       data-variant={variant}
       class:list={["button", className]}
       {...rest}
     >
       <slot />
     </a>
-  ) : as === "button" ? (
+  ) : (
     <button
-      type={type}
+      type="button"
       data-variant={variant}
       class:list={["button", className]}
       {...rest}
     >
       <slot />
     </button>
-  ) : (
-    <span
-      role="button"
-      data-variant={variant}
-      class:list={["button", className]}
-      {...rest}
-    >
-      <slot />
-    </span>
   )
 }
 
@@ -83,12 +63,6 @@ const {
     &[data-variant="secondary"] {
       background: var(--secondary-button-color, var(--footer-color));
       color: var(--paragraph-main);
-    }
-
-    &[data-variant="outline"] {
-      background: transparent;
-      color: var(--monero-orange);
-      border-color: var(--monero-orange);
     }
 
     &[data-variant="text"] {
