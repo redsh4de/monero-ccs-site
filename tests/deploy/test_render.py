@@ -225,12 +225,14 @@ def test_a_control_character_in_a_title_never_breaks_the_feed(inputs, tmp_path):
     ElementTree.parse(out / "feed.xml")
 
 
-def test_a_proposal_whose_name_does_not_print_is_left_out(inputs, tmp_path):
-    """A newline in it would split it in two in the monitor's list of pages."""
+def test_a_link_or_a_name_that_does_not_print_is_left_out(inputs, tmp_path):
+    """A newline would split a name in two in the monitor's list of pages."""
     proposals = inputs / "proposals"
     shutil.copy(proposals / "example-funding.md", proposals / "two\nlines.md")
+    (proposals / "linked.md").symlink_to("/etc/passwd")
     out = checked(inputs, tmp_path / "out")
     assert not list((out / "proposals").glob("two*"))
+    assert not (out / "proposals/linked.html").exists()
 
 
 @pytest.mark.parametrize(

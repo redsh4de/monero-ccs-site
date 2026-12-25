@@ -17,6 +17,7 @@ from markupsafe import Markup
 
 LISTED = "8" + "A" * 94
 UNLISTED = "4" + "B" * 94
+INTEGRATED = "4Lf7RbhHWPr3vR9P9DkWV5iT1CVYRZYFdYLEHCbT69cJ4snjCkNKqn6h3UPn6DBQQajGoJSRT9R8Kj54hyGzfGF4B9LrZRezXk6NTdEmqH"
 CHECKSUMMED = "44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A"
 HIDDEN = {
     "as text": f"<p>{UNLISTED}</p>",
@@ -25,6 +26,10 @@ HIDDEN = {
     "split by a zero-width space": (
         f"<p>{UNLISTED[:47]}\N{ZERO WIDTH SPACE}{UNLISTED[47:]}</p>"
     ),
+    "split by a combining mark": (
+        f"<p>{UNLISTED[:47]}\N{COMBINING GRAPHEME JOINER}{UNLISTED[47:]}</p>"
+    ),
+    "integrated, split by a space": f"<p>{INTEGRATED[:53]} {INTEGRATED[53:]}</p>",
     "split by a tag": f"<p>{UNLISTED[:47]}<b>{UNLISTED[47:]}</b></p>",
     "right after a listed one": f"<p>{LISTED}<b>{UNLISTED}</b></p>",
     "split by hidden 0s": "<p>"
@@ -110,6 +115,7 @@ def test_a_proposal_body_shows_only_the_images_the_render_shows(tmp_path, src, p
         "<script>",
         '<img srcset="/a.png 1x, https://evil.example/b.png 2x">',
         '<ol type="A"><li>x</li></ol>',
+        '<ol><li value="4">x</li></ol>',
         '<input type="image" src="/a.png">',
         '<meta name="og:image" content="https://evil.example/a.png">',
         '<meta property="og:image" property="og:title" content="//evil.example/a.png">',

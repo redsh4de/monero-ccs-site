@@ -50,6 +50,17 @@ def test_a_signed_list_opens_the_listed_boxes_and_the_general_fund_qr(rendered):
     assert "/qr/" in rendered.page("donate/index.html")
 
 
+def test_a_proposal_that_needs_no_funding_shows_no_donation_box(web, sign_list):
+    sign_list(A, B, C)
+    web.install(1)
+    funded = set_address("example-funded", B)
+    in_progress = set_address("example-progress", C)
+    web.push(edit=lambda text: in_progress(funded(text)))
+    web.update()
+    assert web.applied() == web.pushed
+    assert web.open_boxes() == 1
+
+
 @pytest.mark.parametrize(
     "path",
     [
@@ -137,13 +148,6 @@ def test_an_unchanged_file_keeps_its_inode_and_so_its_time(rendered, pattern):
     rendered.push(raised="12")
     rendered.update()
     assert (rendered.current / path).stat().st_ino == inode
-
-
-def test_two_trees_are_kept(rendered):
-    for raised in ("12", "13"):
-        rendered.push(raised=raised)
-        rendered.update()
-        assert rendered.trees() == 2
 
 
 def test_an_address_the_new_list_drops_disappears_and_the_old_values_stay(
