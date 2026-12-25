@@ -1,6 +1,4 @@
 ---
-import { stableId } from "@/utils/stableId";
-
 interface Tab {
   label: string;
   // a template condition: the tab shows only if it holds
@@ -13,24 +11,23 @@ interface Props {
 
 const { tabs } = Astro.props;
 
-if (!tabs || tabs.length === 0 || tabs.length > 5) {
-  throw new Error("<SectionTabs> takes one to five tabs");
+if (tabs.length === 0 || tabs.length > 3) {
+  throw new Error("<SectionTabs> takes one to three tabs");
 }
 
-const uid = `stabs-${stableId(tabs.map((t) => t.label))}`;
 const open = (tab: Tab) => (tab.when ? `[% if ${tab.when} %]` : "");
 const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
 ---
 
-<div class="section-tabs" id={uid}>
+<div class="section-tabs">
   {
     tabs.map((tab, index) => (
       <>
         <Fragment set:html={open(tab)} />
         <input
           type="radio"
-          name={uid}
-          id={`${uid}-${index}`}
+          name="tabs"
+          id={`tab-${index}`}
           class="tab-input"
           checked={index === 0}
         />
@@ -44,7 +41,7 @@ const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
       tabs.map((tab, index) => (
         <>
           <Fragment set:html={open(tab)} />
-          <label for={`${uid}-${index}`} class="tab-label">
+          <label for={`tab-${index}`} class="tab-label">
             {tab.label}
           </label>
           <Fragment set:html={close(tab)} />
@@ -121,32 +118,26 @@ const close = (tab: Tab) => (tab.when ? "[% endif %]" : "");
     }
   }
 
-  /* one selector for each tab, up to the five that <SectionTabs> allows */
+  /* one selector for each tab, up to the three that <SectionTabs> allows */
   .tab-input:nth-of-type(1):checked ~ .tab-labels .tab-label:nth-child(1),
   .tab-input:nth-of-type(2):checked ~ .tab-labels .tab-label:nth-child(2),
-  .tab-input:nth-of-type(3):checked ~ .tab-labels .tab-label:nth-child(3),
-  .tab-input:nth-of-type(4):checked ~ .tab-labels .tab-label:nth-child(4),
-  .tab-input:nth-of-type(5):checked ~ .tab-labels .tab-label:nth-child(5) {
+  .tab-input:nth-of-type(3):checked ~ .tab-labels .tab-label:nth-child(3) {
     color: var(--orange-text);
     border-bottom-color: var(--orange-text);
   }
 
   .tab-input:nth-of-type(1):focus-visible ~ .tab-labels .tab-label:nth-child(1),
   .tab-input:nth-of-type(2):focus-visible ~ .tab-labels .tab-label:nth-child(2),
-  .tab-input:nth-of-type(3):focus-visible ~ .tab-labels .tab-label:nth-child(3),
-  .tab-input:nth-of-type(4):focus-visible ~ .tab-labels .tab-label:nth-child(4),
-  .tab-input:nth-of-type(5):focus-visible
+  .tab-input:nth-of-type(3):focus-visible
     ~ .tab-labels
-    .tab-label:nth-child(5) {
+    .tab-label:nth-child(3) {
     outline: 2px solid var(--orange-text);
     outline-offset: -2px;
   }
 
   .tab-input:nth-of-type(1):checked ~ .tab-panels .tab-panel:nth-child(1),
   .tab-input:nth-of-type(2):checked ~ .tab-panels .tab-panel:nth-child(2),
-  .tab-input:nth-of-type(3):checked ~ .tab-panels .tab-panel:nth-child(3),
-  .tab-input:nth-of-type(4):checked ~ .tab-panels .tab-panel:nth-child(4),
-  .tab-input:nth-of-type(5):checked ~ .tab-panels .tab-panel:nth-child(5) {
+  .tab-input:nth-of-type(3):checked ~ .tab-panels .tab-panel:nth-child(3) {
     display: block;
   }
 

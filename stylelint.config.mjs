@@ -7,13 +7,11 @@ export default {
       true,
       { ignorePseudoClasses: ["global"] },
     ],
-    "custom-property-pattern": null,
     "plugin/no-unsupported-browser-features": [
       true,
       {
         browsers: ["> 1% and last 1 versions and not dead", "Firefox ESR"],
         severity: "error",
-        ignore: ["flexbox", "vw", "vh"],
         ignorePartialSupport: true,
       },
     ],
