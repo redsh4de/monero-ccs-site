@@ -418,8 +418,8 @@ def test_the_web_folders_are_made_and_a_changed_mode_is_put_back(installed_web):
 def test_authorized_keys_is_roots_and_holds_only_the_backends_key(installed_web):
     assert ownership(AUTHORIZED_KEYS) == "root 644"
     command = (
-        r"f=$(mktemp /var/lib/ccs/in/values.XXXXXX) && head -c 1000001 > \"$f\""
-        r" && chmod 644 \"$f\" && mv \"$f\" /var/lib/ccs/in/values"
+        "cd /var/lib/ccs/in && rm -f values.new && head -c 1000001 >values.new"
+        " && chmod 644 values.new && mv values.new values"
     )
     line = f'restrict,from="127.0.0.1",command="{command}" {push_key()}\n'
     assert AUTHORIZED_KEYS.read_text() == line

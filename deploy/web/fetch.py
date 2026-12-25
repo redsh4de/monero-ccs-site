@@ -22,16 +22,6 @@ FETCH_DIR = lib.CCS_DIR / "fetch"
 REFETCH_AFTER = 3300
 
 
-def drop_cut_off_pushes(now: int) -> None:
-    """Delete the temporary files of pushes cut off midway.
-
-    A file ten minutes old is no push in flight.
-    """
-    for path in lib.IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
-        if not path.is_dir() and now - path.lstat().st_mtime > 600:
-            path.unlink()
-
-
 def check_values_age(alerts: Alerts) -> None:
     """Alert when the values applied last are over 10 minutes old.
 
@@ -94,7 +84,6 @@ def read_gitlab_line() -> str:
 
 
 def fetch(alerts: Alerts) -> int:
-    drop_cut_off_pushes(alerts.now)
     check_values_age(alerts)
     gitlab = read_gitlab_line()
     if not is_fetch_due(gitlab, alerts.now):

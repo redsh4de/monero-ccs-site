@@ -42,14 +42,14 @@ TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
 # what an undo puts back as it was
 SAVED = [CONFIG, AUTHORIZED_KEYS, KNOWN_HOSTS]
 ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
-# sh runs it on each push; the \" are quotes inside the command="..." option. Its folder
-# stays tmpfiles.conf's /var/lib/ccs/in, whatever CCS_DIR install.py runs with.
+# sh runs it on each push. Its folder stays tmpfiles.conf's /var/lib/ccs/in, whatever
+# CCS_DIR install.py runs with.
 PUSH_COMMAND = (
-    f"f=$(mktemp /var/lib/ccs/in/{lib.PUSH_TEMPLATE})"
+    # rm, so a push that hung keeps its own file
+    "cd /var/lib/ccs/in && rm -f values.new"
     # one byte past the cap, so guards/values.py refuses a bigger push
-    rf" && head -c {VALUES_CAP + 1} > \"$f\""
-    r" && chmod 644 \"$f\""
-    r" && mv \"$f\" /var/lib/ccs/in/values"
+    f" && head -c {VALUES_CAP + 1} >values.new"
+    " && chmod 644 values.new && mv values.new values"
 )
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
 ARGS = {"backend": 3, "web": 2}

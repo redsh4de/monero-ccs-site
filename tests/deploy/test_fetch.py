@@ -1,7 +1,6 @@
 """fetch.py and mrs.py: the content the web server fetches from GitLab."""
 
 import json
-import os
 import re
 import socket
 import time
@@ -287,17 +286,6 @@ def test_a_full_disk_still_sends_the_alert_that_is_due(fetched):
     fetched.values(40)
     fetched.fetch(refusal="No space left on device")
     assert fetched.server.alerts() == [f"{STALE} (stale-values)"]
-
-
-def test_an_old_push_leftover_is_cleared_and_one_in_flight_is_left(fetched):
-    old, in_flight = fetched.ccs / "in/values.Ab12Cd", fetched.ccs / "in/values.Ef34Gh"
-    old.touch()
-    twenty_minutes_ago = time.time() - 1200
-    os.utime(old, (twenty_minutes_ago, twenty_minutes_ago))
-    in_flight.touch()
-    fetched.fetch()
-    assert not old.exists()
-    assert in_flight.exists()
 
 
 @pytest.fixture

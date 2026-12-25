@@ -41,8 +41,6 @@ ADDRESS_SIGNERS = ETC / "address-signers.gpg"
 ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
-# mktemp's template for a push in flight, in IN_DIR
-PUSH_TEMPLATE = "values.XXXXXX"
 RENDER_PYTHON = ["python3", "-I", "-B"]
 
 
