@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from harness import replaced, run
+from signing import ADDRESS_LIST, CODE, GENERAL_FUND
 from web import A, B, C, COMMIT, DIST
 
 UNLISTED = "4" + "U" * 94
@@ -37,7 +38,8 @@ def broken_release(tmp_path, template, old, new):
     return dist
 
 
-def test_without_a_list_every_donation_box_is_closed(web):
+def test_without_a_signed_list_every_donation_box_is_closed(web):
+    ADDRESS_LIST.write_text(f"{A} {CODE}\ngeneral-fund {GENERAL_FUND} {CODE}\n")
     web.install(1)
     web.push()
     web.update()
@@ -48,6 +50,27 @@ def test_without_a_list_every_donation_box_is_closed(web):
 def test_a_signed_list_opens_the_listed_boxes_and_the_general_fund_qr(rendered):
     assert rendered.open_boxes() >= 1
     assert "/qr/" in rendered.page("donate/index.html")
+
+
+def test_no_site_shows_before_the_first_push(web):
+    web.install(1)
+    web.update()
+    assert not web.current.exists()
+
+
+def test_a_longer_list_opens_no_box_for_an_address_the_pins_refuse(web, sign_list):
+    sign_list(A)
+    web.install(1)
+    web.push()
+    web.update()
+    funding = set_address("example-funding", B)
+    second = set_address("example-no-address", B)
+    web.push(edit=lambda text: second(funding(text)))
+    web.update()
+    assert web.applied() == web.pushed
+    sign_list(A, B)
+    web.update()
+    assert web.open_boxes() == 0
 
 
 def test_a_proposal_that_needs_no_funding_shows_no_donation_box(web, sign_list):

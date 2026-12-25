@@ -88,8 +88,9 @@ def update() -> None:
     if (
         not (lib.IN_DIR / "repo").is_symlink()
         or not (lib.IN_DIR / "open.json").exists()
+        or not lib.has_data(lib.WEB_STATE_DIR / "values.new")
     ):
-        lib.log("no content fetched yet")
+        lib.log("no content or values yet")
         return
     repo = Path(os.path.realpath(lib.IN_DIR / "repo"))
     # in/repo points at fetch/trees/<commit>
