@@ -22,7 +22,7 @@ The push key can only replace `/var/lib/ccs/in/values`, and only from the backen
 address.
 
 Some code only extracts data. `export_tree` in `gittree.py` reads the merge history, and
-`mrs.py` reads GitLab's JSON. `status.py restore` rebuilds the monitor's merge request
+`mrs.py` reads GitLab's JSON. `monitor.py` rebuilds its merge request
 input from `status.json`, and `fetch.py` reads the `gitlab` line. Their output feeds
 only the render, which escapes everything it shows, or the fetch schedule.
 

@@ -12,9 +12,9 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import lib  # noqa: E402
-from guards.values import PIN  # noqa: E402
-from guards import site, values  # noqa: E402
+import lib
+from guards.values import PIN
+from guards import site, values
 
 WORK_DIR = lib.CCS_DIR / "work"
 

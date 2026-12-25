@@ -507,7 +507,7 @@ def test_a_build_that_differs_from_a_release_signers_is_not_signed(
     assert not (worktree / "release-site-v2/attestations").exists()
 
 
-def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env, published):
+def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env):
     worktree = checkout(repo, "site-v4", tmp_path)
     refusal = "a control byte in a text file"
     release(worktree, "site-v4", "tester", env=env, answer="y", refusal=refusal)
@@ -533,7 +533,7 @@ def tarball(repo: Path) -> None:
     """Fetch one package from another address than the registry's."""
     lock = repo / "pnpm-lock.yaml"
     text = lock.read_text()
-    entry = re.search(r"\n  undici-types@.*\n    resolution: {integrity: [^}]*", text)
+    entry = re.search(r"\n  undici@.*\n    resolution: {integrity: [^}]*", text)
     entry = entry[0]
     lock.write_text(text.replace(entry, f"{entry}, tarball: https://elsewhere.example"))
     run("git", "-C", repo, "add", "pnpm-lock.yaml")

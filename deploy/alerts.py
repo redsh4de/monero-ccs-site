@@ -77,8 +77,6 @@ class Alerts:
     def mark_posted(self, action: str, name: str) -> None:
         """Record when a check alerted, or forget a check that resolved."""
         state = self.folder / name
-        if not state.exists():
-            return
         if action == "resolved":
             state.unlink()
             return

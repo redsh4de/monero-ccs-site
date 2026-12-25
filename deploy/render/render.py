@@ -24,11 +24,11 @@ from markupsafe import Markup
 
 # python3 -I leaves this folder off the import path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bodies  # noqa: E402
-import content  # noqa: E402
-import inputs  # noqa: E402
-import qr  # noqa: E402
-import safety  # noqa: E402
+import bodies
+import content
+import inputs
+import qr
+import safety
 
 # all a template may use, so no page shows chance, such as a random pick, and
 # the monitor renders the same site
@@ -199,7 +199,6 @@ def write_proposals(
 ) -> None:
     """Write each proposal's page and where its body lies."""
     spans = {}
-    Path(f"{out}.spans").unlink(missing_ok=True)
     for proposal in proposals:
         body = Markup(bodies.render(proposal.markdown))
         text, values = run.fill(template, {"it": proposal, "body": body})

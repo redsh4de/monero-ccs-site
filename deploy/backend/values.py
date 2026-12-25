@@ -15,7 +15,7 @@ from urllib.parse import quote
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
 # the web server's own patterns, as it refuses the whole file over one bad line
-from guards import values as web  # noqa: E402
+from guards import values as web
 
 URL = re.compile(r"/proposals/(.+)\.html")
 

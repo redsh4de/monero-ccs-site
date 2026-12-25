@@ -1,14 +1,13 @@
-"""Write and read status.json, the record of what a render used.
+"""Write status.json, the record of what a render used.
 
 Usage:
   status.py write <input-dir> <version> <commit>  print status.json
   status.py mrs <input-dir>                       print the merge request snapshot,
                                                   without the vote counts
-  status.py restore <status.json> <input-dir>     write <input-dir>/mr/open.json
 
 <input-dir> is the render's input folder, which render/README.md describes.
 
-Exit: 0 done, 2 usage; a malformed status.json raises.
+Exit: 0 done, 2 usage.
 """
 
 import json
@@ -17,19 +16,12 @@ from pathlib import Path
 
 # python3 -I leaves this folder off the import path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from inputs import read_merge_requests  # noqa: E402
+from inputs import read_merge_requests
 
 
 def canonical(value: object) -> str:
     """Return JSON that is the same for equal values."""
     return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-
-
-def restore(status: Path, input_dir: Path) -> None:
-    """Write the merge request input that a snapshot was taken from."""
-    entries = json.loads(status.read_text(encoding="utf-8"))["merge_requests"]
-    (input_dir / "mr").mkdir(parents=True, exist_ok=True)
-    (input_dir / "mr" / "open.json").write_text(canonical(entries), encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:
@@ -47,8 +39,6 @@ def main(argv: list[str]) -> int:
             for mr in mrs:
                 del mr["upvotes"], mr["downvotes"]
             print(canonical(mrs))
-        case ["restore", status, input_dir]:
-            restore(Path(status), Path(input_dir))
         case _:
             print(__doc__, file=sys.stderr, end="")
             return 2

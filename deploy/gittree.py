@@ -29,23 +29,6 @@ def records(argv: list[str | bytes]) -> Iterator[bytes]:
             raise OSError(f"git exited {command.returncode}")
 
 
-def size(git_dir: str, tree: str, entries: int, cap: int) -> bool:
-    """Return True if the tree holds at most `entries` entries and `cap` bytes.
-
-    It stops at the first entry past a cap, as a few objects can list without end.
-    """
-    count = total = 0
-    for record in records(
-        ["git", "-C", git_dir, "ls-tree", "-r", "-t", "-l", "-z", tree]
-    ):
-        length = record.partition(b"\t")[0].split()[3]
-        count += 1
-        total += 0 if length == b"-" else int(length)
-        if count > entries or total > cap:
-            return False
-    return True
-
-
 def odd_entries(git_dir: str, tree: str) -> Iterator[bytes]:
     """Yield each entry that a review would not show as it is, as git lists it.
 
@@ -98,16 +81,20 @@ def merges(git_dir: str, commit: str) -> Iterator[bytes]:
 
 
 def check_tree_size(git_dir: Path, tree: str, entries: int, cap: int) -> None:
-    """Raise Stop when the tree holds more entries, folders included, or bytes."""
-    try:
-        fits = size(str(git_dir), tree, entries, cap)
-    except Exception:
-        fits = False
-    if not fits:
-        raise lib.Stop(
-            f"{tree} can't be listed, or holds more than {entries} entries "
-            f"or {cap} bytes"
-        )
+    """Raise Stop when the tree holds more entries, folders included, or bytes.
+
+    It stops at the first entry past a cap, as a few objects can list without end.
+    """
+    count = total = 0
+    for record in records(
+        ["git", "-C", str(git_dir), "ls-tree", "-r", "-t", "-l", "-z", tree]
+    ):
+        length = record.partition(b"\t")[0].split()[3]
+        count += 1
+        # a folder's is -, and a missing object's BAD, on which git archive fails
+        total += int(length) if length.isdigit() else 0
+        if count > entries or total > cap:
+            raise lib.Stop(f"{tree} holds more than {entries} entries or {cap} bytes")
 
 
 def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:

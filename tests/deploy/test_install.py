@@ -212,13 +212,12 @@ def differing(installed: dict[Path, Path]) -> list[str]:
     ]
 
 
-def test_the_backend_writes_both_settings_to_its_config_and_no_alert_url(
+def test_the_backend_writes_both_settings_to_its_config(
     installed_backend,
 ):
     config = Path("/etc/ccs/config").read_text()
     assert "WEB_HOST=127.0.0.1" in config.splitlines()
     assert f"CCS_BACK={CCS_BACK}" in config.splitlines()
-    assert "ALERT_URL" not in config
 
 
 def test_the_heartbeat_url_file_starts_empty_and_root_only(installed_backend):
@@ -248,9 +247,8 @@ def test_a_release_installed_under_a_strict_umask_is_readable_by_the_services(
     assert {path: ownership(path) for path in expected} == expected
 
 
-def test_the_push_key_stays_root_only_and_no_push_user_is_made(installed_backend):
+def test_the_push_key_stays_root_only(installed_backend):
     assert ownership(PUSH_KEY) == "root 600"
-    run("id", "ccs-push", refusal="no such user")
 
 
 def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
@@ -310,7 +308,6 @@ def test_the_backend_units_are_installed_each_service_with_the_sandbox(
     for service in ("ccs-values", "ccs-push", "ccs-monitor"):
         installed[UNITS / f"{service}.service.d/sandbox.conf"] = deploy / "sandbox.conf"
     assert differing(installed) == []
-    assert not (UNITS / "ccs-.service.d").exists()
 
 
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")

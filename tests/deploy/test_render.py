@@ -327,13 +327,8 @@ def restore(rendered, tmp_path):
     """Return the render's input, rebuilt as the monitor does from status.json."""
     restored = tmp_path / "restored"
     (restored / "mr").mkdir(parents=True)
-    run(
-        *lib.RENDER_PYTHON,
-        STATUS,
-        "restore",
-        rendered.current / "status.json",
-        restored,
-    )
+    merge_requests = check_snapshot((rendered.current / "status.json").read_bytes())
+    (restored / "mr/open.json").write_text(json.dumps(merge_requests))
     return restored
 
 

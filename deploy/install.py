@@ -24,10 +24,10 @@ from typing import NoReturn
 
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import lib  # noqa: E402
-from alerts import post_from_root  # noqa: E402
-from guards.release import tag_for, unpack_release, version_of  # noqa: E402
-from guards.values import VALUES_CAP  # noqa: E402
+import lib
+from alerts import post_from_root
+from guards.release import tag_for, unpack_release, version_of
+from guards.values import VALUES_CAP
 
 LIB = Path("/usr/local/lib/ccs")
 UNITS = Path("/etc/systemd/system")

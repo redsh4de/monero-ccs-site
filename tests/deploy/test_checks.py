@@ -208,14 +208,11 @@ def verify(folder, keyring, dest):
     unpack_release(folder, keyring, 2, dest)
 
 
-def test_a_release_unpacks_with_nothing_left_over(
-    release_folder, release_keyring, tmp_path
-):
+def test_a_release_unpacks(release_folder, release_keyring, tmp_path):
     dest = tmp_path / "out"
     verify(release_folder("ab"), release_keyring, dest)
     assert (dest / "dist/index.html").is_file()
     assert (dest / "deploy/render/render.py").is_file()
-    assert not (tmp_path / "out.tmp").exists()
 
 
 def test_a_keyring_path_is_read_from_the_working_folder(

@@ -20,17 +20,12 @@ from pathlib import Path
 
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from guards import build as built, lockfile  # noqa: E402
-from guards.common import JSON_ERRORS  # noqa: E402
-from guards.keys import signers  # noqa: E402
-from guards.release import (
-    release_name,
-    tag_for,
-    unpack_release,
-    version_of,
-)  # noqa: E402
+import gittree
+import lib
+from guards import build as built, lockfile
+from guards.common import JSON_ERRORS
+from guards.keys import signers
+from guards.release import release_name, tag_for, unpack_release, version_of
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
@@ -228,33 +223,23 @@ def check_control_bytes(deploy: Path) -> None:
 
 def build_site(build: Build, image: str) -> None:
     """Build the site from the tag's source into work/src, and check the build."""
-    src = build.work / "src"
-    gittree.untar(gittree.git_archive(build.git, build.tag), src)
+    gittree.untar(gittree.git_archive(build.git, build.tag), build.work / "src")
     install_packages(build, image)
     run_node(build, image, "src", "node_modules/astro/bin/astro.mjs", "build")
-    # deploy/ runs as root, so it comes from the tag, out of the build's reach
-    shutil.rmtree(src / "deploy")
-    gittree.untar(gittree.git_archive(build.git, build.tag, "deploy"), src)
-    check_control_bytes(src / "deploy")
-    dist, deploy = src / "dist", src / "deploy"
-    if not lib.accepts(built.check_build, dist, deploy, build.work / "tag"):
+    dist, tag = build.work / "src/dist", build.work / "tag"
+    if not lib.accepts(built.check_build, dist, tag / "deploy", tag):
         raise lib.Stop("the build holds what a release may not, so it isn't signed")
 
 
 def pack_release(build: Build) -> None:
-    """Write the archive and SHA256SUMS into a new folder, release-<tag>.
-
-    One already there, even from the tag, stops the run.
-    """
-    try:
-        build.out.mkdir()
-    except FileExistsError as error:
-        raise lib.Stop(f"{build.out} already exists; move it away first") from error
+    """Write the archive and SHA256SUMS into a new folder, release-<tag>."""
+    build.out.mkdir()
     archive = release_name(build.version)
     tar = ["tar", "--sort=name", f"--mtime=@{build.epoch}", "--owner=0", "--group=0"]
     tar += ["--numeric-owner", "--mode=u=rwX,go=rX", "--format=gnu"]
-    src = build.work / "src"
-    lib.run(*tar, "-cf", build.out / archive, "-C", src, "dist", "deploy")
+    # deploy/ runs as root, so it comes from the tag, out of the build's reach
+    tar += ["-C", f"{build.work}/src", "dist", "-C", f"{build.work}/tag", "deploy"]
+    lib.run(*tar, "-cf", build.out / archive)
     sums = f"{lib.sha256((build.out / archive).read_bytes())}  {archive}\n"
     (build.out / "SHA256SUMS").write_text(sums)
     print(sums, end="")
@@ -472,6 +457,7 @@ def take_tag(build: Build) -> None:
         files = cat_v(odd).decode()
         raise lib.Stop(f"more than plain files, so {build.tag} isn't built: {files}")
     gittree.untar(gittree.git_archive(build.git, build.tag), build.work / "tag")
+    check_control_bytes(build.work / "tag/deploy")
 
 
 def hand_over(build: Build, scripts: Path) -> int:
@@ -497,6 +483,8 @@ def main() -> int:
         raise lib.Stop("set KEYRING to the release signers' keyring")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         build = open_work(version, builder, KEYRING.resolve(), Path(work))
+        if build.out.exists():
+            raise lib.Stop(f"{build.out} already exists; move it away first")
         take_tag(build)
         scripts = get_previous_release(build)
         # only release N-1's scripts, which two signers read, build release N

@@ -8,6 +8,7 @@ reports through alerts.
 import calendar
 import contextlib
 import glob
+import json
 import os
 import secrets
 import shutil
@@ -20,12 +21,12 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from alerts import Alerts, credential, request_url  # noqa: E402
-from guards import keys, site, snapshot, values  # noqa: E402
-from guards.release import unpack_release  # noqa: E402
-from guards.common import Reject, read_capped  # noqa: E402
+import gittree
+import lib
+from alerts import Alerts, credential, request_url
+from guards import keys, site, snapshot, values
+from guards.release import unpack_release
+from guards.common import Reject, read_capped
 
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
@@ -228,10 +229,12 @@ def read_snapshot(release: Path, status_json: bytes) -> bytes | None:
 
     Return None when status.json's merge requests are malformed or cannot be restored.
     """
-    if not lib.accepts(snapshot.check_snapshot, status_json):
+    merge_requests = lib.checked(snapshot.check_snapshot, status_json)
+    if merge_requests is None:
         return None
     try:
-        status_py(release, "restore", STATUS, RUN_DIR / "in")
+        (RUN_DIR / "in/mr").mkdir(parents=True, exist_ok=True)
+        lib.write(RUN_DIR / "in/mr/open.json", json.dumps(merge_requests))
         return status_py(release, "mrs", RUN_DIR / "in")
     except lib.FAILED:
         return None

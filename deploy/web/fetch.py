@@ -12,10 +12,10 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from alerts import Alerts  # noqa: E402
-from guards.values import AHEAD, GITLAB, UPDATED  # noqa: E402
+import gittree
+import lib
+from alerts import Alerts
+from guards.values import AHEAD, GITLAB, UPDATED
 
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay

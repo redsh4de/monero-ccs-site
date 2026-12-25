@@ -42,7 +42,6 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
     assert (out / "proposals/a.md").is_file()
     assert (out / "proposals/b c.md").is_file()
     assert (out / "mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
-    assert not (out / "mr/log").exists()
 
 
 def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path):
@@ -128,7 +127,7 @@ def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, cap
 
 def test_export_tree_fails_on_an_unknown_commit(merged, tmp_path):
     unknown = "0" * 39 + "1"
-    with pytest.raises(lib.Stop, match=unknown):
+    with pytest.raises(OSError, match="git exited 128"):
         gittree.export_tree(merged / ".git", unknown, tmp_path / "out")
 
 
@@ -212,12 +211,6 @@ def test_a_killed_runs_queued_alert_is_not_posted_later(alerts):
     alerts.run(200, ("k", 0, 0, 9999, "K"))
     assert alerts.server.alerts() == []
     assert alerts.state("k") is None
-
-
-def test_a_mark_for_a_removed_check_is_skipped(alerts):
-    alerts.dir.mkdir()
-    Alerts(alerts.dir, 300).mark_posted("sent", "gone")
-    assert alerts.state("gone") is None
 
 
 def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(

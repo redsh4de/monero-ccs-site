@@ -44,8 +44,8 @@ def blank_or_matches(pattern: re.Pattern[str], value: object) -> bool:
     return isinstance(value, str) and (value == "" or bool(pattern.fullmatch(value)))
 
 
-def check_snapshot(data: bytes) -> None:
-    """Refuse a merge request snapshot that GitLab itself could not have sent.
+def check_snapshot(data: bytes) -> list[dict]:
+    """Return status.json's merge requests, if GitLab could have sent them.
 
     Anyone can give a merge request any title, so only a text's length is checked.
     """
@@ -58,6 +58,7 @@ def check_snapshot(data: bytes) -> None:
         raise Reject(f"snapshot: not a list of at most {most} merge requests")
     for mr in snapshot:
         check_merge_request(mr)
+    return snapshot
 
 
 def check_merge_request(mr: object) -> None:
