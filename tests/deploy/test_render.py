@@ -1,4 +1,4 @@
-"""render.py and status.py, as update.py and the monitor run them."""
+"""render.py, as update.py and the monitor run it."""
 
 import html
 import json
@@ -13,11 +13,11 @@ from guards.common import Reject
 from guards.site import check_site
 from guards.snapshot import check_snapshot
 from harness import DEPLOY, EXAMPLE, replaced, run
+from inputs import read_merge_requests
 from web import DIST
 
 TEMPLATES = DIST / "templates"
 RENDER = DEPLOY / "render/render.py"
-STATUS = DEPLOY / "render/status.py"
 # valid Monero addresses: monero-oxide's monero_base58::decode_check accepts each
 ADDRESS = "4" + "1" * 88 + "2tQ6MS"
 ADDRESS_ENDING_IN_H = "4" + "3" * 10 + "1" * 78 + "5z1Qmh"
@@ -128,8 +128,8 @@ def opened(inputs, title1, title2):
 def checked(inputs, out):
     """Render as update.py does, status.json included, and check the site."""
     render(inputs, out)
-    status = run(*lib.RENDER_PYTHON, STATUS, "write", inputs, "1", "0" * 40)
-    (out / "status.json").write_text(status.stdout)
+    status = {"merge_requests": read_merge_requests(inputs / "mr")}
+    (out / "status.json").write_text(json.dumps(status))
     check_site(out, inputs / "addresses", DEPLOY / "site-hosts")
     return out
 
@@ -335,13 +335,7 @@ def restore(rendered, tmp_path):
 def test_the_merge_request_snapshot_round_trips(rendered, tmp_path):
     restored = restore(rendered, tmp_path)
     served = rendered.served("merge_requests")
-    for merge_request in served:
-        del merge_request["upvotes"], merge_request["downvotes"]
-    expected = json.dumps(
-        served, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-    )
-    mrs = run(*lib.RENDER_PYTHON, STATUS, "mrs", restored)
-    assert mrs.stdout.strip() == expected
+    assert read_merge_requests(restored / "mr") == served
 
 
 def test_the_restored_input_renders_the_same_ideas_and_proposal_pages(

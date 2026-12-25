@@ -240,14 +240,6 @@ def render(release: Path, in_dir: Path, out: Path) -> None:
         raise Stop(f"the render failed, or took more than {seconds} s") from error
 
 
-def status_py(
-    release: Path, *arguments: object, **options
-) -> subprocess.CompletedProcess:
-    """Run the release's status.py, and raise CalledProcessError when it fails."""
-    script = release / "deploy/render/status.py"
-    return run(*RENDER_PYTHON, script, *arguments, **options)
-
-
 def swap(target: Path, link: Path) -> None:
     """Point the link at the target in one rename, so it never goes missing."""
     temporary = Path(f"{link}.tmp")

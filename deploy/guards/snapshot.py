@@ -17,7 +17,7 @@ GITLAB_TIME = re.compile(
 VOTES = ("upvotes", "downvotes")
 SNAPSHOT_FIELDS = {"iid", "title", "author", "web_url", "created_at", "adds", *VOTES}
 MAX_MERGE_REQUESTS = 1_000  # mrs.py reads at most 1,000
-# GitLab allows a title or a username 255 characters, and status.py a file name 253
+# GitLab allows a title or a username 255 characters, and inputs.py a file name 253
 MAX_TEXT = 1_000
 
 
@@ -70,7 +70,7 @@ def check_merge_request(mr: object) -> None:
     if not all(type(mr[k]) is int and 0 <= mr[k] <= MAX_VOTES for k in VOTES):
         raise Reject("snapshot: a vote count is malformed")
     adds = mr["adds"]
-    # status.py names a merge request's file only when it adds one
+    # inputs.py names a merge request's file only when it adds one
     if not isinstance(adds, list) or len(adds) > 1:
         raise Reject("snapshot: a merge request's files are malformed")
     texts = [mr["title"], mr["author"], *adds]

@@ -35,7 +35,7 @@ def drop_cut_off_pushes(now: int) -> None:
 def check_values_age(alerts: Alerts) -> None:
     """Alert when the values applied last are over 10 minutes old.
 
-    update.py counts values as applied only once the site shows them.
+    update.py applies values only once a site that shows them is ready.
     """
     lines = lib.read(lib.WEB_STATE_DIR / "values").splitlines()
     times = [int(m[1]) for m in map(UPDATED.fullmatch, lines) if m]
@@ -84,22 +84,6 @@ def fetch_proposals() -> None:
     point(lib.IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
 
 
-def fetch_merge_requests() -> None:
-    """Fetch the open merge requests, and point in/mr at a set of them.
-
-    A set is new only when the merge requests changed.
-    """
-    new = FETCH_DIR / "mr.tmp"
-    shutil.rmtree(new, ignore_errors=True)
-    new.mkdir()
-    lib.get_merge_requests(new, FETCH_DIR / "changes")
-    digest = lib.sha256((new / "open.json").read_bytes())[:16]
-    merge_requests = FETCH_DIR / f"mr-{digest}"
-    if not merge_requests.is_dir():
-        lib.rename_synced(new, merge_requests)
-    point(lib.IN_DIR / "mr", merge_requests, f"{FETCH_DIR}/mr-")
-
-
 def read_gitlab_line() -> str:
     """Return the push's last gitlab line, or "".
 
@@ -118,7 +102,7 @@ def fetch(alerts: Alerts) -> int:
     lib.write(FETCH_DIR / "last-fetch", str(alerts.now))
     try:
         fetch_proposals()
-        fetch_merge_requests()
+        lib.get_merge_requests(lib.IN_DIR, FETCH_DIR / "changes")
         lib.write(FETCH_DIR / "gitlab", gitlab)
         failed = False
     except lib.FAILED as error:

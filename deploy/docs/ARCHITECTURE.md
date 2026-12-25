@@ -105,13 +105,13 @@ The folders in `deploy/` follow the machine that runs their files:
 | `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                            |
 | `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                               |
 | `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                     |
-| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                              |
+| `render/`        | `render.py` and its modules                                                   | Both servers                              |
 | `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines    |
 | `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them   |
 
 Each script that imports the deploy's modules loads them through `modules.py`, from their
 own source, so a planted folder or a cached `.pyc` never runs. `modules.py` loads
-`safety.py` and `qr.py` from `render/`. `render.py` and `status.py` instead import their
+`safety.py`, `qr.py` and `inputs.py` from `render/`. `render.py` instead imports its
 modules from `render/` through the import path, and `mrs.py` imports only Python's own.
 
 Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The link
@@ -119,14 +119,14 @@ Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The 
 
 The web server keeps its data in `/var/lib/ccs/`:
 
-| Path      | Holds                                                                         | Written by           |
-| :-------- | :---------------------------------------------------------------------------- | :------------------- |
-| `in/`     | The pushed `values`, and the links `repo` and `mr` to the fetched content     | The push, `fetch.py` |
-| `fetch/`  | The proposals repository, its exported trees, and the merge request sets      | `fetch.py`           |
-| `state/`  | The `values` applied last, with the pins, and the hash of the inputs rendered | `update.py`          |
-| `work/`   | One run's input and output, made afresh each run                              | `update.py`          |
-| `site/`   | The site that nginx serves, and the one before it                             | `update.py`          |
-| `live`    | A link to the site in `site/` that nginx serves                               | `update.py`          |
+| Path     | Holds                                                                                            | Written by           |
+| :------- | :----------------------------------------------------------------------------------------------- | :------------------- |
+| `in/`    | The pushed `values`, the open merge requests in `open.json`, and `repo`, a link to the proposals | The push, `fetch.py` |
+| `fetch/` | The proposals repository, its exported trees, and the files each merge request adds              | `fetch.py`           |
+| `state/` | The `values` applied last, with the pins, and the hash of the inputs rendered                    | `update.py`          |
+| `work/`  | One run's input and output, made afresh each run                                                 | `update.py`          |
+| `site/`  | The site that nginx serves, and the one before it                                                | `update.py`          |
+| `live`   | A link to the site in `site/` that nginx serves                                                  | `update.py`          |
 
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
 keeps its state in `/var/lib/private/ccs-monitor/`.
@@ -204,7 +204,8 @@ nginx, which serves every visitor, gets a sandbox of its own,
 ## What the monitor checks
 
 Each run, the monitor rebuilds the site from the backend's own sources: the values from
-ccs-back's latest file, and the pages rendered again when an input changed. It compares
+ccs-back's latest file, and the pages rendered again when an input changed. It renders
+with the release installed beside it, so both machines must run the same one. It compares
 them with the live site, byte for byte.
 [ALERTS.md](ALERTS.md#monitor-alerts) lists its checks in order, each with its alert.
 

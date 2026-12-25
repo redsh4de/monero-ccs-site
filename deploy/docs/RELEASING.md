@@ -98,7 +98,7 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
      deploy/guards/style.py deploy/guards/values.py deploy/guards/snapshot.py
      deploy/guards/build.py deploy/guards/lockfile.py deploy/guards/site.py
      deploy/guards/keys.py deploy/guards/release.py deploy/render/safety.py
-     deploy/render/qr.py deploy/gittree.py"
+     deploy/render/qr.py deploy/render/inputs.py deploy/gittree.py"
    cat -v $scripts | less
    ```
 

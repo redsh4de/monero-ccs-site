@@ -255,9 +255,9 @@ def test_a_release_that_hides_a_link_to_an_unlisted_host_is_refused(
 def test_a_release_whose_status_json_shows_an_unlisted_address_is_refused(rendered):
     tree = rendered.tree()
     rendered.install(3)
-    status = rendered.lib / "releases/3/deploy/render/status.py"
-    status.write_text(
-        replaced(status.read_text(), '"commit": commit', f'"commit": "{UNLISTED}"')
+    script = rendered.lib / "releases/3/deploy/web/update.py"
+    script.write_text(
+        replaced(script.read_text(), '"commit": commit', f'"commit": "{UNLISTED}"')
     )
     rendered.update(refusal="the render shows an address or a link it may not")
     assert rendered.tree() == tree

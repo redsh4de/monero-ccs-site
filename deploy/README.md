@@ -144,14 +144,12 @@ before it again.
 
 The release before the current one stays on disk.
 
-1. On the backend, install the old release. The backend goes first, as the monitor
-   alerts on a site older than the backend's release:
+Install it on both machines within 10 minutes. After that, the monitor alerts that
+their releases differ:
 
-   ```sh
-   /usr/local/lib/ccs/current/deploy/install.py backend site-vN
-   ```
-
-2. On the web server, run the same command with `web` in place of `backend`.
+```sh
+/usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
+```
 
 ### Debian packages
 
@@ -256,8 +254,8 @@ the address list and pinned to its proposal.
 ### New keyrings
 
 **An expired address signer key closes every donation box on both machines.** An expired
-release signer key stops installs, and the monitor raises `release`. The signers extend
-and replace keys as in [Keys](docs/RELEASING.md#keys).
+release signer key stops installs. The monitor raises `key-expiry` 30 days before. The
+signers extend and replace keys as in [Keys](docs/RELEASING.md#keys).
 
 When the signers send a new keyring, install it on both machines:
 

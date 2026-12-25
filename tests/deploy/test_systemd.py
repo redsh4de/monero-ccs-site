@@ -193,7 +193,7 @@ def test_status_json_names_the_installed_release(pushed):
 
 
 def test_the_push_lands_as_in_values_and_nowhere_else(pushed):
-    assert set(os.listdir("/var/lib/ccs/in")) == {"mr", "repo", "values"}
+    assert set(os.listdir("/var/lib/ccs/in")) == {"open.json", "repo", "values"}
 
 
 def test_nginxs_pid_file_is_in_its_own_run_and_linked_for_log_rotation(installed):

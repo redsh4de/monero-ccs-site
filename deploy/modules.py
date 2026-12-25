@@ -13,6 +13,7 @@ DEPLOY = Path(__file__).resolve().parent
 RUNS = {
     "safety": "render/safety.py",
     "qr": "render/qr.py",
+    "inputs": "render/inputs.py",
     "guards": "guards/__init__.py",
     "guards.common": "guards/common.py",
     "guards.markup": "guards/markup.py",
