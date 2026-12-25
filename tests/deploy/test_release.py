@@ -1,6 +1,7 @@
 """release.py: two identical builds, attestation, the review, and its refusals."""
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -154,7 +155,16 @@ def repo(tmp_path_factory) -> Path:
     run("git", "-C", repo, "config", "user.email", "tester@example.org")
     shutil.rmtree(repo / "deploy")
     shutil.copytree(REPO / "deploy", repo / "deploy")
-    run("git", "-C", repo, "add", "-A", "deploy")
+    # a new pin goes into release.py one release before package.json, so until then the
+    # tags name the new one, without the devEngines that the lockfile pins too
+    release = (repo / "deploy/signer/release.py").read_text()
+    pin = "pnpm@" + re.search(r'^PNPM_VERSION = "(.+)"', release, re.M)[1]
+    package = json.loads((repo / "package.json").read_text())
+    if package["packageManager"] != pin:
+        package["packageManager"] = pin
+        del package["devEngines"]
+        (repo / "package.json").write_text(json.dumps(package))
+    run("git", "-C", repo, "add", "-A", "deploy", "package.json")
     run("git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "deploy/ under test")
     run("git", "-C", repo, "tag", "site-v1")
     layout = "src/layouts/Layout.astro"
