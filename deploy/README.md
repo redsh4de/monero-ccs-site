@@ -207,15 +207,17 @@ systemctl start ccs-monitor.timer
 
 ### Replace a damaged release
 
-If the release that the machine runs, N, is damaged, delete it. Then download and
-install it again with the other release on disk, M:
+If the release that the machine runs, N, is damaged, delete it. Delete the `rendered`
+files too, or the damaged pages stay until the content changes. Then download and install
+N again with the other release on disk, M:
 
 ```sh
-rm -rf /usr/local/lib/ccs/releases/N
+rm -rf /usr/local/lib/ccs/releases/N /var/lib/ccs/state/rendered \
+  /var/lib/private/ccs-monitor/rendered
 /usr/local/lib/ccs/releases/M/deploy/install.py web site-vN   # or backend
 ```
 
-With no other release on disk, run `setup.sh` again with release N, as in
+With no other release on disk, run the `rm`, then `setup.sh` with release N, as in
 [Install](#install).
 
 ### Rebuild a machine
@@ -228,9 +230,10 @@ To rebuild the web server:
    proposal's pinned address. Nothing else on the machine matters.
 2. On the new machine, restore `/etc/ccs/` and the certificate.
 3. Run `setup.sh`, as in [Install](#install).
-4. Put the saved `values` back:
+4. Put the saved `values` back, while no render runs, as one would overwrite them:
 
    ```sh
+   systemctl stop ccs-update
    install -o ccs-update -g ccs-update -m 644 values /var/lib/ccs/state/
    ```
 

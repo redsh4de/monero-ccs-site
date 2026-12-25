@@ -259,10 +259,12 @@ When a release signer leaves or replaces their key, the current signers sign eac
 installed release again. **Until then, rebuilds and `release.py` refuse those
 releases.**
 
-1. Update `release-signers.gpg` on both machines, and in each signing account.
-2. Each of the two current signers signs the `SHA256SUMS` of each release a machine
-   runs: `gpg --detach-sign --armor -o <name>.asc SHA256SUMS`.
-3. Join the two signatures, and replace the published ones:
+1. Each of the two current signers checks each release that a machine runs against the old
+   `release-signers.gpg`, as in [Check the release](../README.md#check-the-release).
+2. Update `release-signers.gpg` on both machines, and in each signing account.
+3. Each of the two signs each `SHA256SUMS` they checked, and no other copy:
+   `gpg --detach-sign --armor -o <name>.asc SHA256SUMS`.
+4. Join the two signatures, and replace the published ones:
 
    ```sh
    cat first.asc second.asc >SHA256SUMS.asc
