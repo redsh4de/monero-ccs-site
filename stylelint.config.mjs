@@ -1,6 +1,7 @@
 /** @type {import("stylelint").Config} */
 export default {
-  extends: ["stylelint-config-standard", "stylelint-config-html/astro"],
+  extends: "stylelint-config-standard",
+  overrides: [{ files: "**/*.astro", customSyntax: "postcss-html" }],
   plugins: ["stylelint-no-unsupported-browser-features"],
   rules: {
     "selector-pseudo-class-no-unknown": [
