@@ -16,7 +16,6 @@ cubic-bezier(
 has(
 inset(
 is(
-light-dark(
 max(
 min(
 minmax(
@@ -33,6 +32,8 @@ translate(
 translateY(
 url(
 var(
+-webkit-backdrop-filter
+-webkit-user-select
 align-items
 align-self
 animation

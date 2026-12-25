@@ -33,4 +33,10 @@ if (!iconRules.includes(rule)) {
     background: var(--icon-color, currentColor);
     mask: var(--icon-src) no-repeat center / contain;
   }
+
+  @media (forced-colors: active) {
+    .icon {
+      background: canvastext;
+    }
+  }
 </style>

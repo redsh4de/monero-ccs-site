@@ -4,9 +4,6 @@ title: How to submit a CCS proposal
 lead: The CCS utilizes git, and Monero’s Gitlab instance for proposal tracking.
 ---
 
-import { Image } from "astro:assets";
-
-import newBranchSuccess from "@/assets/how-to/new-branch-success.avif";
 import CodeSample from "@/components/pages/how-to-ccs/CodeSample.astro";
 import CodeSamples from "@/components/pages/how-to-ccs/CodeSamples.astro";
 import Field from "@/components/pages/how-to-ccs/Field.astro";
@@ -50,11 +47,7 @@ Then click on New Branch.
 
 Fill in the "Branch Name" on the next screen by naming it something similar to your proposal. No spaces are allowed though. Leave the other field as is (it should say "Master") and click Create Branch. You should be taken back to your repository, but now on the new branch, as evidenced by seeing the name of your new branch on the screen. A screenshot is provided below to show where you would see it.
 
-<Image
-  id="new-branch-success"
-  src={newBranchSuccess}
-  alt="Hooray! You're on your new branch."
-/>
+![Hooray! You're on your new branch.](../../assets/how-to/new-branch-success.avif)
 
 </AccordionItem>
 <AccordionItem title="3. Make the proposal file" open>
@@ -274,7 +267,9 @@ Locate the dropdown with all of your active branches, click it, and select the b
 
 ![Branches dropdown](../../assets/how-to/edit-find-branch.avif)
 
-Once you are on the page with the correct branch, as evidenced by the name of the branch showing (see [the last screenshot in step 2](#new-branch-success) of the step-by-step instruction to see where) find and select the file of your proposal (this is why descriptive branch and file names are important).
+Once you are on the page with the correct branch, as evidenced by the name of the branch showing, find and select the file of your proposal (this is why descriptive branch and file names are important).
+
+![The name of your branch, above the files](../../assets/how-to/new-branch-success.avif)
 
 ### Editing the file
 
