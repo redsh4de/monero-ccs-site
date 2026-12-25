@@ -41,13 +41,18 @@ machines:
 - `address-signers.gpg`, `addresses.txt` and `addresses.txt.asc`, from the address
   signer, who makes them as in [The address list](docs/RELEASING.md#the-address-list).
 
-1. In a folder with the four files, show the keyrings' fingerprints. Compare each with
-   the one its owner publishes, for example in `utils/gpg_keys/` of the monero
-   repository:
+1. In a folder with the four files, show the keyrings' fingerprints, and check the address
+   list's signature:
 
    ```sh
    gpg --show-keys release-signers.gpg address-signers.gpg
+   gpgv --keyring ./address-signers.gpg addresses.txt.asc addresses.txt
    ```
+
+   Compare each fingerprint with the one its owner publishes, for example in
+   `utils/gpg_keys/` of the monero repository. Go on only if `gpgv` shows a good
+   signature, with no warning about the key. **Otherwise the site shows no donation
+   address.**
 
 2. Download the release, and check its signatures and its archive:
 
@@ -154,14 +159,16 @@ before it again.
 
 ### Go back a release
 
-The release before the current one stays on disk.
-
-Install it on both machines within 10 minutes. After that, the monitor alerts that
-their releases differ:
+After an upgrade, the release before it stays on disk. Install it on both machines within
+10 minutes. After that, the monitor alerts that their releases differ:
 
 ```sh
 /usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
 ```
+
+A machine installed or rebuilt since the last upgrade holds only the current release. On
+it, run `rm /usr/local/lib/ccs/current`. Once the other machine has gone back, run the
+older release's `setup.sh`.
 
 ### Debian packages
 

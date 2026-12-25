@@ -98,6 +98,8 @@ the render out of time.
 No alert fires for these:
 
 - A false amount raised, from the backend. The monitor renders the same values.
+- Closed donation boxes, and anything else that only the monitor sees, once an attacker
+  controls the whole backend. The monitor and its heartbeat run there.
 - A `markdown-it-py` bug that emits unexpected HTML. The monitor renders the same HTML.
 - A web server that serves something else to visitors it singles out, the monitor
   included.
@@ -105,7 +107,8 @@ No alert fires for these:
   the monitor compares the merge requests without them.
 - An address pieced together from parts, such as by CSS or a list's numbers, or one in
   look-alike letters. A planted dependency, or a bug in the render or a template, can
-  make one. So can a merged proposal, with a list's numbers.
+  make one. So can a merged proposal, with a list's numbers or other text between the
+  parts.
 - From a planted dependency: a host pieced together from parts, CSS that covers an
   address, or a link to an unlisted host inside a proposal's text box.
 - What a shown image shows. It can be anything, a QR code included, and no address check
