@@ -87,7 +87,7 @@ echo "[1/3] Copying $tag to both machines"
 for host in "$web" "$backend"; do
   # installing systemd-timesyncd would remove another time service, such as chrony
   ssh -n "root@$host" "export DEBIAN_FRONTEND=noninteractive && apt-get update -qq &&
-    apt-get -o DPkg::Lock::Timeout=300 install -qq $security \$(
+    apt-get -o DPkg::Lock::Timeout=300 install -qq python3 $security \$(
       dpkg-query -Wf '\${db:Status-Status} \${Provides}\n' |
         grep -q '^installed .*time-daemon' || echo systemd-timesyncd) >/dev/null"
   tar -chf - "$@" | ssh "root@$host" install -d /etc/ccs '&&' \

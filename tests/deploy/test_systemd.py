@@ -385,7 +385,7 @@ def apt_log():
 def test_setup_installs_security_fixes_when_told_to(installed, apt_log):
     answers = ANSWERS.replace("\n\nyes\n", "\ny\nyes\n")
     run(SETUP, input=answers, cwd=installed, timeout=600)
-    assert "install -qq unattended-upgrades\n" in apt_log.read_text()
+    assert "install -qq python3 unattended-upgrades\n" in apt_log.read_text()
 
 
 def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_log):
@@ -396,7 +396,7 @@ def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_lo
         run(SETUP, input=ANSWERS, cwd=installed, timeout=600)
     finally:
         none.unlink()
-    assert "install -qq systemd-timesyncd\n" in apt_log.read_text()
+    assert "install -qq python3 systemd-timesyncd\n" in apt_log.read_text()
 
 
 def test_setup_keeps_the_files_that_a_machine_already_has(installed):

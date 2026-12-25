@@ -25,19 +25,20 @@ minutes.
 
 ### A changed address
 
-The site shows each address only for the proposal it is pinned to, so a push that gives
-the address to another proposal is refused, with all its amounts.
+Each proposal is pinned to its address. A push that gives the address to another
+proposal, or the proposal another address, is refused, with all its amounts.
 
-1. Check the proposals repository. If no merged change explains the new name or address,
-   check the backend for a compromise.
-2. If a merged change renamed the proposal, delete the pin of its old name on the web
-   server. The journal names it last, after `shows the address of`:
+1. Find out why it changed. A merged change in the proposals repository explains a new
+   name. Only whoever runs ccs-back can confirm a new address. If nothing explains the
+   change, check the backend for a compromise.
+2. If the change is right, delete the old pin on the web server. The journal names its
+   proposal last, after `shows the address of`, or before `moves off its address`:
 
    ```sh
-   sed -i '/^pin <old name> /d' /var/lib/ccs/state/values
+   sed -i '/^pin <name> /d' /var/lib/ccs/state/values
    ```
 
-   The next push, within a minute, pins the address to the new name.
+   The next push, within a minute, adds the new pin.
 
 ## Monitor alerts
 
