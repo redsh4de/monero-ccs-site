@@ -125,6 +125,16 @@ def opened(inputs, title1, title2):
     (inputs / "mr/open.json").write_text(json.dumps(merge_requests))
 
 
+def test_two_ideas_in_files_of_the_same_name_both_show(inputs, tmp_path):
+    opened(inputs, "First idea", "Second idea")
+    merge_requests = inputs / "mr/open.json"
+    merge_requests.write_text(
+        replaced(merge_requests.read_text(), "idea-901", "idea-900")
+    )
+    page = (checked(inputs, tmp_path / "out") / "ideas/index.html").read_text()
+    assert "First idea" in page and "Second idea" in page
+
+
 def checked(inputs, out):
     """Render as update.py does, status.json included, and check the site."""
     render(inputs, out)
