@@ -172,7 +172,9 @@ def release_url(version: int, name: str, host: str = RELEASES) -> str:
 
 def get_release(version: int, folder: Path, host: str = RELEASES, **options) -> None:
     """Download the release's three files from host into folder, or raise Stop."""
-    limits = ["--max-time", "600", "--max-filesize", 200_000_000]
+    # on a first install, Tor may still be starting
+    retry = ["--retry", "3", "--retry-all-errors"]
+    limits = [*retry, "--max-time", "600", "--max-filesize", 200_000_000]
     try:
         for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
             url = release_url(version, name, host)

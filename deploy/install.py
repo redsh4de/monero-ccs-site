@@ -163,6 +163,8 @@ def check_backend(settings: dict[str, str], args: list[str]) -> None:
         )
     if not os.path.isdir(settings["CCS_BACK"]):
         raise lib.Stop(f"no folder {settings['CCS_BACK']}: is this the backend?")
+    if Path(settings["CCS_BACK"]).resolve().is_relative_to("/home"):
+        raise lib.Stop("move ccs-back out of /home, which the services cannot see")
     # values.py and the monitor read these as temporary users
     found = "\n".join(unreadable(settings["CCS_BACK"]))
     if found:

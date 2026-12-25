@@ -238,8 +238,8 @@ Extending keeps old signatures good, so nothing needs signing again.
 ### Remove or replace a release signer
 
 When a release signer leaves or replaces their key, the current signers sign each
-installed release again. **Until then, rebuilds, the monitor and `release.py` refuse
-those releases.**
+installed release again. **Until then, rebuilds and `release.py` refuse those
+releases.**
 
 1. Update `release-signers.gpg` on both machines, and in each signing account.
 2. Each of the two current signers signs the `SHA256SUMS` of each release a machine

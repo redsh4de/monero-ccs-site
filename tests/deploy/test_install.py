@@ -192,6 +192,13 @@ def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
     fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
 
 
+def test_a_ccs_back_folder_in_home_is_refused(fresh, tmp_path):
+    folder = tmp_path / "ccs-back"
+    folder.symlink_to("/home")
+    reason = "move ccs-back out of /home"
+    fresh.install(*BACKEND[:3], folder, BACKEND[4], refusal=reason, first=True)
+
+
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
     unreadable = CCS_BACK / "proposals.json"
     unreadable.touch(mode=0o600)
