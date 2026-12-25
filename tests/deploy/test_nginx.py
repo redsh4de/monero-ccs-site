@@ -185,7 +185,7 @@ def test_no_log_names_a_visitor(nginx):
 
 def test_only_astro_files_are_cached_for_good(nginx):
     assert headers(built("_astro/*.css"), "Cache-Control") == ["max-age=315360000"]
-    assert headers("/", "Cache-Control") == []
+    assert headers("/", "Cache-Control") == ["no-cache"]
 
 
 def test_port_80_answers_acme_and_redirects_the_rest_to_https(nginx):
