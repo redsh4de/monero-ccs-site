@@ -10,6 +10,7 @@ from typing import NoReturn
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 
 from safety import REMOVED, shows_image, unlisted
@@ -47,6 +48,8 @@ class Markdown(MarkdownIt):
 
 
 MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+# an id on each heading, for links to it
+MARKDOWN.use(anchors_plugin, max_level=6)
 
 
 def allow_tags(raw: str) -> str:

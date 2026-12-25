@@ -122,6 +122,10 @@ def assert_safe(markdown):
     assert not shows_address(page.read_out)
 
 
+def test_a_heading_has_the_id_that_links_to_it_name():
+    assert '<h2 id="total-costs">' in bodies.render("## Total costs")
+
+
 def test_a_transactions_hex_shows():
     transaction = "123456789abcdef" * 8
     assert transaction in bodies.render(transaction)

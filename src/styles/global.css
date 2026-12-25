@@ -1,6 +1,9 @@
 :root {
   color-scheme: light dark;
 
+  /* keeps a link's target and the focus clear of the header and the bottom bar */
+  scroll-padding-block: var(--sticky-top) var(--bottom-bar-height, 0);
+
   --monero-orange: #e2611f;
   --orange-text: light-dark(#b84c18, #ef7a3a);
   --heading-color: light-dark(#191b23, #f0f0f0);

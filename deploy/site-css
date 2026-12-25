@@ -128,8 +128,7 @@ padding-inline
 padding-inline-start
 pointer-events
 position
-scroll-margin-block-start
-scroll-margin-top
+scroll-padding-block
 scrollbar-width
 src
 text-align

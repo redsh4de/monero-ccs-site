@@ -6,10 +6,6 @@
   .prose {
     color: var(--paragraph-main);
 
-    [id] {
-      scroll-margin-block-start: var(--sticky-top);
-    }
-
     h1,
     h2 {
       margin: var(--space-xl) 0 var(--space-xs);
@@ -96,6 +92,7 @@
     table {
       display: block;
       overflow-x: auto;
+      overflow-wrap: break-word;
     }
 
     .align-left {
