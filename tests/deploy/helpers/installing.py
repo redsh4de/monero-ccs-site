@@ -120,6 +120,7 @@ class Machine:
         """Push text over ssh with the backend's push key, from the source address."""
         ssh = ["ssh", "-i", PUSH_KEY, "-b", source, "-o", "BatchMode=yes"]
         ssh += ["-o", "UserKnownHostsFile=/etc/ccs/known_hosts"]
+        ssh += ["-o", "HostKeyAlias=web"]
         return run(*ssh, "ccs-fetch@127.0.0.1", *command, input=text, refusal=refusal)
 
     def save(self, name: str) -> None:

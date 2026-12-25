@@ -161,8 +161,11 @@ def check_backend(settings: dict[str, str], args: list[str]) -> None:
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
-    if Path(settings["CCS_BACK"]).resolve().is_relative_to("/home"):
-        raise lib.Stop("move ccs-back out of /home, which the services cannot see")
+    folder = Path(settings["CCS_BACK"]).resolve()
+    if folder.is_relative_to("/home") or folder.is_relative_to("/root"):
+        raise lib.Stop(
+            "move ccs-back out of /home and /root, which the services cannot see"
+        )
     if not os.path.isfile(f"{settings['CCS_BACK']}/complete.json"):
         raise lib.Stop(f"no {settings['CCS_BACK']}/complete.json: is ccs-back here?")
     # values.py and the monitor read these as temporary users
@@ -379,10 +382,10 @@ def switch(install: Install) -> None:
     place(install.role, install.new, install.old)
     if install.given:
         if install.role == "backend":
-            web_host, _, host_key = install.given
+            *_, host_key = install.given
             rows = (f"{name}={value}\n" for name, value in install.settings.items())
             CONFIG.write_text("".join(rows))
-            lib.write(KNOWN_HOSTS, f"{web_host} {host_key}")
+            lib.write(KNOWN_HOSTS, f"web {host_key}")
         else:
             write_push_key(*install.given)
     start_role(install.role, install.new, install.settings)

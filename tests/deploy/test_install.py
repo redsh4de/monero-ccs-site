@@ -176,7 +176,7 @@ def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
 
 def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
     Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
-    Path("/etc/ccs/known_hosts").write_text(f"127.0.0.1 {host_key()}\n")
+    Path("/etc/ccs/known_hosts").write_text(f"web {host_key()}\n")
     reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
     fresh.install("backend", "site-v1", refusal=reason, first=True)
 
@@ -192,10 +192,11 @@ def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
     fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
 
 
-def test_a_ccs_back_folder_in_home_is_refused(fresh, tmp_path):
+@pytest.mark.parametrize("hidden", ["/home", "/root"])
+def test_a_ccs_back_folder_the_services_cannot_see_is_refused(fresh, tmp_path, hidden):
     folder = tmp_path / "ccs-back"
-    folder.symlink_to("/home")
-    reason = "move ccs-back out of /home"
+    folder.symlink_to(hidden)
+    reason = "move ccs-back out of /home and /root"
     fresh.install(*BACKEND[:3], folder, BACKEND[4], refusal=reason, first=True)
 
 
@@ -272,7 +273,7 @@ def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
 def test_a_new_web_host_and_its_key_replace_the_known_host(installed_backend):
     installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK, host_key())
     known_hosts = Path("/etc/ccs/known_hosts").read_text()
-    assert known_hosts == f"127.0.0.2 {host_key()}\n"
+    assert known_hosts == f"web {host_key()}\n"
 
 
 def test_a_host_key_with_a_second_line_is_refused(installed_backend):
