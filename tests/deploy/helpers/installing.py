@@ -80,6 +80,7 @@ class Machine:
         Path("/run/sshd").mkdir(exist_ok=True)
         run("/usr/sbin/sshd", "-E", self.sshd_log)
         CCS_BACK.mkdir(parents=True)
+        (CCS_BACK / "complete.json").touch()
         make_etc(keys)
         RELEASE_KEYRING.chmod(0o600)
         ADDRESS_KEYRING.chmod(0o600)

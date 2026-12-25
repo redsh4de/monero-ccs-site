@@ -188,7 +188,7 @@ def test_the_backend_adds_a_setting_its_config_lacks(fresh):
 
 
 def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
-    reason = "no folder /srv/nowhere: is this the backend?"
+    reason = "no /srv/nowhere/complete.json: is ccs-back here?"
     fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
 
 

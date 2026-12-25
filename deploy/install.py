@@ -161,10 +161,10 @@ def check_backend(settings: dict[str, str], args: list[str]) -> None:
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
-    if not os.path.isdir(settings["CCS_BACK"]):
-        raise lib.Stop(f"no folder {settings['CCS_BACK']}: is this the backend?")
     if Path(settings["CCS_BACK"]).resolve().is_relative_to("/home"):
         raise lib.Stop("move ccs-back out of /home, which the services cannot see")
+    if not os.path.isfile(f"{settings['CCS_BACK']}/complete.json"):
+        raise lib.Stop(f"no {settings['CCS_BACK']}/complete.json: is ccs-back here?")
     # values.py and the monitor read these as temporary users
     found = "\n".join(unreadable(settings["CCS_BACK"]))
     if found:
