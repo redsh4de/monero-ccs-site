@@ -378,6 +378,7 @@ def test_the_real_lockfile_passes():
 
 
 HASH = "{integrity: sha512-" + "A" * 86 + "==}"
+EVIL = "evil@https://elsewhere.example/evil.tgz"
 PACKAGES = "\npackages:\n"
 NOT_PNPMS = "is not one that pnpm writes for a package from the registry"
 
@@ -396,6 +397,13 @@ def entry(text):
                 "    resolution:\n      tarball: https://elsewhere.example"
             ),
             id="a tarball beside a hash in a string",
+        ),
+        pytest.param(
+            *entry(
+                f"    resolution: {HASH}\n    engines: {{x'y: '}}\n\nimporters:\n\n"
+                f"  .:\n    '}} #': {{}}\n  '{EVIL}':\n    resolution: {{}}\n\npackages:"
+            ),
+            id="a package in a string that a quote inside a word opens",
         ),
         pytest.param(
             *entry(
@@ -474,6 +482,16 @@ def test_a_lockfile_that_could_take_a_package_from_elsewhere_is_refused(
     lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
     with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
+
+
+def test_a_package_with_an_apostrophe_and_bundled_packages_passes(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    old, new = entry(
+        f"    resolution: {HASH}\n    deprecated: 'Broken: don''t use'\n"
+        "    bundledDependencies:\n      - y"
+    )
+    lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
+    check_lockfile(lockfile)
 
 
 def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):

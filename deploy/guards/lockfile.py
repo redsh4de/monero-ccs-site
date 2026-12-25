@@ -9,10 +9,11 @@ LOCKFILE_CAP = 10_000_000
 
 # each value ends on its own row, so YAML splits the rows as these patterns do
 PLAIN = r"[A-Za-z0-9.^~=(](?:(?!: | #|:\n| \n)[ -~])*+"
-QUOTED = r"'[ -&(-~]*+'"
+QUOTED = r"'(?:[ -&(-~]|'')*+'"
 SCALAR = rf"(?:{QUOTED}|{PLAIN})"
-# a flat list or map, with no anchor, alias, tag, comment or double quote in it
-FLOW = rf"(?:{QUOTED}|[ $%()+-Z^-z|~]|(?<=[.0-9])\*)*+"
+# a flat list or map, with no anchor, alias, tag, comment or double quote in it, and a
+# single quote only where YAML starts a string
+FLOW = rf"(?:(?:(?<=[\[{{])|(?<=[,:] )){QUOTED}|[ $%()+-Z^-z|~]|(?<=[.0-9])\*)*+"
 VALUE = rf"(?:{SCALAR}|\[{FLOW}\]|\{{{FLOW}\}})"
 NAME = rf"(?:{QUOTED}|[A-Za-z0-9.][A-Za-z0-9._/-]*+)"
 SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
@@ -30,6 +31,7 @@ ENTRIES = {
     "packages": rf"  ('?){PACKAGE}\1:\n"
     r"    resolution: \{integrity: sha512-[A-Za-z0-9+/]+=*\}\n"
     rf"(?:    (?:cpu|deprecated|engines|hasBin|libc|os): {VALUE}\n"
+    rf"|    bundledDependencies:\n(?:      - {SCALAR}\n)++"
     rf"|    peerDependencies:{RANGES}"
     rf"|    peerDependenciesMeta:\n(?:      {NAME}:\n        optional: true\n)++)*+",
     "snapshots": rf"  ('?){PACKAGE}{PEERS}\1:(?: \{{\}}\n|\n(?:    optional: true\n"

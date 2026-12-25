@@ -200,6 +200,12 @@ def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
     fresh.install(*BACKEND, refusal=reason, first=True)
 
 
+def test_a_folder_above_ccs_backs_that_others_cannot_enter_is_refused(fresh):
+    CCS_BACK.parent.chmod(0o750)
+    reason = f"make ccs-back's files readable by all users: {CCS_BACK.parent}"
+    fresh.install(*BACKEND, refusal=reason, first=True)
+
+
 UNITS = Path("/etc/systemd/system")
 
 

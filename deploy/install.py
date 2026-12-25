@@ -120,8 +120,10 @@ def check_tls_key() -> None:
 
 
 def unreadable(ccs_back: str) -> list[str]:
-    """Return ccs-back's files and folders that other users cannot read."""
-    found = []
+    """Return ccs-back's files and folders that other users cannot read or enter."""
+    folder = Path(ccs_back).resolve()
+    folders = [folder, *folder.parents]
+    found = [str(path) for path in folders if not path.stat().st_mode & stat.S_IXOTH]
     for name in ["proposals.json", "complete.json", "proposals"]:
         path = f"{ccs_back}/{name}"
         try:
