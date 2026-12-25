@@ -33,7 +33,8 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | The backend                                           | Show their own address                                     | Refused: not on the address list, so the box shows none, and the monitor alerts                                                                                                    | `guards/values.py`, the `addresses` alert                     |
 | The backend                                           | Inject markup through a value                              | Refused: each line must match a whole pattern                                                                                                                                      | `guards/values.py`                                            |
 | The backend                                           | Send a cut-off or doubled file                             | Refused: the file must end with one newer `updated` line. `guards/values.py` drops every line of a repeated proposal                                                               | `guards/values.py`                                            |
-| The backend                                           | Change text, stage, percent or which box shows             | Not possible: the web server works all of it out. A pushed value can make the render leave out text near it, but never a listed address                                            | The render                                                    |
+| The backend                                           | Change text or stage                                       | Not possible: the web server works both out. A pushed value can make the render leave out text near it, but never a listed address                                                 | The render                                                    |
+| The backend                                           | Lie about an amount raised, or send no address             | Possible: it changes the percent, or closes a proposal's donation box, but never shows an unlisted address. A false amount is [not detected](#not-detected)                        | The `addresses` alert, for a missing address                  |
 | The backend                                           | Give one proposal's address to another                     | Refused: each address stays pinned to the first proposal that shows it. The site keeps its last good values                                                                        | `guards/values.py`, the `stale-values` alert                  |
 | The backend                                           | Pick a new proposal's first address                        | Possible, but only with a listed address that no proposal showed before. Every listed address pays the CCS wallet, and the backend keeps its books anyway                          | Out of scope                                                  |
 | The backend                                           | Stop sending                                               | The values go stale, and the web server alerts                                                                                                                                     | The `stale-values` alert in `fetch.py`                        |
@@ -54,7 +55,7 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | Anyone on the internet                                | Guess either machine's SSH password                        | Refused: `install.py` stops while sshd's config files let a password alone log in, so reload ssh after a change; `Match` blocks stay the operator's                                | `install.py`                                                  |
 | A bug in the render or a template                     | Show an address the list lacks                             | Refused, with [exceptions](#not-detected): before the switch, `guards/site.py` scans every rendered text file, links and attributes included. The monitor scans its own render too | `update.py`, the `unlisted` alert                             |
 | The network to GitLab                                 | Change fetched content                                     | Refused: `git` and `curl` verify TLS                                                                                                                                               | `fetch.py`                                                    |
-| The web server                                        | Serve anything                                             | Detected on the pages the monitor's render makes. [Not detected](#not-detected) for visitors it singles out                                                                        | `monitor.py`                                                  |
+| The web server                                        | Serve anything                                             | Detected on the pages the monitor's render makes, redirects included. [Not detected](#not-detected) for visitors it singles out                                                    | `monitor.py`                                                  |
 | The web server                                        | Show wrong vote counts on the Ideas page                   | [Not detected](#not-detected)                                                                                                                                                      | `monitor.py`                                                  |
 
 ### A planted dependency
@@ -96,6 +97,7 @@ the render out of time.
 
 No alert fires for these:
 
+- A false amount raised, from the backend. The monitor renders the same values.
 - A `markdown-it-py` bug that emits unexpected HTML. The monitor renders the same HTML.
 - A web server that serves something else to visitors it singles out, the monitor
   included.
@@ -103,7 +105,7 @@ No alert fires for these:
   the monitor compares the merge requests without them.
 - An address pieced together from parts, such as by CSS or a list's numbers, or one in
   look-alike letters. A planted dependency, or a bug in the render or a template, can
-  make one.
+  make one. So can a merged proposal, with a list's numbers.
 - From a planted dependency: a host pieced together from parts, CSS that covers an
   address, or a link to an unlisted host inside a proposal's text box.
 - What a shown image shows. It can be anything, a QR code included, and no address check

@@ -39,6 +39,14 @@ BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/
 BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}"]
 BROWSER += ["-H", "Accept-Language: en-US,en;q=0.5"]
+# each header nginx may send; any other, such as Location or Refresh, could take a
+# visitor elsewhere
+HEADERS = set(
+    "accept-ranges cache-control connection content-encoding content-length"
+    " content-security-policy content-type date etag expires last-modified"
+    " referrer-policy server strict-transport-security transfer-encoding"
+    " x-content-type-options".split()
+)
 DOWNLOAD = "--disable -fsS --max-time 60 --max-filesize 200000000".split()
 GIT = ["git", "-C", str(CHECKOUT)]
 MRS_DIFFER = "the site's merge requests differ from GitLab's"
@@ -256,10 +264,8 @@ def check_addresses() -> None:
 
     Also alert when a proposal that takes donations shows no address.
     """
-    if not lib.has_data(RUN_DIR / "addresses"):
-        text = "the address list doesn't verify, so no donation address shows"
-        check("addresses", True, text)
-        return
+    text = "the address list doesn't verify, so no donation address shows"
+    check("address-list", not lib.has_data(RUN_DIR / "addresses"), text)
     missing = pages_with(b'class="no-address"')
     named = " ".join(missing[:10]) + (" and more" if missing[10:] else "")
     text = f"proposals take donations with no address on the list: {named}"
@@ -324,13 +330,14 @@ def is_same(fetched: Path, expected: Path) -> bool:
 def compare_page(path: str, circuit: str) -> None:
     """Fetch one file from the live site, and check it against the expected render.
 
-    The two must match byte for byte.
+    The two must match byte for byte, under no header but nginx's.
     """
-    page = RUN_DIR / "page"
+    page, headers = RUN_DIR / "page", RUN_DIR / "headers"
     asked = path.removesuffix("index.html") if Path(path).name == "index.html" else path
     url = f"{lib.SITE}/{urllib.parse.quote(asked)}"
-    fetched = fetch_url(url, page, circuit, *BROWSER)
-    same = fetched and is_same(page, EXPECTED_DIR / path)
+    fetched = fetch_url(url, page, circuit, *BROWSER, "-D", str(headers))
+    sent = {row.split(":")[0].lower() for row in lib.read(headers).splitlines()[1:]}
+    same = fetched and sent <= HEADERS and is_same(page, EXPECTED_DIR / path)
     text = f"page {path} differs from the expected render"
     # a donation can change the site during a run, or during two in a row
     check(page_check(path), not same, text, hold=1800)

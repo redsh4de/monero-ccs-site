@@ -48,6 +48,7 @@ class SiteServer:
 
     def serve(self, root: Path) -> None:
         self.root, self.requested, self.headers = root, [], {}
+        self.extra: dict[str, str] = {}
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -57,6 +58,11 @@ class SiteServer:
 class SiteHandler(SimpleHTTPRequestHandler):
     def __init__(self, request, address, server):
         super().__init__(request, address, server, directory=server.site.root)
+
+    def end_headers(self):
+        for name, value in self.server.site.extra.items():
+            self.send_header(name, value)
+        super().end_headers()
 
     def log_request(self, *args):
         path = unquote(urlsplit(self.path).path)[1:]

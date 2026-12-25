@@ -202,14 +202,11 @@ def test_a_failing_page_that_left_the_site_resolves(monitored):
     assert monitored.server.alerts() == [f"resolved: {text} ({name})"]
 
 
-def test_a_page_the_site_redirects_alerts_though_its_target_matches(monitored):
-    feed = monitored.site / "feed.xml"
-    data = feed.read_bytes()
-    feed.unlink()
-    feed.mkdir()
-    (feed / "index.html").write_bytes(data)
+@pytest.mark.parametrize("header", ["Location", "Refresh"])
+def test_a_matching_page_with_a_header_nginx_never_sends_alerts(monitored, header):
+    monitored.site_server.extra = {header: "https://example.org/"}
     monitored.monitor()
-    assert monitored.failures() == [page("feed.xml")]
+    assert page("index.html") in monitored.failures()
 
 
 def test_every_file_is_compared_within_the_sample_rotation(monitored):
@@ -352,11 +349,11 @@ def test_backend_values_the_check_refuses_alert_as_values(monitored):
 
 def test_an_address_list_that_does_not_verify_alerts(monitored):
     ADDRESS_LIST.write_text("an unsigned line\n")
-    monitored.failing_for("addresses", 700)
+    monitored.failing_for("address-list", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
         "ccs monitor: the address list doesn't verify, so no donation address"
-        " shows (addresses)"
+        " shows (address-list)"
     ]
 
 
