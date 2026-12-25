@@ -518,15 +518,17 @@ STALL = "ccs monitor: the site's commit has differed from ccs-back's for over an
 
 
 def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
-    """The run ends there, so a page that the older commit lacks stays failing."""
+    """The pages are still compared, and one that the older commit lacks stays failing."""
     trust = ("-c", "safe.directory=*")
     shutil.copy(EXAMPLE / "proposals/example-funding.md", monitored.checkout / "b.md")
     git(monitored.checkout, *trust, "add", "b.md")
     git(monitored.checkout, *trust, "commit", "-q", "-m", "newer")
     (monitored.state / "rendered").unlink()
     monitored.failing_for(page("proposals/b.html"), 60)
+    monitored.flip("index.html")
     monitored.monitor()
-    assert monitored.failures() == [page("proposals/b.html"), "stall"]
+    pages = [page("index.html"), page("proposals/b.html")]
+    assert monitored.failures() == [*sorted(pages), "stall"]
     monitored.age("stall", 3580)
     monitored.monitor()
     assert monitored.server.alerts() == []

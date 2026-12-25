@@ -82,10 +82,10 @@ def check(name: str, failing: bool, text: str, hold: int = 600) -> None:
     ALERTS.check(name, failing, hold, repeat=86400, text=f"ccs monitor: {text}")
 
 
-def require[T](name: str, value: T | None, text: str, hold: int = 600) -> T:
+def require[T](name: str, value: T | None, text: str) -> T:
     """Record a check that fails on None or False, end the run then, else return value."""
     if value is None or value is False:
-        check(name, True, text, hold)
+        check(name, True, text)
         raise Ended
     check(name, False, text)
     return value
@@ -158,13 +158,10 @@ def read_status(circuit: str) -> tuple[int, str, bytes]:
 
 
 def check_stall(commit: str) -> None:
-    """Require ccs-back's commit, and alert when the site's differs for over LAG.
-
-    The render of another commit can lack a failing page, which would clear its alert.
-    """
+    """Alert when the site's commit differs from ccs-back's for over LAG."""
     head = lib.output(*GIT, "rev-parse", "HEAD").strip()
     text = "the site's commit has differed from ccs-back's for over an hour"
-    require("stall", head == commit, text, hold=LAG)
+    check("stall", head != commit, text, hold=LAG)
 
 
 def check_site_commit(commit: str) -> None:
@@ -317,7 +314,8 @@ def list_failing(listed: set[str]) -> list[str]:
     checks = {page_check(path): path for path in listed}
     failing = ALERTS.names("page-")
     for name in failing:
-        if name not in checks:
+        # the render of another commit can lack a failing page
+        if name not in checks and not ALERTS.names("stall"):
             check(name, False, "")
     return [checks[name] for name in failing if name in checks]
 
