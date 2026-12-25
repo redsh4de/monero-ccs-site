@@ -15,7 +15,7 @@ from fake_tor import serve_socks
 from fetching import Fetcher
 from installing import CCS_BACK, PUSH_KEY, make_certificate, proposal
 from monitoring import publish_merge_requests
-from harness import DEPLOY, TAIL, run
+from harness import TAIL, run
 from signing import ADDRESS_LIST, make_etc, publish, write_list
 from web import CURL_HERE, A, B, C
 
@@ -101,8 +101,7 @@ def machine(tmp_path_factory, keys, host) -> None:
     publish(host.state, 1, keys)
     etc = make_etc(keys)
     write_list(ADDRESS_LIST, [A, B, C], keys)
-    config = (DEPLOY / "config.example").read_text()
-    config += f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
+    config = f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()

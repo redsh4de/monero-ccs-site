@@ -78,8 +78,7 @@ def read_config() -> dict[str, str]:
 def load_config() -> dict[str, str]:
     """Make the config and alert URL files on the first install; return the config."""
     lib.run("install", "-d", lib.ETC)
-    if not CONFIG.exists():
-        lib.run("install", "-m", "0600", lib.DEPLOY / "config.example", CONFIG)
+    CONFIG.touch()
     ALERT_URL.touch()
     CONFIG.chmod(0o600)
     ALERT_URL.chmod(0o600)
@@ -313,17 +312,6 @@ def write_push_key(backend_ip: str, push_key: str) -> None:
     lib.write(AUTHORIZED_KEYS, line)
 
 
-def write_backend_config(settings: dict[str, str]) -> None:
-    """Write WEB_HOST and CCS_BACK into the config lines that set them."""
-    text = CONFIG.read_text()
-    for name in ["WEB_HOST", "CCS_BACK"]:
-        line = f"{name}={settings[name]}"
-        text, found = re.subn(f"^{name}=.*", lambda _: line, text, flags=re.M)
-        if not found:
-            text += f"\n{line}\n"
-    CONFIG.write_text(text)
-
-
 def renders() -> bool:
     """Render with the current release; with a certificate, have nginx check it."""
     # twice, as systemd joins a start to a run already going
@@ -390,7 +378,8 @@ def switch(install: Install) -> None:
     if install.given:
         if install.role == "backend":
             web_host, _, host_key = install.given
-            write_backend_config(install.settings)
+            rows = (f"{name}={value}\n" for name, value in install.settings.items())
+            CONFIG.write_text("".join(rows))
             lib.write(KNOWN_HOSTS, f"{web_host} {host_key}")
         else:
             write_push_key(*install.given)
@@ -414,11 +403,11 @@ def undo(install: Install, old: Path, saved: Path) -> None:
     lib.log(f"Back on release {old.name}, its units, settings and site.")
 
 
-def log_failure(error: BaseException) -> None:
-    """Log why a step failed, as lib.main does; a stop signal's exit says nothing."""
+def log_failure(error: Exception) -> None:
+    """Log why a step failed, as lib.main does."""
     if isinstance(error, lib.FAILED):
         lib.log_failed(error)
-    elif not isinstance(error, SystemExit):
+    else:
         traceback.print_exception(error)
 
 
@@ -506,20 +495,8 @@ def show_log(stream: int) -> None:
         out.write(INSTALL_LOG.read_bytes())
 
 
-def ignore_stops() -> None:
-    """Ignore INT, TERM and QUIT, here and in each command run from now on."""
-    for number in STOPS:
-        signal.signal(number, signal.SIG_IGN)
-
-
-def on_stop(number: int, frame: object) -> None:
-    """End the install as a failed step does, and ignore any later stop."""
-    ignore_stops()
-    sys.exit(1)
-
-
 def switch_over(install: Install) -> None:
-    """Switch to the new release, and go back to the old one when anything stops it.
+    """Switch to the new release, and go back to the old one when a step fails.
 
     The output goes to the log, which the operator sees once it ends.
     """
@@ -527,14 +504,12 @@ def switch_over(install: Install) -> None:
     writes = f"the rest of the install writes to {INSTALL_LOG}"
     print(f"Switching to {folder_tag(install.new)}; {writes}.", flush=True)
     stdout, stderr = write_to_log()
+    # half a switch is worse than a finished one, so no signal stops it or the undo
+    for number in (signal.SIGHUP, *STOPS):
+        signal.signal(number, signal.SIG_IGN)
     try:
-        # a hangup stops neither the switch nor the undo
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        for number in STOPS:
-            signal.signal(number, on_stop)
         switch(install)
-    except BaseException as error:
-        ignore_stops()
+    except Exception as error:
         try:
             log_failure(error)
             go_back(install, saved)
@@ -544,7 +519,7 @@ def switch_over(install: Install) -> None:
     try:
         lib.remove(saved)
         finish(install)
-    except BaseException as error:
+    except Exception as error:
         log_failure(error)
         sys.exit(1)
     finally:

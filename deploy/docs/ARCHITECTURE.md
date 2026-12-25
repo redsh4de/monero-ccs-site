@@ -101,7 +101,7 @@ The folders in `deploy/` follow the machine that runs their files:
 
 | Folder           | Holds                                                                         | Runs on                                   |
 | :--------------- | :---------------------------------------------------------------------------- | :---------------------------------------- |
-| `deploy/` itself | `install.py`, `setup.sh`, the settings, the README and the shared scripts     | Both servers; `setup.sh` on your computer |
+| `deploy/` itself | `install.py`, `setup.sh`, the README and the shared scripts                   | Both servers; `setup.sh` on your computer |
 | `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                            |
 | `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                               |
 | `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                     |
@@ -170,8 +170,7 @@ from the keys in `release-signers.gpg`, and skips any other.
 - starts the release's paths and timers, and removes the units only the old one had;
 - on the web server, renders with the new release and lets nginx check the new site
   first;
-- goes back to the old release and its settings when any part of the switch fails or is
-  stopped by INT, TERM or QUIT;
+- goes back to the old release and its settings when any part of the switch fails;
 - logs the switch and any undo to `/var/log/ccs-install.log`, and goes on after a
   dropped SSH session.
 

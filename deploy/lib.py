@@ -21,7 +21,8 @@ DEPLOY = Path(__file__).resolve().parent
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
 INSTALLED_DIR = DEPLOY.parent
 INSTALLED_VERSION = INSTALLED_DIR.name
-# defaults for ccs.getmonero.org, which /etc/ccs/config overrides
+# defaults for ccs.getmonero.org, which /etc/ccs/config overrides. SITE does not move
+# the names in nginx.conf and site-hosts, which only a release changes.
 CCS_DIR = Path(os.environ.get("CCS_DIR", "/var/lib/ccs"))
 GITLAB_API = os.environ.get(
     "GITLAB_API",

@@ -143,7 +143,7 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
     fresh.install("backend", "site-v1", refusal=USAGE, first=True)
     assert not LIB.exists()
     config = Path("/etc/ccs/config")
-    assert config.read_text() == (DEPLOY / "config.example").read_text()
+    assert config.read_text() == ""
     assert ownership(config) == "root 600"
 
 
@@ -585,7 +585,7 @@ def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):
 
 def test_a_failed_reinstall_keeps_the_release_it_fetched_again(upgraded, tmp_path):
     shutil.rmtree(LIB / "releases/2")
-    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -TERM "$PPID"\n')
+    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nrm "$0"\nexit 1\n')
     reason = "Back on release 2"
     upgraded.install("web", "site-v2", refusal=reason, first=True, PATH=path)
     assert (LIB / "releases/2/deploy/install.py").exists()
@@ -631,12 +631,11 @@ def test_a_second_install_is_refused_while_one_runs(upgraded, tmp_path):
     assert "another install is running" in said.read_text()
 
 
-def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_path):
+def test_a_signal_during_the_switch_does_not_stop_it(upgraded, tmp_path):
     upgraded.publish(15)
     path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -QUIT "$PPID"\n')
-    upgraded.install("web", "site-v15", refusal="Back on release 2", PATH=path)
-    assert upgraded.installed() == str(LIB / "releases/2")
-    assert not (LIB / "releases/15").exists()
+    upgraded.install("web", "site-v15", PATH=path)
+    assert upgraded.installed() == str(LIB / "releases/15")
 
 
 def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
