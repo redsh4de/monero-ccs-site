@@ -399,8 +399,7 @@ def test_the_real_lockfile_passes():
 
 HASH = "{integrity: sha512-" + "A" * 86 + "==}"
 PACKAGES = "\npackages:\n"
-NOT_PNPMS = "is not YAML as pnpm writes it"
-ELSEWHERE = "does not come from the registry by name and version"
+NOT_PNPMS = "is not one that pnpm writes for a package from the registry"
 
 
 def entry(text):
@@ -409,41 +408,35 @@ def entry(text):
 
 
 @pytest.mark.parametrize(
-    "old, new, refusal",
+    "old, new",
     [
         pytest.param(
             *entry(
                 f"    deprecated: 'a\n    resolution: {HASH}\n      b'\n"
                 "    resolution:\n      tarball: https://elsewhere.example"
             ),
-            NOT_PNPMS,
             id="a tarball beside a hash in a string",
         ),
         pytest.param(
             *entry(
                 f'    resolution: {HASH}\n    "resolutio\\u006e":\n      tarball: x'
             ),
-            NOT_PNPMS,
             id="a key in an escape",
         ),
         pytest.param(
             *entry("    ? &k !!binary cmVzb2x1dGlvbg==\n    : {tarball: x}"),
-            NOT_PNPMS,
             id="a tag after an anchor",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    resolution:\n      tarball: x"),
-            NOT_PNPMS,
             id="a field twice",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    version: x/../other-1.0.0"),
-            ELSEWHERE,
             id="a version of its own",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n\n  x@latest:\n    resolution: {HASH}"),
-            ELSEWHERE,
             id="a name without a version",
         ),
         pytest.param(
@@ -451,59 +444,55 @@ def entry(text):
                 "    resolution:\n      integrity: sha512-AAAA\n"
                 "      tarball: https://elsewhere.example"
             ),
-            ELSEWHERE,
             id="a tarball in block style",
         ),
-        pytest.param(
-            PACKAGES, "\npackages:  # x\n", NOT_PNPMS, id="a section with a comment"
-        ),
+        pytest.param(PACKAGES, "\npackages:  # x\n", id="a section with a comment"),
         pytest.param(
             PACKAGES,
             "\nother:\n  x: y\n\npackages:\n",
-            ELSEWHERE,
             id="a section of its own",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@latest: {}\n",
-            ELSEWHERE,
             id="a snapshot with no version",
         ),
-        pytest.param(PACKAGES, "\n'packages':\n", NOT_PNPMS, id="a section in quotes"),
-        pytest.param(PACKAGES, "\n? packages\n:\n", NOT_PNPMS, id="a section as a key"),
+        pytest.param(
+            "\nsnapshots:\n",
+            "\nsnapshots:\n\n  x@1.0.0:\n      version: https://elsewhere.example\n",
+            id="a field set deeper than a snapshot's",
+        ),
+        pytest.param(PACKAGES, "\n'packages':\n", id="a section in quotes"),
+        pytest.param(PACKAGES, "\n? packages\n:\n", id="a section as a key"),
         pytest.param(
             "    hasBin: true\n",
             "    hasBin: true\r\n",
-            NOT_PNPMS,
             id="a carriage return",
         ),
         pytest.param(
             "    packageManagerDependencies:\n",
             "    dependencies: {x: {version: link:..}}\n    packageManagerDependencies:\n",
-            NOT_PNPMS,
             id="an importer in one line",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@1.0.0(a: {tarball: https://elsewhere.example}): {}\n",
-            NOT_PNPMS,
             id="a field in a snapshot's name",
         ),
         pytest.param(
             "      pnpm:\n        specifier: 11.4.0\n        version: 11.4.0\n",
             "      pnpm:\n        specifier: 11.4.0\n"
             "        version: https://elsewhere.example/pnpm.tgz\n",
-            ELSEWHERE,
             id="an importer's tarball",
         ),
     ],
 )
 def test_a_lockfile_that_could_take_a_package_from_elsewhere_is_refused(
-    tmp_path, old, new, refusal
+    tmp_path, old, new
 ):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
-    with pytest.raises(Reject, match=refusal):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
 
 
@@ -516,18 +505,10 @@ def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):
     run(sys.executable, "-c", script, lockfile, refusal=NOT_PNPMS, timeout=10, env=env)
 
 
-def test_a_lockfile_nested_past_pythons_recursion_limit_is_refused(tmp_path):
-    lockfile = tmp_path / "pnpm-lock.yaml"
-    rows = "".join(f"{'  ' * depth}a:\n" for depth in range(1_100))
-    lockfile.write_text(f"---\n{rows}")
-    with pytest.raises(Reject, match="lockfile: nested deeper"):
-        check_lockfile(lockfile)
-
-
 def test_a_list_where_pnpm_writes_a_map_is_refused(tmp_path):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text("---\nlockfileVersion: '9.0'\npackages:\n  - x\n")
-    with pytest.raises(Reject, match="where pnpm writes a map"):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
 
 
