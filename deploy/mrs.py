@@ -103,6 +103,9 @@ def added_files(api: str, iid: int) -> list[str]:
         if not isinstance(diffs, list):
             raise ValueError("GitLab didn't send a list")
         count += len(diffs)
+        # GitLab lists a new merge request before it works out its diffs
+        if not count:
+            raise ValueError("no diffs yet")
         if count > MAX_ENTRIES:
             raise ValueError(f"more than {MAX_ENTRIES} entries")
         files += new_files(diffs)

@@ -151,9 +151,8 @@ def test_over_1000_open_merge_requests_fails(fetched):
 
 
 def test_one_failing_merge_request_is_left_out_and_retried(fetched):
+    """The first fetch got no diffs for it, which GitLab may not have worked out yet."""
     fetched.server.changes(2, [("two.md", True)])
-    for cached in (fetched.ccs / "fetch/changes").glob("2.*"):
-        cached.unlink()
     fetched.server.fail_changes(2)
     fetched.values(11)
     fetched.fetch()
