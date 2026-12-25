@@ -254,7 +254,7 @@ def test_the_monitor_renders_the_site_inside_its_view(monitored):
     assert A in text(MONITOR / "expected" / FUNDING)
 
 
-def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
+def test_the_monitors_view_shows_ccs_backs_json_and_hides_wallets_and_sockets(
     installed,
 ):
     wallet = Path("/srv/wallet.keys")
@@ -262,7 +262,9 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     wallet.chmod(0o644)
     units = Path("/run/systemd/system")
     seen = Path("/run/ccs-view-test.out")
-    script = f"ls -A /srv && cat {CCS_BACK}/proposals.json"
+    script = (
+        f"find /run -type s 2>/dev/null; ls -A /srv && cat {CCS_BACK}/proposals.json"
+    )
     (units / "ccs-view-test.service").write_text(
         f"[Service]\nType=oneshot\nDynamicUser=yes\nStandardOutput=file:{seen}\n"
         f"ExecStart=/bin/sh -c '{script}'\n"
@@ -272,7 +274,8 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     shutil.copy(view, units / "ccs-view-test.service.d")
     systemctl("daemon-reload")
     start("ccs-view-test.service")
-    assert seen.read_text() == "ccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    shown = "/run/tor/socks\nccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    assert seen.read_text() == shown
 
 
 def test_the_sandboxes_refused_nothing(monitored):

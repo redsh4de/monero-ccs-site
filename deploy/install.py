@@ -283,8 +283,8 @@ def write_backend_units(ccs_back: str) -> None:
     lib.write(
         UNITS / "ccs-monitor.service.d/view.conf",
         "[Service]\n"
-        "TemporaryFileSystem=/var:ro /srv:ro /opt:ro\n"
-        f"BindReadOnlyPaths={ccs_back} /var/lib/ccs-backend",
+        "TemporaryFileSystem=/run:ro /var:ro /srv:ro /opt:ro\n"
+        f"BindReadOnlyPaths=-/run/tor {ccs_back} /var/lib/ccs-backend",
     )
 
 
