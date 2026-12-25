@@ -299,6 +299,10 @@ def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts, caps
     assert second.split("|") == [f"A (a{i})" for i in range(20, 25)]
 
 
+def test_a_check_that_crashes_refuses():
+    assert not lib.accepts(lambda: 1 / 0)
+
+
 @given(st.binary())
 def test_any_alert_state_is_read_or_counts_as_none_never_a_crash(data):
     with tempfile.TemporaryDirectory() as folder:

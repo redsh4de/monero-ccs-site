@@ -35,8 +35,8 @@ Two files need rootless podman, as they run in privileged containers:
 
   CI runs it on each pull request, and each Monday.
 
-`test_release_attestations.py` tests how `release.py` counts attestations. It needs no
-network, so every run includes it.
+`test_release_offline.py` tests the parts of `release.py` that need no network, so every
+run includes it.
 
 ## Read a failure
 
