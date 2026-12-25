@@ -561,7 +561,11 @@ def copies(size: int, count: int) -> Callable[[Path], None]:
             "holds more than 10000 entries or 100000000 bytes",
             id="big",
         ),
-        pytest.param(tarball, "is not YAML as pnpm writes it", id="tarball"),
+        pytest.param(
+            tarball,
+            "is not one that pnpm writes for a package from the registry",
+            id="tarball",
+        ),
     ],
 )
 def test_a_tag_holding_what_a_release_may_not_is_refused(
