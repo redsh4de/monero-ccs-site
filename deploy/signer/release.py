@@ -321,7 +321,7 @@ def show_diff(work: Path, *options: str) -> bytes:
     git += ["--no-color", "--no-ext-diff", "--no-textconv"]
     # git diff exits 1 when the paths differ
     diff = subprocess.run([*git, *options], stdout=subprocess.PIPE)
-    if diff.returncode > 1:
+    if diff.returncode not in (0, 1):
         raise lib.Stop("git diff failed, so the changes can't be shown")
     shown, hunk = [], False
     # split at \n only: splitlines also splits at \r, which would let a line of a

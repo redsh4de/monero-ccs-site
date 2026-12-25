@@ -661,7 +661,7 @@ def test_release_py_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
 def test_a_diff_that_fails_stops_the_review(tmp_path, repo, env):
     """A failed diff prints nothing, as two equal folders would."""
     worktree = checkout(repo, "site-v1", tmp_path)
-    git = '#!/bin/sh\ncase "$*" in *--no-index*) exit 128;; esac\nexec /usr/bin/git "$@"\n'
+    git = '#!/bin/sh\ncase "$*" in *--no-index*) kill -9 $$;; esac\nexec /usr/bin/git "$@"\n'
     broken = {**env, "PATH": stand_in(tmp_path / "bin", "git", git)}
     release(worktree, "site-v1", "tester", env=broken, refusal="git diff failed")
 
