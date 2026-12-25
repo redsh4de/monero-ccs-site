@@ -15,7 +15,6 @@ import pytest
 from installing import (
     CCS_BACK,
     LIB,
-    MERGE,
     PUSH_KEY,
     SYSTEMCTL_LOG,
     Machine,
@@ -698,15 +697,6 @@ def test_an_undo_that_stops_still_shows_its_log(upgraded):
     (LIB / "releases/2/deploy/web/tmpfiles.conf").unlink()
     upgraded.publish(18, edit=unrenderable)
     upgraded.install("web", "site-v18", refusal="The undo stopped")
-
-
-def test_a_failed_render_is_refused_even_when_its_first_start_joins_a_run_already_going(
-    upgraded,
-):
-    MERGE.touch()
-    upgraded.publish(4, edit=unrenderable)
-    upgraded.install("web", "site-v4", refusal="site-v4 failed to render")
-    assert upgraded.installed() == str(LIB / "releases/2")
 
 
 def publish_one_signature(machine: Machine) -> None:

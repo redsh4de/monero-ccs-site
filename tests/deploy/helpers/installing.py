@@ -16,18 +16,15 @@ from web import as_pushed
 LIB = Path("/usr/local/lib/ccs")
 CCS_BACK = Path("/srv/ccs-back/storage/app")
 PUSH_KEY = ETC / "push_key"
-MERGE = ETC / "merge-once"
 SYSTEMCTL_LOG = Path("/run/systemctl.log")
 # each system path the scripts or tests write; one left out leaks into later tests
 STATE = """etc/ccs usr/local/lib/ccs etc/systemd/system etc/tmpfiles.d etc/sysusers.d
     etc/nginx/sites-enabled etc/ssh/sshd_config.d etc/ssl/ccs var/lib/ccs srv/ccs-back
     var/lib/systemd/linger home etc/passwd
     etc/group etc/shadow etc/gshadow""".split()
-# with MERGE, a start returns at once, as systemd does when a run is already going
 SYSTEMCTL = f"""#!/bin/sh
 echo "$*" >>{SYSTEMCTL_LOG}
-[ "$1 $2" = "start ccs-update.service" ] || exit 0
-if [ -e "{MERGE}" ]; then rm "{MERGE}"; exit 0; fi
+[ "$1 $2" = "restart ccs-update.service" ] || exit 0
 exec runuser -u ccs-update -- /usr/local/lib/ccs/current/deploy/web/update.py
 """
 

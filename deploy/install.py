@@ -316,11 +316,9 @@ def write_push_key(backend_ip: str, push_key: str) -> None:
 
 def renders() -> bool:
     """Render with the current release; with a certificate, have nginx check it."""
-    # twice, as systemd joins a start to a run already going
-    for _ in range(2):
-        if not lib.succeeds("systemctl", "start", "ccs-update.service"):
-            return False
-    return not CERT.exists() or lib.succeeds("nginx", "-t")
+    # not start, which would join a run of the other release
+    rendered = lib.succeeds("systemctl", "restart", "ccs-update.service")
+    return rendered and (not CERT.exists() or lib.succeeds("nginx", "-t"))
 
 
 def start_web(release: Path) -> None:
