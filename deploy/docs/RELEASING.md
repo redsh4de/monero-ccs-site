@@ -106,7 +106,7 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
    `deploy/signer/release.py site-vN <your name>`. If it says your build differs from
    another release signer's, do not sign, and tell them.
 5. Read every change it shows, as in [Read the changes](#read-the-changes). Answer `y`
-   only if you expect each change.
+   only if you expect each change. If you refuse the tag, [replace it](#replace-a-tag).
 6. Copy `release-site-vN/` to your development account, and add your attestation to the
    repository in a pull request:
 
@@ -142,6 +142,24 @@ shows in the review.
 **A font or image shows only as `Bin`, and either can show a wrong address.** Each one
 is a file of the tag, so it changes only when that file did. Look at each one that
 changed, in your development account.
+
+### Replace a tag
+
+A tag that a signer refuses is never published. Fix the problem on `main`, and use the
+same number again, as release N+1 cannot be built without release N.
+
+1. Lift the ruleset on the `site-v*` tags.
+2. In the first signer's development account, delete the tag:
+
+   ```sh
+   git push origin :site-vN
+   git tag -d site-vN
+   ```
+
+3. If `attestations/site-vN/` is on `main`, delete it in a pull request.
+4. Tag the fixed commit `site-vN`, push the tag, and put the ruleset back.
+5. In each signing account, run `git tag -d site-vN`, and move `release-site-vN/` away.
+   Then start again at step 2 of [Each release signer](#each-release-signer).
 
 ### Stop a release
 

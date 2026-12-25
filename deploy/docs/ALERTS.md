@@ -74,7 +74,7 @@ Run `journalctl -u ccs-monitor -u ccs-fetch | grep 'alert not sent'` on both mac
 Usual causes: the channel refuses posts, Tor is down, or `/etc/ccs/alert_url` is empty.
 
 A heartbeat URL tells you when the monitor or Tor stops, or a due alert cannot go out:
-see step 4 of [Switch over](../README.md#switch-over). When a request fails, the journal
+see step 5 of [Switch over](../README.md#switch-over). When a request fails, the journal
 says `heartbeat not sent`.
 
 ## Install messages

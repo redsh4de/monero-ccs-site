@@ -111,17 +111,29 @@ machines:
 
 Once both machines run the release:
 
-1. Point ccs.getmonero.org at the web server.
-2. When it serves the new site, test the alert channel from the backend, through Tor.
+1. Check that the web server serves the new site. The first page can take several
+   minutes:
+
+   ```sh
+   curl -fsS --resolve 'ccs.getmonero.org:443:<web server's IP address>' \
+     https://ccs.getmonero.org/status.json
+   ```
+
+   **Go on only when it prints the release.** If it does not, read
+   `journalctl -u ccs-values -u ccs-push` on the backend, and
+   `journalctl -u ccs-fetch -u ccs-update` on the web server.
+
+2. Point ccs.getmonero.org at the web server.
+3. When it serves the new site, test the alert channel from the backend, through Tor.
    Some webhook services refuse Tor:
 
    ```sh
    curl -fsS -x socks5h://localhost/run/tor/socks --data test '<alert URL>'
    ```
 
-3. Put the same URL in the backend's `/etc/ccs/alert_url`. If you do this before the
+4. Put the same URL in the backend's `/etc/ccs/alert_url`. If you do this before the
    switch, the monitor alerts, as the old site has no `status.json`.
-4. Optional: put a heartbeat URL in the backend's `/etc/ccs/heartbeat_url`. **Without
+5. Optional: put a heartbeat URL in the backend's `/etc/ccs/heartbeat_url`. **Without
    it, nothing tells you when the monitor or Tor stops**, as the monitor's alerts leave
    through Tor too.
 
@@ -241,10 +253,10 @@ A compromised backend:
 
 1. On the web server, revoke the push key:
    `truncate -s 0 /home/ccs-fetch/.ssh/authorized_keys`.
-2. Replace the alert URL in `/etc/ccs/alert_url` on both machines, and the heartbeat
-   URL.
-3. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine). Restore nothing from its
+2. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine). Restore nothing from its
    old `/etc/ccs/`, so the install makes a new push key.
+3. Replace the alert URL in `/etc/ccs/alert_url` on both machines, and the heartbeat
+   URL.
 
 Until the backend is back, the site shows the last values. Each address it shows is on
 the address list and pinned to its proposal.
