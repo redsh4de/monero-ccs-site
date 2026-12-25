@@ -324,7 +324,7 @@ def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
 def test_no_page_the_monitor_downloads_can_fill_the_disk(installed):
     """curl's --max-filesize counts the bytes it receives, not those it writes."""
     limit = systemctl("show", "-P", "LimitFSIZE", "ccs-monitor.service")
-    assert int(limit) > lib.RELEASE_DOWNLOAD_CAP
+    assert int(limit) > 200_000_000
 
 
 @pytest.mark.parametrize(

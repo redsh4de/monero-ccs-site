@@ -9,8 +9,7 @@ User=ccs-update
 ExecStart=/usr/local/lib/ccs/current/deploy/web/update.py
 PrivateNetwork=yes
 IPAddressDeny=any
-# rsync's own pipes, and nothing else
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=none
 ReadWritePaths=/var/lib/ccs
 ReadOnlyPaths=/var/lib/ccs/in
 MemoryMax=1G

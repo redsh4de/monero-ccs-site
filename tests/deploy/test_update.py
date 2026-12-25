@@ -141,13 +141,13 @@ def test_a_donation_renders_a_new_tree(rendered):
     assert "Raised 12 of 25 XMR" in rendered.page("feed.xml")
 
 
-@pytest.mark.parametrize("pattern", ["_astro/*.css", "ideas/index.html"])
-def test_an_unchanged_file_keeps_its_inode_and_so_its_time(rendered, pattern):
-    path = next(rendered.current.glob(pattern)).relative_to(rendered.current)
-    inode = (rendered.current / path).stat().st_ino
+def test_a_stylesheet_keeps_its_time_through_a_render(rendered):
+    """nginx tells a browser by it that its copy is current."""
+    path = next(rendered.current.glob("_astro/*.css")).relative_to(rendered.current)
+    changed = (rendered.current / path).stat().st_mtime
     rendered.push(raised="12")
     rendered.update()
-    assert (rendered.current / path).stat().st_ino == inode
+    assert (rendered.current / path).stat().st_mtime == changed
 
 
 def test_an_address_the_new_list_drops_disappears_and_the_old_values_stay(

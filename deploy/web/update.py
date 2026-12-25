@@ -65,19 +65,11 @@ def apply_values() -> None:
 
 
 def switch_site() -> None:
-    """Apply the new values, and point nginx's link at a new copy of WORK_DIR/out.
-
-    Unchanged files stay hard links to the current site, so they keep their time, and
-    browsers their copies.
-    """
+    """Apply the new values, and point nginx's link at WORK_DIR/out, moved to site/."""
     current = os.path.realpath(lib.CCS_DIR / "live")
     site = os.path.realpath(lib.CCS_DIR / "site")
     new = Path(tempfile.mkdtemp(dir=site))
-    new.chmod(0o755)
-    link = f"--link-dest={current}"
-    lib.run("rsync", "-r", "--perms", "--checksum", link, f"{WORK_DIR}/out/", f"{new}/")
-    # on disk before it goes live, so a crash cannot serve an empty file
-    lib.run("sync", "-f", new)
+    lib.rename_synced(WORK_DIR / "out", new)
     # the pins are saved before the site shows their addresses
     apply_values()
     lib.swap(new, lib.CCS_DIR / "live")

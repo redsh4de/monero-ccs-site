@@ -507,9 +507,9 @@ def test_the_download_goes_beside_releases_and_leaves_nothing_behind(curl_log):
     assert list(LIB.glob("tmp.*")) == []
 
 
-def test_a_release_download_leaves_room_for_tars_headers(curl_log):
+def test_a_release_download_is_capped(curl_log):
     caps = re.findall(r"--max-filesize (\S+)", curl_log)
-    assert caps == ["261451264"] * 3
+    assert caps == ["200000000"] * 3
 
 
 def test_the_installed_copy_upgrades_from_the_release_host_in_the_config(upgraded):

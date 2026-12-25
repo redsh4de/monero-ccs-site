@@ -15,7 +15,7 @@ from pathlib import Path
 
 from guards import values
 from guards.common import Reject, read_capped
-from guards.release import TAR_CAP, release_name, tag_for
+from guards.release import release_name, tag_for
 
 DEPLOY = Path(__file__).resolve().parent
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
@@ -43,10 +43,6 @@ IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
 # mktemp's template for a push in flight, in IN_DIR
 PUSH_TEMPLATE = "values.XXXXXX"
-# TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
-# its header, a long name and padding, and 11 KiB at the end. Nothing caps the entries:
-# 10,000 is headroom over the 112 or so of dist and deploy that a build packs.
-RELEASE_DOWNLOAD_CAP = TAR_CAP + 10_000 * 6 * 1024 + 11 * 1024
 RENDER_PYTHON = ["python3", "-I", "-B"]
 
 
@@ -176,7 +172,7 @@ def release_url(version: int, name: str, host: str = RELEASES) -> str:
 
 def get_release(version: int, folder: Path, host: str = RELEASES, **options) -> None:
     """Download the release's three files from host into folder, or raise Stop."""
-    limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
+    limits = ["--max-time", "600", "--max-filesize", 200_000_000]
     try:
         for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
             url = release_url(version, name, host)
