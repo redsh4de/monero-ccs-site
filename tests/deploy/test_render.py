@@ -209,7 +209,7 @@ def test_front_matter_that_could_print_more_than_its_cap_counts_as_none(
 def test_a_body_that_shows_an_address_in_an_attribute_is_removed(inputs, tmp_path):
     """A code block's language becomes its class."""
     proposal = inputs / "proposals/example-funding.md"
-    block = f"```{'1' * 95}\nx\n```"
+    block = f"```{'K' * 95}\nx\n```"
     proposal.write_text(proposal.read_text() + "\n" + block + "\n")
     out = checked(inputs, tmp_path / "out")
     page = (out / "proposals/example-funding.html").read_text()

@@ -253,7 +253,7 @@ def test_a_second_find_leaves_out_every_value_that_may_go(monkeypatch):
         return unlisted(page, *args)
 
     monkeypatch.setattr(safety, "unlisted", read)
-    texts = ["1" * 50, "-" + "1" * 45, "1" * 45 + "-", "1" * 50, "an idea"]
+    texts = ["K" * 50, "-" + "K" * 45, "K" * 45 + "-", "K" * 50, "an idea"]
     *joined, idea = map(Markup, texts)
     parts = ["<p>", *joined, "</p>\n<p>", idea, "</p>"]
     text, _ = render.kept(parts, set())

@@ -26,7 +26,7 @@ ALLOWED_TAGS = {
     "details", "summary", "img",
 }
 # fmt: on
-ALLOWED_ATTRIBUTES = {"href", "class", "id", "src", "alt", "loading"}
+ALLOWED_ATTRIBUTES = {"href", "class", "id", "src", "alt", "loading", "start"}
 SAFE_SCHEMES = {"", "http", "https", "mailto"}
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SHOWN = f"https://repo.getmonero.org/o/r/-/raw/{COMMIT}/i.png"
@@ -53,8 +53,7 @@ KNOWN_ATTACKS = {
     "address split across paragraphs": f"{ADDRESS[:47]}\n\n{ADDRESS[47:]}",
     "address in an image's alt": f"{ADDRESS[:47]}\n\n![{ADDRESS[47:]}]({SHOWN})",
     "address around an image": f"{ADDRESS[:47]}![x-]({SHOWN}){ADDRESS[47:]}",
-    # its marker would show the number, which could end an address
-    "a list number": "456918413. x\n",
+    "address across a list number": "{}\n\n29. {}".format(*ADDRESS.split("29", 1)),
 }
 # fmt: off
 SYNTAX = [
@@ -93,6 +92,8 @@ class Page(HTMLParser):
                 self.sources.append(value)
             elif name == "alt":
                 self.read_out += value
+            elif name == "start":
+                self.handle_data(value)
 
     def handle_data(self, data):
         self.text += data
@@ -119,6 +120,11 @@ def assert_safe(markdown):
     assert not any(shows_address(link) for link in page.links)
     assert all(shows_image(source) for source in page.sources)
     assert not shows_address(page.read_out)
+
+
+def test_a_transactions_hex_shows():
+    transaction = "123456789abcdef" * 8
+    assert transaction in bodies.render(transaction)
 
 
 @pytest.mark.parametrize("markdown", KNOWN_ATTACKS.values(), ids=KNOWN_ATTACKS.keys())

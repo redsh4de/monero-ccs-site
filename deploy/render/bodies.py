@@ -20,6 +20,8 @@ ALLOWED_TAG = re.compile(rf"</?({TAGS})>")
 ALLOWED_SCHEMES = ("http", "https", "mailto")
 SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.I)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+# the list's first marker shows the number, which could be part of an address
+LIST_START = re.compile(r'<ol start="(\d+)">')
 
 # characters, about three times the longest proposal's
 BODY_CAP = 100_000
@@ -109,9 +111,6 @@ def narrow(tokens: list[Token]) -> None:
             unlisted(token.content, set(), 0)
         ):
             token.content = REMOVED
-        elif token.type == "ordered_list_open":
-            # its marker would show the number, which could end an address
-            token.attrs.pop("start", None)
         elif token.type in ("th_open", "td_open") and "style" in token.attrs:
             # a class, as the CSP blocks inline styles
             align = str(token.attrs.pop("style")).removeprefix("text-align:")
@@ -124,7 +123,7 @@ def to_html(markdown: str) -> str:
     page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
     # narrow() checks each block alone, and guards/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
-    if any(unlisted(page, set())):
+    if any(unlisted(LIST_START.sub(r"\1", page), set())):
         return f"<p>{REMOVED}</p>\n"
     return page
 
@@ -175,4 +174,4 @@ def render(markdown: str) -> str:
 
 
 # rendered once in the parent, so each child inherits what the first parse builds
-to_html("www.example.com 4" + "1" * 94)
+to_html("www.example.com 4" + "K" * 94)
