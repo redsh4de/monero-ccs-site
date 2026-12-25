@@ -33,8 +33,7 @@ Two files need rootless podman, as they run in privileged containers:
   sh tests/deploy/run.sh tests/deploy/test_release.py
   ```
 
-  CI runs it each Monday, and on each pull request that changes a file listed in
-  `.github/workflows/test-release.yml`.
+  CI runs it on each pull request, and each Monday.
 
 `test_release_attestations.py` tests how `release.py` counts attestations. It needs no
 network, so every run includes it.

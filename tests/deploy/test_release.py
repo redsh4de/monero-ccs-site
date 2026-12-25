@@ -157,7 +157,6 @@ def repo(tmp_path_factory) -> Path:
     run("git", "-C", repo, "add", "-A", "deploy")
     run("git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "deploy/ under test")
     run("git", "-C", repo, "tag", "site-v1")
-    # test-release.yml lists each file a tag edits, so a change to one runs these tests
     layout = "src/layouts/Layout.astro"
     css = "src/styles/global.css"
     unit = "deploy/web/ccs-update.service"
