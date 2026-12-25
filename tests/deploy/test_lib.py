@@ -1,8 +1,11 @@
 """lib.py, gittree.py and alerts.py: what the deploy scripts share."""
 
+import functools
+import http.server
 import os
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -222,7 +225,7 @@ def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(
     arguments = (tmp_path / "args").read_text().splitlines()
     assert not any(alerts.server.url in argument for argument in arguments)
     assert f"url = {alerts.server.url}/alert" in (tmp_path / "stdin").read_text()
-    assert f"@{alerts.dir}/.outbox" in arguments
+    assert arguments[-2:] == ["--data-raw", "@/etc/hostname (x)"]
 
 
 @pytest.mark.parametrize(
@@ -311,3 +314,27 @@ def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
     for now in [500_000_000, 500_086_400]:
         alerts.run(now, check)
     assert alerts.server.alerts() == ["A (a)", "A (a)"]
+
+
+def test_a_release_download_waits_for_a_host_that_is_still_starting(tmp_path):
+    files = tmp_path / "download/site-v1"
+    files.mkdir(parents=True)
+    for name in ["SHA256SUMS", "SHA256SUMS.asc", "ccs-site-v1.tar"]:
+        (files / name).write_text(name)
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=tmp_path
+    )
+    # bound but not listening, so it refuses the first request
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler, False)
+    server.server_bind()
+    starting = threading.Timer(0.5, server.server_activate)
+    starting.start()
+    threading.Thread(target=lambda: (starting.join(), server.serve_forever())).start()
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        lib.get_release(1, out, f"http://127.0.0.1:{server.server_port}")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (out / "ccs-site-v1.tar").read_text() == "ccs-site-v1.tar"

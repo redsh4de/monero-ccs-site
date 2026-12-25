@@ -9,7 +9,6 @@ import contextlib
 import glob
 import os
 import subprocess
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -65,7 +64,7 @@ class Alerts:
         messages = [message for message, _, _ in posting]
         if rest:
             messages.append(f"and {rest} more next run")
-        posted = post_alert("\n".join(messages), self.folder / ".outbox")
+        posted = post_alert("\n".join(messages))
         if posted:
             for _, action, name in posting:
                 self.mark_posted(action, name)
@@ -103,20 +102,13 @@ def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> b
     return lib.succeeds(*command, input=f"url = {url}\n", **quiet)
 
 
-def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
-    """Post the message to the alert URL through the file outbox; False when it fails.
-
-    curl reads a message that starts with @ as a file name, so it goes in a file.
-    """
-    lib.write(outbox, message)
-    try:
-        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
-    finally:
-        outbox.unlink()
+def post_alert(message: str, env: Mapping[str, str] = os.environ) -> bool:
+    """Post the message to the alert URL; False when it fails."""
+    # --data would read a message that starts with @ as a file name
+    return request_url("alert_url", "--data-raw", message, env=env)
 
 
 def post_from_root(role: str, message: str) -> bool:
     """Post the message to the alert URL in /etc/ccs; False when it fails."""
     env = {**lib.role_env(role), "CREDENTIALS_DIRECTORY": str(lib.ETC)}
-    with tempfile.TemporaryDirectory() as folder:
-        return post_alert(message, Path(folder, "outbox"), env)
+    return post_alert(message, env)
