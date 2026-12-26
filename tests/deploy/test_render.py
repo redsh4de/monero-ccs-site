@@ -269,6 +269,7 @@ def test_a_malformed_input_stops_the_render(inputs, tmp_path, path, text, refusa
     [
         pytest.param(["idea-a.md", "idea-b.md"], id="two files"),
         pytest.param(["idea-" + "0" * 1100 + ".md"], id="a name too long for a page"),
+        pytest.param(["4" * 1_000_000 + ".md"], id="a name that is slow to redact"),
     ],
 )
 def test_a_merge_request_adds_a_file_only_by_one_name_a_proposal_could_have(
