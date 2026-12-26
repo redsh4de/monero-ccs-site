@@ -90,10 +90,10 @@ for host in "$web" "$backend"; do
     apt-get -o DPkg::Lock::Timeout=300 install -qq python3 $security \$(
       dpkg-query -Wf '\${db:Status-Status} \${Provides}\n' |
         grep -q '^installed .*time-daemon' || echo systemd-timesyncd) >/dev/null"
-  tar -chf - "$@" | ssh "root@$host" install -d /etc/ccs '&&' \
-    tar -xf - --no-same-owner --skip-old-files -C /etc/ccs
-  tar -cf - -C "$release" . |
-    ssh "root@$host" install -d "$tag" '&&' tar -xf - --no-same-owner -C "$tag"
+  # cp runs once every file has arrived, so a cut-off copy leaves none in /etc/ccs
+  tar -chf - "$@" -C "$release" . |
+    ssh "root@$host" install -d /etc/ccs "$tag" '&&' cd "$tag" '&&' \
+      tar -xf - --no-same-owner '&&' cp --update=none "$@" /etc/ccs
 done
 
 first=backend second=web
