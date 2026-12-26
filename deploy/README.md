@@ -45,14 +45,17 @@ machines:
    list's signature:
 
    ```sh
-   gpg --show-keys release-signers.gpg address-signers.gpg
+   gpg --no-armor --show-keys release-signers.gpg address-signers.gpg
    gpgv --keyring ./address-signers.gpg addresses.txt.asc addresses.txt
    ```
 
    Compare each fingerprint with the one its owner publishes, for example in
-   `utils/gpg_keys/` of the monero repository. Go on only if `gpgv` shows a good
-   signature, with no warning about the key. **Otherwise the site shows no donation
-   address.**
+   `utils/gpg_keys/` of the monero repository. **Refuse a keyring that holds any other
+   key, or on which `gpg` reports an error.** Whoever has that key could sign in a
+   signer's place.
+
+   Go on only if `gpgv` shows a good signature, with no warning about the key.
+   **Otherwise the site shows no donation address.**
 
 2. Download the release, and check its signatures and its archive:
 
@@ -283,9 +286,8 @@ the address list and pinned to its proposal.
 release signer key stops installs. The monitor raises `key-expiry` 30 days before. The
 signers extend and replace keys as in [Keys](docs/RELEASING.md#keys).
 
-1. When the signers send a new keyring, run `gpg --show-keys` on it, and compare each
-   fingerprint with the one its owner publishes. **Refuse a keyring that holds any other
-   key.** Whoever has that key could sign in a signer's place.
+1. When the signers send a new keyring, check it with `gpg --no-armor --show-keys`, as in
+   step 1 of [Check the release](#check-the-release).
 2. Install it on both machines:
 
    ```sh

@@ -251,7 +251,8 @@ before. Then:
    there refuses to sign after the old expiry.
 3. One signer rebuilds the keyring that holds it from its signers' current keys:
    `gpg --export <fingerprint>... >release-signers.gpg`, or `address-signers.gpg`.
-4. Each signer checks the new keyring's fingerprints and puts it in their signing
+4. Each signer checks the new keyring as in step 1 of
+   [Check the release](../README.md#check-the-release), and puts it in their signing
    account. Operators follow [New keyrings](../README.md#new-keyrings).
 
 The second command skips subkeys that already expired, so extend the key in time.

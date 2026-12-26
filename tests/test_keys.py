@@ -31,6 +31,18 @@ def test_a_keyring_gpg_cannot_read_is_refused(tmp_path):
         expiring([str(tmp_path / "broken.gpg")])
 
 
+def test_an_armored_key_cannot_hide_the_others(keys, tmp_path):
+    """gpgv skips the unknown packet it is in, and trusts the key that follows."""
+    keys.gpg("--quick-gen-key", "in-armor", "ed25519", "sign", "31d")
+    keys.gpg("--quick-gen-key", "hidden", "ed25519", "sign", "29d")
+    armored = keys.gpg("--armor", "--export", "in-armor")
+    packet = b"\xfc\xff" + len(armored).to_bytes(4) + armored
+    keyring = tmp_path / "keyring.gpg"
+    keyring.write_bytes(packet + keys.gpg("--export", "hidden"))
+    with pytest.raises(Reject, match="hidden: 20"):
+        expiring([str(keyring)])
+
+
 def test_a_key_that_cannot_sign_passes_though_it_expires(keys, tmp_path):
     keys.gpg("--quick-gen-key", "signs-nothing", "ed25519", "cert", "10d")
     expiring([export(keys, tmp_path, "signs-nothing")])

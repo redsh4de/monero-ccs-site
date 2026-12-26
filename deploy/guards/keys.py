@@ -54,7 +54,8 @@ def expiring(keyrings: list[str]) -> None:
     # the monitor has no home gpg could write to
     with tempfile.TemporaryDirectory() as home:
         command = ["gpg", "--homedir", home, "--batch", "--with-colons"]
-        command += ["--show-keys", *placed]
+        # gpgv reads no armor, so a listing that did could leave out a key it trusts
+        command += ["--no-armor", "--show-keys", *placed]
         run = subprocess.run(command, capture_output=True, text=True, check=False)
     if run.returncode != 0:
         raise Reject("keys: gpg can't read the keyrings")
