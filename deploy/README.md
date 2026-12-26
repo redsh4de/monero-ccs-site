@@ -323,8 +323,8 @@ Use the newest release that either machine runs, after you
 
 ### TLS certificate renewals
 
-Renew the certificate with an ACME client, over port 80. nginx serves `/var/www/acme` at
-`/.well-known/acme-challenge/`.
+Renew the certificate with an ACME client, over port 80. nginx serves the challenges from
+`/var/www/acme/.well-known/acme-challenge/`.
 
 **Do not let the client edit the nginx site.** `install.py` replaces it on each upgrade.
 
