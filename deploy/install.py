@@ -349,6 +349,8 @@ def place(role: str, release: Path, other: Path | None) -> None:
     install_files(release, role, other)
     if role == "web":
         lib.run("systemd-sysusers")
+        # sysusers locks the account, and sshd without PAM then refuses its key
+        lib.run("usermod", "-p", "*", "ccs-fetch")
         lib.run("systemd-tmpfiles", "--create", TMPFILES)
 
 

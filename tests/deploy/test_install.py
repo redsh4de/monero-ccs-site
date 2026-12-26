@@ -389,6 +389,8 @@ def test_an_sshd_that_may_take_passwords_stops_the_web_install(
 def test_the_web_users_are_made_as_sysusers_conf_declares(installed_web):
     shell = run("getent", "passwd", "ccs-fetch").stdout.strip().split(":")[6]
     assert shell == "/bin/sh"
+    password = run("getent", "shadow", "ccs-fetch").stdout.split(":")[1]
+    assert password == "*", "sshd without PAM refuses the key of a locked account"
     expiry = run("getent", "shadow", "ccs-update").stdout.split(":")[7]
     assert expiry != "", "ccs-update's account has no expiry date, so it is not locked"
 
