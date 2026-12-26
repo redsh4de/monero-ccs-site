@@ -337,7 +337,7 @@ def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(
 ):
     monitored.edit_merge_requests(edit)
     assert reason in monitored.monitor().stderr
-    assert monitored.failures() == ["snapshot"]
+    assert monitored.failures() == ["monitor", "snapshot"]
 
 
 def test_backend_values_the_check_refuses_alert_as_values(monitored):
@@ -476,7 +476,7 @@ def monitor_at(monitored, site: SiteServer, **env: str) -> None:
 def test_a_status_json_that_is_not_json_alerts(monitored):
     (monitored.site / "status.json").write_text("nope")
     assert "status: not JSON" in monitored.monitor().stderr
-    assert monitored.failures() == ["status"]
+    assert monitored.failures() == ["monitor", "status"]
 
 
 def test_a_site_on_another_release_alerts_and_compares_no_page(monitored):
@@ -492,10 +492,19 @@ def test_a_site_on_another_release_alerts_and_compares_no_page(monitored):
 def test_a_site_commit_missing_from_ccs_backs_checkout_alerts(monitored):
     monitored.set_status(commit="f" * 40)
     monitored.monitor()
-    assert monitored.failures() == ["commit"]
+    assert monitored.failures() == ["commit", "monitor"]
 
 
-@pytest.mark.parametrize("over, failures", [(0, []), (1, ["status"])])
+def test_a_site_that_fails_another_check_each_run_alerts(monitored):
+    monitored.set_status(release=2)
+    monitored.monitor()
+    monitored.age("monitor", 700)
+    monitored.set_status(release=1, commit="f" * 40)
+    monitored.monitor()
+    assert monitored.server.alerts() == [STOPPED]
+
+
+@pytest.mark.parametrize("over, failures", [(0, []), (1, ["monitor", "status"])])
 def test_status_json_is_read_up_to_10_mb(monitored, over, failures):
     path = monitored.site / "status.json"
     path.write_text(path.read_text().ljust(10_000_000 + over))
@@ -511,7 +520,7 @@ def test_a_page_missing_from_the_site_alerts_with_curls_reason(monitored):
 
 def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
     assert "curl: (7)" in monitored.monitor(SITE="http://127.0.0.1:1").stderr
-    assert monitored.failures() == ["status"]
+    assert monitored.failures() == ["monitor", "status"]
 
 
 STALL = "ccs monitor: the site's commit has differed from ccs-back's for over an hour (stall)"
@@ -537,14 +546,14 @@ def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     assert monitored.server.alerts() == [STALL]
 
 
-CRASHED = "ccs monitor: the monitor crashed or timed out (monitor)"
+STOPPED = "ccs monitor: the monitor stopped before its last check (monitor)"
 
 
 def test_a_run_that_cannot_make_its_folders_alerts_as_a_crash(monitored):
     (monitored.state / "run").symlink_to("/dev/full")
     monitored.failing_for("monitor", 700)
     monitored.monitor(refusal="Not a directory")
-    assert monitored.server.alerts() == [CRASHED]
+    assert monitored.server.alerts() == [STOPPED]
 
 
 def heartbeat_url(monitored, url: str) -> None:
@@ -573,7 +582,7 @@ def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
     (monitored.state / "rendered").unlink()
     monitored.failing_for("monitor", 700)
     monitored.monitor(refusal="monitor.py: the render failed, or took more than 300 s")
-    assert monitored.server.alerts() == [CRASHED]
+    assert monitored.server.alerts() == [STOPPED]
     aside.rename(templates)
     monitored.monitor()
     assert monitored.failures() == []

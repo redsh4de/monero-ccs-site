@@ -391,13 +391,14 @@ def main() -> None:
         GIT_CONFIG_KEY_0="safe.directory",
         GIT_CONFIG_VALUE_0=str(CHECKOUT),
     )
-    crashed = True
+    finished = False
     try:
         with contextlib.suppress(Ended):
             monitor()
-        crashed = False
+            finished = True
     finally:
-        check("monitor", crashed, "the monitor crashed or timed out")
+        # also after Ended, or a site could fail another check each run and never alert
+        check("monitor", not finished, "the monitor stopped before its last check")
         sent = ALERTS.send()
     if sent:
         send_heartbeat()

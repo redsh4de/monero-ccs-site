@@ -27,7 +27,9 @@ minutes.
 ### A changed address
 
 Each proposal is pinned to its address. A push that gives the address to another
-proposal, or the proposal another address, is refused, with all its amounts.
+proposal, or the proposal another listed address, is refused, with all its amounts. An
+address that is not on the list closes the donation box instead, with the `addresses`
+alert.
 
 1. Find out why it changed. A merged change in the proposals repository explains a new
    name. Only whoever runs ccs-back can confirm a new address. If nothing explains the
@@ -47,22 +49,22 @@ Look first in `journalctl -u ccs-monitor` on the backend, then on the web server
 above. These alerts fire after 10 minutes, unless the row says otherwise, and repeat
 daily.
 
-| Alert                            | Fires when                                                                                                      | Usual causes                                                                                                                                        |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `key-expiry`                     | A release or address signer's key expires within 30 days, or has                                                | [Extend that signer's key](RELEASING.md#extend-a-signer-key)                                                                                        |
-| `cert-expiry`                    | The site's TLS certificate expires within 14 days, or curl gives no date for it                                 | The ACME client fails to renew: see [TLS certificate renewals](../README.md#tls-certificate-renewals)                                               |
-| `status`                         | `status.json` is missing or malformed                                                                           | Tor down, an expired certificate, or the web server down                                                                                            |
-| `release`                        | The site runs another release than the backend                                                                  | One machine upgraded without the other, or a site that is not the web server's render                                                               |
-| `commit`                         | The site's commit is not in ccs-back's checkout                                                                 | ccs-back's checkout behind GitLab, as when its `git pull` fails, or content from somewhere other than GitLab                                        |
-| `stall`                          | After 1 hour: the site's commit differs from ccs-back's                                                         | The web server's fetch failing: see `fetch`                                                                                                         |
-| `snapshot`                       | `status.json`'s merge requests are malformed                                                                    | A site that is not the web server's render: see the journal                                                                                         |
-| `merge-requests`                 | After 75 minutes: the site's merge requests differ from GitLab's, or cannot be checked                          | GitLab unreachable over Tor, or the site's merge requests stale: see the journal                                                                    |
-| `values`                         | The backend's values are missing or refused                                                                     | Two proposals with one address, or no good run of `ccs-values` since the install: see `journalctl -u ccs-values -u ccs-monitor`. Page alerts follow |
-| `address-list`                   | The address list does not verify, so no donation address shows                                                  | An expired address signer key (`gpg --show-keys /etc/ccs/address-signers.gpg`), or a list and signature that do not match                           |
-| `addresses`                      | A proposal taking donations shows no address                                                                    | A list that ran out, or `values.py` leaving a proposal out                                                                                          |
-| `unlisted`                       | A page of the render shows an address the list lacks or markup the site does not use, or links where it may not | A bug in the render or a template. The web server keeps its site as it was: go back one release                                                     |
-| `page-<hash>`, one for each page | After 30 minutes: the page differs from the expected render                                                     | Many pages: the list, the release or the render packages differ between the machines. One page: a body near the render's CPU limit, or a compromise |
-| `monitor`                        | The monitor crashed, or ran past its 30 minutes                                                                 | A bug, a full disk on the backend, or Tor too slow for the run's pages                                                                              |
+| Alert                            | Fires when                                                                                                      | Usual causes                                                                                                                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `key-expiry`                     | A release or address signer's key expires within 30 days, or has                                                | [Extend that signer's key](RELEASING.md#extend-a-signer-key)                                                                                                                        |
+| `cert-expiry`                    | The site's TLS certificate expires within 14 days, or curl gives no date for it                                 | The ACME client fails to renew: see [TLS certificate renewals](../README.md#tls-certificate-renewals)                                                                               |
+| `status`                         | `status.json` is missing or malformed                                                                           | Tor down, an expired certificate, or the web server down                                                                                                                            |
+| `release`                        | The site runs another release than the backend                                                                  | One machine upgraded without the other, or a site that is not the web server's render                                                                                               |
+| `commit`                         | The site's commit is not in ccs-back's checkout                                                                 | ccs-back's checkout behind GitLab, as when its `git pull` fails, or content from somewhere other than GitLab                                                                        |
+| `stall`                          | After 1 hour: the site's commit differs from ccs-back's                                                         | The web server's fetch failing: see `fetch`                                                                                                                                         |
+| `snapshot`                       | `status.json`'s merge requests are malformed                                                                    | A site that is not the web server's render: see the journal                                                                                                                         |
+| `merge-requests`                 | After 75 minutes: the site's merge requests differ from GitLab's, or cannot be checked                          | GitLab unreachable over Tor, or the site's merge requests stale: see the journal                                                                                                    |
+| `values`                         | The backend's values are missing or refused                                                                     | Two proposals with one address, or no good run of `ccs-values` since the install: see `journalctl -u ccs-values -u ccs-monitor`. Page alerts follow                                 |
+| `address-list`                   | The address list does not verify, so no donation address shows                                                  | An expired address signer key (`gpg --show-keys /etc/ccs/address-signers.gpg`), or a list and signature that do not match                                                           |
+| `addresses`                      | A proposal taking donations shows no address                                                                    | A list that ran out, `values.py` leaving a proposal out, or an address that is not the CCS wallet's: see [A changed address](#a-changed-address)                                    |
+| `unlisted`                       | A page of the render shows an address the list lacks or markup the site does not use, or links where it may not | A bug in the render or a template. The web server keeps its site as it was: go back one release                                                                                     |
+| `page-<hash>`, one for each page | After 30 minutes: the page differs from the expected render                                                     | Many pages: the list, the release or the render packages differ between the machines. One page: a body near the render's CPU limit, or a compromise                                 |
+| `monitor`                        | A run stopped before its last check                                                                             | `status`, `release`, `commit` or `snapshot` failing. Alone: a crash, a full disk on the backend, Tor too slow for the run's 30 minutes, or a site that fails another check each run |
 
 To see `status.json` as the monitor does, run on the backend:
 
@@ -92,8 +94,8 @@ An alert goes out only when its check still fails at the end of its hold.
   with the same name and text follows.
 - The hold counts from the first failing run since the last pass. The monitor runs every
   15 to 25 minutes, so a 10-minute hold alerts on its second failing run.
-- When `status`, `release`, `commit` or `snapshot` fails, the run stops
-  there. Later checks neither fire nor resolve until it passes.
+- When `status`, `release`, `commit` or `snapshot` fails, the run stops there, and
+  `monitor` fails too. Later checks neither fire nor resolve until it passes.
 - Each run sends up to 20 messages in one post, and all to the journal. The next run
   sends the rest, and any the post failed to send.
 - Each failing check has one file in `/run/ccs-fetch/alerts/` on the web server, or
