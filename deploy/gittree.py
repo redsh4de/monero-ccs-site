@@ -14,12 +14,12 @@ MERGE = re.compile(rb"See merge request monero-project/ccs-proposals!([0-9]+)")
 QUOTED = re.compile(rb'[\x00-\x1f\x7f"\\]')
 
 
-def records(argv: list[str | bytes]) -> Iterator[bytes]:
+def records(argv: list[str], **options) -> Iterator[bytes]:
     """Yield the NUL-ended records a command writes, then fail if it failed.
 
     A reader that stops early closes the pipe, which stops the command.
     """
-    with subprocess.Popen(argv, stdout=subprocess.PIPE) as command:
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, **options) as command:
         assert command.stdout is not None
         rest = b""
         while chunk := command.stdout.read(65536):
@@ -49,35 +49,34 @@ def odd_entries(git_dir: str, tree: str) -> Iterator[bytes]:
 def merges(git_dir: str, commit: str) -> Iterator[bytes]:
     """Yield the merge request and the name of each root .md file a merge added.
 
-    Only the tip's own root files are read, so no file an old commit added
-    costs anything. A file added again maps to its newest merge.
+    A file added again maps to its newest merge, and a renamed one keeps its merge.
     """
-    names = set()
-    for record in records(["git", "-C", git_dir, "ls-tree", "-z", commit]):
-        meta, _, name = record.partition(b"\t")
-        mode, kind, _ = meta.split(b" ")
-        if mode.startswith(b"100") and kind == b"blob" and name.endswith(b".md"):
-            if not QUOTED.search(name):
-                names.add(name)
-    if not names:
-        return
-    log = ["timeout", "300", "git", "-C", git_dir, "log", "-z", "--reverse"]
-    log += ["--first-parent", "--diff-filter=A", "--name-only"]
-    log += ["--format=%H%x00%B", commit, "--"]
-    # each commit is its hash, its message, then the names it added, the
-    # first after a newline; no name of a root .md file looks like a hash
-    merge, message_next = None, False
-    for token in records([*log, *(b":(literal)" + name for name in names)]):
-        name = token.removeprefix(b"\n")
-        if message_next:
-            found = [m[1] for m in map(MERGE.fullmatch, token.split(b"\n")) if m]
-            merge, message_next = (found[-1] if found else None), False
-        elif name in names:
-            if merge:
-                yield merge + b"\t" + name
-        # a name in a folder is an old path the root name matched, not a hash
-        elif b"/" not in name:
-            message_next = True
+    git = ["git", "-C", git_dir]
+    diff = ["timeout", "300", *git, "diff-tree", "--stdin", "--root", "-z", "-M"]
+    diff += ["--diff-merges=first-parent", "--diff-filter=AR", "--name-status"]
+    added: dict[bytes, bytes] = {}
+    merge = b""
+    history = [*git, "rev-list", "--reverse", "--first-parent", commit]
+    with subprocess.Popen(history, stdout=subprocess.PIPE) as commits:
+        # each commit is a slash and its message, then an A and a name for each
+        # file added, and an R, the old name and the new one for each renamed
+        tokens = records([*diff, "--format=/%B"], stdin=commits.stdout)
+        for token in tokens:
+            if token.startswith(b"/"):
+                lines = token.removeprefix(b"/").split(b"\n")
+                found = [m[1] for m in map(MERGE.fullmatch, lines) if m]
+                merge = found[-1] if found else b""
+            elif token.strip() == b"A":
+                name = next(tokens)
+                added[name] = merge or added.get(name, b"")
+            else:
+                old = next(tokens)
+                added[next(tokens)] = added.get(old, b"")
+    if commits.returncode != 0:
+        raise OSError(f"git exited {commits.returncode}")
+    for name in records([*git, "ls-tree", "-z", "--name-only", commit]):
+        if name.endswith(b".md") and added.get(name) and not QUOTED.search(name):
+            yield added[name] + b"\t" + name
 
 
 def check_tree_size(git_dir: Path, tree: str, entries: int, cap: int) -> None:

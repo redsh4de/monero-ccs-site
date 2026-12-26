@@ -55,6 +55,14 @@ def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path)
     assert "12\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
 
 
+def test_export_tree_keeps_the_merge_request_of_a_renamed_file(merged, tmp_path):
+    request = "See merge request monero-project/ccs-proposals!12"
+    run("git", "-C", merged, "mv", "a.md", "g.md")
+    run("git", "-C", merged, "commit", "-q", "-m", request)
+    gittree.export_tree(merged / ".git", "master", tmp_path / "out")
+    assert "7\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
+
+
 def test_export_tree_maps_a_name_that_was_once_a_folder(merged, tmp_path):
     (merged / "g.md").mkdir()
     merge(merged, "five", "g.md/x", "x\n", "monero-project/ccs-proposals!12")
@@ -118,7 +126,7 @@ def test_export_tree_reads_no_file_an_old_commit_added(merged, tmp_path):
 
 
 def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, capfd):
-    """The tip lists, but its parent is missing, so git log stops."""
+    """The tip lists, but its parent is missing, so git rev-list stops."""
     git = ["git", "-C", merged]
     tree = run(*git, "rev-parse", "master^{tree}").stdout.strip()
     who = "t <t@example.org> 0 +0000"
