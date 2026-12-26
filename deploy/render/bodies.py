@@ -47,11 +47,6 @@ class Markdown(MarkdownIt):
         return scheme is None or scheme.group(1).lower() in ALLOWED_SCHEMES
 
 
-MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
-# an id on each heading, for links to it
-MARKDOWN.use(anchors_plugin, max_level=6)
-
-
 def allow_tags(raw: str) -> str:
     """Drop comments, escape every tag, then turn back exactly the allowed ones."""
     return ESCAPED_TAG.sub(r"<\1>", html.escape(COMMENT.sub("", raw), quote=True))
@@ -120,10 +115,14 @@ def narrow(tokens: list[Token]) -> None:
             token.attrs["class"] = f"align-{align}"
 
 
+MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+MARKDOWN.core.ruler.push("narrow", lambda state: narrow(state.tokens))
+# an id on each heading, for links to it; after narrow(), so no id holds an address
+MARKDOWN.use(anchors_plugin, max_level=6)
+
+
 def to_html(markdown: str) -> str:
-    tokens = MARKDOWN.parse(markdown)
-    narrow(tokens)
-    page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
+    page = MARKDOWN.render(markdown)
     # narrow() checks each block alone, and guards/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
     if any(unlisted(LIST_START.sub(r"\1", page), set())):

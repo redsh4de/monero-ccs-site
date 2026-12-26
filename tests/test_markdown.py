@@ -146,6 +146,7 @@ def test_any_mix_of_attacks_renders_safely(markdown):
     "block",
     [
         pytest.param(f"{ADDRESS}\n", id="a paragraph"),
+        pytest.param(f"# {ADDRESS}\n", id="a heading"),
         pytest.param(f"[x](https://repo.getmonero.org/{ADDRESS})\n", id="a link"),
         pytest.param(f"<details>{ADDRESS}</details>\n", id="raw HTML"),
         pytest.param(f'See <a href="{ADDRESS}">x</a>\n', id="a tag shown as text"),
