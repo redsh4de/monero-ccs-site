@@ -55,7 +55,7 @@ class Site:
     def home(self) -> dict:
         funding = [proposal for proposal in self.listed if proposal.funding]
         return {
-            "needs_funding": [p for p in funding if p.open][:HOME_CARDS],
+            "needs_funding": [p for p in funding if not p.fully_funded][:HOME_CARDS],
             "funding_count": len(funding),
             "see_all": len(funding) > HOME_CARDS,
         }

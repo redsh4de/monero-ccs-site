@@ -44,6 +44,7 @@ def test_without_a_signed_list_every_donation_box_is_closed(web):
     web.push()
     web.update()
     assert web.open_boxes() == 0
+    assert "Nothing needs funding" not in web.page("index.html")
     assert "/qr/" not in web.page("donate/index.html")
 
 
