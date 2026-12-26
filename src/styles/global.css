@@ -146,4 +146,8 @@ a[rel~="external"]::after {
   mask: url("../assets/icons/mask/external-link.avif") no-repeat center /
     contain;
   background-color: currentcolor;
+
+  @media (forced-colors: active) {
+    background-color: linktext;
+  }
 }
