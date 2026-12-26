@@ -95,6 +95,6 @@ def test_only_the_fetch_is_online_and_a_forbidden_file_is_refused(
     (tmp_path / "tag").symlink_to(REPO)
     build = SimpleNamespace(git=repo, tag="site-v1", work=tmp_path, epoch="0")
     with pytest.raises(Exception, match="the build holds what a release may not"):
-        release_py("build_site", build, "image")
+        release_py("build_site", build)
     online = [r for r in runs.read_text().splitlines() if "--network=none" not in r]
     assert len(online) == 1 and " fetch --prod " in online[0]
