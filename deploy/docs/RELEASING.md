@@ -222,7 +222,9 @@ A Core Team member, the address signer, makes the list once for each wallet.
    ```
 
 5. Sign the list: `gpg --detach-sign --armor addresses.txt`.
-6. Give `addresses.txt` and `addresses.txt.asc` to the operators of both machines.
+6. Give `addresses.txt` and `addresses.txt.asc` to the operators of both machines. The
+   first time, also give them your public key:
+   `gpg --export <fingerprint> >address-signers.gpg`.
 7. Publish the sha256 of `addresses.txt` in a Monero meta issue.
 
 Anyone with the view key can make the same subaddresses and compare. When ccs-back gives
@@ -245,13 +247,20 @@ before. Then:
    ```
 
 2. The owner sends the extended key, `gpg --export <fingerprint>`, to the other signers.
+   They also import it with `gpg --import` in the account they sign from. Until then, gpg
+   there refuses to sign after the old expiry.
 3. One signer rebuilds the keyring that holds it from its signers' current keys:
    `gpg --export <fingerprint>... >release-signers.gpg`, or `address-signers.gpg`.
-4. Each signing account and both operators install the new keyring. Operators follow
-   [New keyrings](../README.md#new-keyrings).
+4. Each signer checks the new keyring's fingerprints and puts it in their signing
+   account. Operators follow [New keyrings](../README.md#new-keyrings).
 
 The second command skips subkeys that already expired, so extend the key in time.
 Extending keeps old signatures good, so nothing needs signing again.
+
+### Replace the address signer's key
+
+The address signer signs `addresses.txt` again with the new key. They send the new
+`addresses.txt.asc` and `address-signers.gpg` to the operators together.
 
 ### Remove or replace a release signer
 

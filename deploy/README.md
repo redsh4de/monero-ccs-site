@@ -129,22 +129,26 @@ Once both machines run the release:
    `journalctl -u ccs-fetch -u ccs-update` on the web server.
 
 2. Point ccs.getmonero.org at the web server.
-3. When it serves the new site, test the alert channel from the backend, through Tor.
-   Some webhook services refuse Tor:
+3. When it serves the new site, put the same URL in the backend's `/etc/ccs/alert_url`.
+   If you do this before the switch, the monitor alerts, as the old site has no
+   `status.json`.
+4. Send a test from each machine, and check that both arrive. The backend posts through
+   Tor, which some webhook services refuse:
 
    ```sh
-   curl -fsS -x socks5h://localhost/run/tor/socks --data test '<alert URL>'
+   # on the web server
+   curl -fsS --data test "$(cat /etc/ccs/alert_url)"
+   # on the backend
+   curl -fsS -x socks5h://localhost/run/tor/socks --data test "$(cat /etc/ccs/alert_url)"
    ```
 
-4. Put the same URL in the backend's `/etc/ccs/alert_url`. If you do this before the
-   switch, the monitor alerts, as the old site has no `status.json`.
 5. Optional: put a heartbeat URL in the backend's `/etc/ccs/heartbeat_url`. **Without
    it, nothing tells you when the monitor or Tor stops**, as the monitor's alerts leave
    through Tor too.
 
    Use a service that alerts when requests stop, such as healthchecks.io, with a period
    of 25 minutes and a grace of 30. The monitor requests the URL through Tor after each
-   run that leaves no alert unsent.
+   run that leaves no alert unsent. Check that the service shows the first request.
 
 From then on, each install posts a line to the channel. If the line does not arrive, see
 the causes in [ALERTS.md](docs/ALERTS.md#when-no-alert-arrives).
@@ -279,11 +283,18 @@ the address list and pinned to its proposal.
 release signer key stops installs. The monitor raises `key-expiry` 30 days before. The
 signers extend and replace keys as in [Keys](docs/RELEASING.md#keys).
 
-When the signers send a new keyring, install it on both machines:
+1. When the signers send a new keyring, run `gpg --show-keys` on it, and compare each
+   fingerprint with the one its owner publishes. **Refuse a keyring that holds any other
+   key.** Whoever has that key could sign in a signer's place.
+2. Install it on both machines:
 
-```sh
-install -m 0644 release-signers.gpg /etc/ccs/   # or address-signers.gpg
-```
+   ```sh
+   install -m 0644 release-signers.gpg /etc/ccs/   # or address-signers.gpg
+   ```
+
+3. When the address signer replaced their key, install the list signed with the new key
+   too, as in [A new address list](#a-new-address-list). Until then, every donation box
+   is closed.
 
 ### A new address list
 

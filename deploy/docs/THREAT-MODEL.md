@@ -7,7 +7,9 @@ that singles out visitors.
 ## What checks each input
 
 `guards/` makes every decision to accept or refuse pushed or signed bytes. It reads each
-input once, with a size cap, decides on those bytes, and refuses anything unexpected.
+input once, with a size cap, decides on those bytes, and refuses anything unexpected. A
+release's archive is the exception: it is read twice, from a folder only root or the
+signer can write, and its cap is on the download.
 
 | Input                                    | From                              | Arrives by                       | Checked by                       | Lands in                       |
 | ---------------------------------------- | --------------------------------- | -------------------------------- | -------------------------------- | ------------------------------ |
@@ -107,8 +109,8 @@ No alert fires for these:
   the monitor compares the merge requests without them.
 - An address pieced together from parts, such as by CSS or a list's numbers, or one in
   look-alike letters. A planted dependency, or a bug in the render or a template, can
-  make one. So can a merged proposal, with a list's numbers or other text between the
-  parts.
+  make one. So can a merged proposal, or anyone's merge request title, with other text
+  between the parts.
 - From a planted dependency: a host pieced together from parts, CSS that covers an
   address, or a link to an unlisted host inside a proposal's text box.
 - What a shown image shows. It can be anything, a QR code included, and no address check
@@ -129,5 +131,6 @@ The monitor renders the merge requests that the web server sends. `guards/snapsh
 first limits them to what GitLab itself could send, so a web server can feed the monitor
 no more than any GitLab user can. The monitor's unit also runs with
 `PrivateNetwork=yes`: it reaches only Tor's socket, so the wallet's RPC stays out of
-reach. Of the backend's files, it sees only ccs-back's storage folder and the values, so
-even an exploit of it cannot read the wallet's files.
+reach. Of `/home`, `/root`, `/opt`, `/run`, `/srv` and `/var`, it sees only ccs-back's
+storage folder, the values and Tor's socket. A wallet in any other folder is safe from an
+exploit of it only while its files are readable by their owner alone.
