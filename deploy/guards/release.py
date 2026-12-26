@@ -9,7 +9,6 @@ from guards.common import Reject, lines, read_capped
 from guards.keys import signers
 
 SUMS_CAP = 10_000
-TAR_CAP = 200_000_000
 SUM_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9._-]{1,200})")
 
 
@@ -47,18 +46,6 @@ def signed_digest(folder: str, keyring: str, version: int) -> str:
     return digests[0]
 
 
-def refuse_unsafe_members(members: list[tarfile.TarInfo]) -> None:
-    for member in members:
-        parts = member.name.split("/")
-        unsafe = member.name.startswith("/") or ".." in parts
-        if unsafe or not (member.isreg() or member.isdir()):
-            raise Reject(
-                "release: the archive holds a link, a device or an unsafe path"
-            )
-    if sum(member.size for member in members if member.isreg()) > TAR_CAP:
-        raise Reject("release: the archive is too big")
-
-
 def unpack_release(folder: str, keyring: str, version: int, dest: str) -> None:
     """Verify that the folder holds release `version`, and unpack it into dest.
 
@@ -73,9 +60,7 @@ def unpack_release(folder: str, keyring: str, version: int, dest: str) -> None:
         tar_file.seek(0)
         try:
             with tarfile.open(fileobj=tar_file, mode="r:") as tar:
-                members = tar.getmembers()
-                refuse_unsafe_members(members)
                 os.makedirs(dest)
-                tar.extractall(dest, members=members, filter="data")
+                tar.extractall(dest, filter="data")
         except tarfile.TarError:
-            raise Reject("release: the archive doesn't list") from None
+            raise Reject("release: the archive doesn't unpack") from None

@@ -8,7 +8,8 @@ from array import array
 from collections.abc import Iterator
 
 ADDRESS = re.compile(r"[48][1-9A-HJ-NP-Za-km-z]{94}")
-ADDRESS_RUN = re.compile(r"[1-9A-HJ-NP-Za-km-z]{90,}")
+# not a transaction's hex, in which address_windows() still finds a valid address
+ADDRESS_RUN = re.compile(r"(?![1-9a-f]{90})[1-9A-HJ-NP-Za-km-z]{90,}")
 REMOVED = "[address removed]"
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 # html.unescape's own pattern, so each character it decodes keeps its place

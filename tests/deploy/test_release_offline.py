@@ -1,11 +1,15 @@
-"""release.py's count of the attestations' signers, which needs no network."""
+"""release.py's checks that need no network: its downloads, builds and attestations."""
 
 import multiprocessing
 import runpy
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
-from harness import DEPLOY
+import pytest
+
+from fetching import git, new_repository
+from harness import DEPLOY, REPO, stand_in
 
 PAST = ["--faked-system-time", "20250101T000000"]
 
@@ -65,3 +69,32 @@ def test_no_unknown_signature_rides_into_the_release_on_a_signers_one(
     build = SimpleNamespace(out=out, keyring=release_keyring)
     trusted = release_py("compare_attestations", build, attestations)
     assert trusted == (own / "SHA256SUMS.asc").read_bytes()
+
+
+def test_a_pnpm_that_does_not_match_its_hash_is_refused(tmp_path, monkeypatch):
+    path = stand_in(tmp_path / "bin", "curl", '#!/bin/sh\necho swapped >"$4"\n')
+    monkeypatch.setenv("PATH", path)
+    with pytest.raises(Exception, match="pnpm doesn't match its hash"):
+        release_py("fetch_pnpm", tmp_path)
+
+
+def test_only_the_fetch_is_online_and_a_forbidden_file_is_refused(
+    tmp_path, monkeypatch
+):
+    repo, runs = tmp_path / "git", tmp_path / "runs"
+    new_repository(repo)
+    shutil.copy(REPO / "pnpm-lock.yaml", repo)
+    git(repo, "add", "pnpm-lock.yaml")
+    git(repo, "commit", "-q", "-m", "x")
+    git(repo, "tag", "site-v1")
+    shutil.copytree(REPO / "dist", tmp_path / "src/dist")
+    (tmp_path / "src/dist/x.js").touch()
+    (tmp_path / "lock").mkdir()
+    path = stand_in(tmp_path / "bin", "podman", f'#!/bin/sh\necho "$*" >>{runs}\n')
+    monkeypatch.setenv("PATH", path)
+    (tmp_path / "tag").symlink_to(REPO)
+    build = SimpleNamespace(git=repo, tag="site-v1", work=tmp_path, epoch="0")
+    with pytest.raises(Exception, match="the build holds what a release may not"):
+        release_py("build_site", build)
+    online = [r for r in runs.read_text().splitlines() if "--network=none" not in r]
+    assert len(online) == 1 and " fetch --prod " in online[0]

@@ -15,7 +15,7 @@ from fake_tor import serve_socks
 from fetching import Fetcher
 from installing import CCS_BACK, PUSH_KEY, make_certificate, proposal
 from monitoring import publish_merge_requests
-from harness import DEPLOY, TAIL, run
+from harness import TAIL, run
 from signing import ADDRESS_LIST, make_etc, publish, write_list
 from web import CURL_HERE, A, B, C
 
@@ -86,7 +86,7 @@ def text(path: str | Path) -> str:
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory, keys, host) -> None:
-    """Set up both servers' outside world, nginx and ssh."""
+    """Set up both servers' outside world, Tor, nginx and ssh."""
     root = tmp_path_factory.mktemp("machine")
     fetcher = Fetcher(root, host)
     publish_merge_requests(host)
@@ -101,11 +101,15 @@ def machine(tmp_path_factory, keys, host) -> None:
     publish(host.state, 1, keys)
     etc = make_etc(keys)
     write_list(ADDRESS_LIST, [A, B, C], keys)
-    config = (DEPLOY / "config.example").read_text()
-    config += f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
+    config = f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()
+    # a stand-in takes Tor's socket; masked, Tor cannot take it back
+    systemctl("stop", "tor", "tor@default")
+    systemctl("mask", "tor@default")
+    Path("/run/tor").mkdir(exist_ok=True)
+    serve_socks(Path("/run/tor/socks"))
     systemctl("start", "ssh", "nginx")
 
 
@@ -155,7 +159,7 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
 def pushed(installed) -> int:
     """Change ccs-back's JSON; return its time when the page shows A, or after 60 s."""
     since = time.monotonic_ns() // 1000
-    (CCS_BACK / "proposals.json").touch()
+    (CCS_BACK / "complete.json").touch()
     deadline = time.monotonic() + 60
     while A not in get(FUNDING)[1] and time.monotonic() < deadline:
         time.sleep(1)
@@ -188,7 +192,7 @@ def test_status_json_names_the_installed_release(pushed):
 
 
 def test_the_push_lands_as_in_values_and_nowhere_else(pushed):
-    assert set(os.listdir("/var/lib/ccs/in")) == {"mr", "repo", "values"}
+    assert set(os.listdir("/var/lib/ccs/in")) == {"open.json", "repo", "values"}
 
 
 def test_nginxs_pid_file_is_in_its_own_run_and_linked_for_log_rotation(installed):
@@ -222,24 +226,18 @@ def test_nginx_still_serves_after_a(pushed, action):
 
 
 def test_log_rotations_signal_makes_nginx_start_a_new_log(installed):
-    log = Path("/var/log/nginx/access.log")
-    log.rename(log.with_name("access.log.1"))
+    log = Path("/var/log/nginx/error.log")
+    log.rename(log.with_name("error.log.1"))
     run("/etc/init.d/nginx", "rotate", env={"_SYSTEMCTL_SKIP_REDIRECT": "1"})
     deadline = time.monotonic() + 5
-    while text(log) in ("", "no such file") and time.monotonic() < deadline:
-        get("index.html")
+    while not log.exists() and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert text(log) not in ("", "no such file"), "nginx wrote no new access.log"
+    assert log.exists(), "nginx opened no new error.log"
 
 
 @pytest.fixture(scope="module")
 def monitored(pushed) -> None:
     """Run the monitor once, under its unit."""
-    # a stand-in takes Tor's socket; masked, Tor cannot take it back
-    systemctl("stop", "tor", "tor@default")
-    systemctl("mask", "tor@default")
-    Path("/run/tor").mkdir(exist_ok=True)
-    serve_socks(Path("/run/tor/socks"))
     trusted = "/usr/local/share/ca-certificates/ccs-test.crt"
     shutil.copy("/etc/ssl/ccs/fullchain.pem", trusted)
     run("update-ca-certificates")
@@ -256,7 +254,7 @@ def test_the_monitor_renders_the_site_inside_its_view(monitored):
     assert A in text(MONITOR / "expected" / FUNDING)
 
 
-def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
+def test_the_monitors_view_shows_ccs_backs_json_and_hides_wallets_and_sockets(
     installed,
 ):
     wallet = Path("/srv/wallet.keys")
@@ -264,7 +262,9 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     wallet.chmod(0o644)
     units = Path("/run/systemd/system")
     seen = Path("/run/ccs-view-test.out")
-    script = f"ls -A /srv && cat {CCS_BACK}/proposals.json"
+    script = (
+        f"find /run -type s 2>/dev/null; ls -A /srv && cat {CCS_BACK}/proposals.json"
+    )
     (units / "ccs-view-test.service").write_text(
         f"[Service]\nType=oneshot\nDynamicUser=yes\nStandardOutput=file:{seen}\n"
         f"ExecStart=/bin/sh -c '{script}'\n"
@@ -274,7 +274,8 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     shutil.copy(view, units / "ccs-view-test.service.d")
     systemctl("daemon-reload")
     start("ccs-view-test.service")
-    assert seen.read_text() == "ccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    shown = "/run/tor/socks\nccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    assert seen.read_text() == shown
 
 
 def test_the_sandboxes_refused_nothing(monitored):
@@ -326,7 +327,7 @@ def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
 def test_no_page_the_monitor_downloads_can_fill_the_disk(installed):
     """curl's --max-filesize counts the bytes it receives, not those it writes."""
     limit = systemctl("show", "-P", "LimitFSIZE", "ccs-monitor.service")
-    assert int(limit) > lib.RELEASE_DOWNLOAD_CAP
+    assert int(limit) > 200_000_000
 
 
 @pytest.mark.parametrize(
@@ -386,7 +387,7 @@ def apt_log():
 def test_setup_installs_security_fixes_when_told_to(installed, apt_log):
     answers = ANSWERS.replace("\n\nyes\n", "\ny\nyes\n")
     run(SETUP, input=answers, cwd=installed, timeout=600)
-    assert "install -qq unattended-upgrades\n" in apt_log.read_text()
+    assert "install -qq python3 unattended-upgrades\n" in apt_log.read_text()
 
 
 def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_log):
@@ -397,7 +398,7 @@ def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_lo
         run(SETUP, input=ANSWERS, cwd=installed, timeout=600)
     finally:
         none.unlink()
-    assert "install -qq systemd-timesyncd\n" in apt_log.read_text()
+    assert "install -qq python3 systemd-timesyncd\n" in apt_log.read_text()
 
 
 def test_setup_keeps_the_files_that_a_machine_already_has(installed):

@@ -1,7 +1,6 @@
 """fetch.py and mrs.py: the content the web server fetches from GitLab."""
 
 import json
-import os
 import re
 import socket
 import time
@@ -32,7 +31,7 @@ def read(fetcher, path):
 
 def adds(fetcher):
     """Return the files that each open merge request adds, by its number."""
-    merge_requests = json.loads(read(fetcher, "mr/open.json"))
+    merge_requests = json.loads(read(fetcher, "open.json"))
     return {mr["iid"]: mr["adds"] for mr in merge_requests if mr["adds"]}
 
 
@@ -40,15 +39,15 @@ def requests(fetcher):
     return len(fetcher.server.log("access.log"))
 
 
-def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
+def test_a_first_fetch_links_the_head_tree_and_writes_the_merge_requests(fetcher):
     fetcher.values(1)
     fetcher.fetch()
-    repo, _ = fetcher.links()
+    repo, _ = fetcher.content()
     assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
     proposals = list((fetcher.ccs / "in/repo/proposals").glob("*.md"))
     assert len(proposals) == len(list((EXAMPLE / "proposals").glob("*.md")))
     assert read(fetcher, "repo/mr/merged.tsv").startswith("1\t")
-    merge_requests = json.loads(read(fetcher, "mr/open.json"))
+    merge_requests = json.loads(read(fetcher, "open.json"))
     assert len(merge_requests) == 3
     fields = "iid title author web_url created_at adds upvotes downvotes"
     assert set(merge_requests[0]) == set(fields.split())
@@ -74,7 +73,7 @@ def test_no_git_config_file_moves_the_proposals_fetch(
     (tmp_path / ".gitconfig").write_text(redirect)
     fetcher.values(1)
     fetcher.fetch(**{variable: str(tmp_path / path)})
-    repo, _ = fetcher.links()
+    repo, _ = fetcher.content()
     assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
 
 
@@ -85,11 +84,11 @@ def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
 
 
 def test_a_new_gitlab_line_calls_the_api_and_reuses_cached_diffs(fetched):
-    links, before = fetched.links(), requests(fetched)
+    content, before = fetched.content(), requests(fetched)
     fetched.values(2)
     fetched.fetch()
     assert requests(fetched) > before
-    assert fetched.links() == links
+    assert fetched.content() == content
     assert fetched.server.calls("merge_requests/3/diffs") == 1
 
 
@@ -106,11 +105,11 @@ def test_fetch_follows_a_new_commit_and_a_force_push(fetched):
     fetched.commit("new-one.md")
     fetched.values(3)
     fetched.fetch()
-    assert fetched.links()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
+    assert fetched.content()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
     fetched.rewrite()
     fetched.values(4)
     fetched.fetch()
-    assert fetched.links()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
+    assert fetched.content()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
     assert len(list((fetched.ccs / "fetch/trees").iterdir())) == 2
 
 
@@ -126,7 +125,7 @@ def many(fetched):
 
 
 def test_150_merge_requests_arrive_in_api_order_over_pages(many):
-    iids = [mr["iid"] for mr in json.loads(read(many, "mr/open.json"))]
+    iids = [mr["iid"] for mr in json.loads(read(many, "open.json"))]
     assert iids == list(range(150, 0, -1))
     assert many.server.calls("/api/graphql after=100") == 1
 
@@ -145,13 +144,6 @@ def test_a_merge_requests_files_are_read_up_to_the_second(many):
     assert many.server.calls("merge_requests/151/diffs") == 1
 
 
-def test_two_merge_request_sets_are_kept(many):
-    many.mrs(151)
-    many.values(6)
-    many.fetch()
-    assert len(list((many.ccs / "fetch").glob("mr-*"))) == 2
-
-
 def test_over_1000_open_merge_requests_fails(fetched):
     fetched.mrs(1001)
     fetched.values(7)
@@ -159,9 +151,8 @@ def test_over_1000_open_merge_requests_fails(fetched):
 
 
 def test_one_failing_merge_request_is_left_out_and_retried(fetched):
+    """The first fetch got no diffs for it, which GitLab may not have worked out yet."""
     fetched.server.changes(2, [("two.md", True)])
-    for cached in (fetched.ccs / "fetch/changes").glob("2.*"):
-        cached.unlink()
     fetched.server.fail_changes(2)
     fetched.values(11)
     fetched.fetch()
@@ -173,13 +164,13 @@ def test_one_failing_merge_request_is_left_out_and_retried(fetched):
     assert adds(fetched) == {3: ["idea.md"], 2: ["two.md"]}
 
 
-def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
+def test_a_failing_api_fails_the_fetch_and_keeps_the_content(fetched):
     fetched.server.fail()
     fetched.values(16)
-    links = fetched.links()
+    content = fetched.content()
     failed = fetched.fetch(refusal="fetch: content failed")
     assert "GitLab's list didn't load" in failed.stderr
-    assert fetched.links() == links
+    assert fetched.content() == content
 
 
 def test_one_500_is_retried(fetched):
@@ -193,11 +184,11 @@ def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
     script = (
         '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1 ;; esac\nexec /usr/bin/git "$@"\n'
     )
-    links = fetched.links()
+    content = fetched.content()
     fetched.values(30)
     path = stand_in(tmp_path / "bin", "git", script)
     fetched.fetch(refusal="fetch: content failed", PATH=path)
-    assert fetched.links() == links
+    assert fetched.content() == content
 
 
 @pytest.mark.parametrize(
@@ -296,17 +287,6 @@ def test_a_full_disk_still_sends_the_alert_that_is_due(fetched):
     assert fetched.server.alerts() == [f"{STALE} (stale-values)"]
 
 
-def test_an_old_push_leftover_is_cleared_and_one_in_flight_is_left(fetched):
-    old, in_flight = fetched.ccs / "in/values.Ab12Cd", fetched.ccs / "in/values.Ef34Gh"
-    old.touch()
-    twenty_minutes_ago = time.time() - 1200
-    os.utime(old, (twenty_minutes_ago, twenty_minutes_ago))
-    in_flight.touch()
-    fetched.fetch()
-    assert not old.exists()
-    assert in_flight.exists()
-
-
 @pytest.fixture
 def stalling():
     """Return a port that takes connections and never answers."""
@@ -336,7 +316,7 @@ def test_a_tag_named_master_does_not_hide_the_branch(fetcher):
     git(fetcher.origin, "tag", "master", "master~1")
     fetcher.values(1)
     fetcher.fetch()
-    assert fetcher.links()[0] == str(fetcher.ccs / "fetch/trees" / tip)
+    assert fetcher.content()[0] == str(fetcher.ccs / "fetch/trees" / tip)
 
 
 @pytest.mark.parametrize(

@@ -15,7 +15,7 @@ one test:
 
 ```sh
 sh tests/deploy/run.sh tests/deploy/test_update.py
-sh tests/deploy/run.sh 'tests/deploy/test_update.py::test_a_bad_values_line_keeps_the_old_values'
+sh tests/deploy/run.sh 'tests/deploy/test_update.py::test_an_older_push_is_ignored'
 ```
 
 `run.sh` needs only podman, and tests the `dist/` that is already built. After a change
@@ -33,16 +33,15 @@ Two files need rootless podman, as they run in privileged containers:
   sh tests/deploy/run.sh tests/deploy/test_release.py
   ```
 
-  CI runs it each Monday, and on each pull request that changes a file listed in
-  `.github/workflows/test-release.yml`.
+  CI runs it on each pull request, and each Monday.
 
-`test_release_attestations.py` tests how `release.py` counts attestations. It needs no
-network, so every run includes it.
+`test_release_offline.py` tests the parts of `release.py` that need no network, so every
+run includes it.
 
 ## Read a failure
 
 1. Read the test's name. It states the guarantee that broke, such as
-   `test_a_bad_values_line_keeps_the_old_values`.
+   `test_an_older_push_is_ignored`.
 2. Find the command to look at:
    - If a script exits with a status the test does not expect, the failure shows its
      command, status and last 40 lines of output.

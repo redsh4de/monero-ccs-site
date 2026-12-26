@@ -12,9 +12,9 @@ from urllib.parse import unquote, urlsplit
 
 from fake_server import FakeServer
 from fetching import Fetcher
-from harness import EXAMPLE, replaced, run
-from signing import ADDRESS_LIST, ETC, Keys, make_etc, publish, write_list
-from web import A, B, as_pushed
+from harness import DEPLOY, EXAMPLE, replaced, run
+from signing import ADDRESS_LIST, ETC, Keys, make_etc, write_list
+from web import A, B, DIST, as_pushed
 
 VALUES = Path("/var/lib/ccs-backend/values")
 # monitor.py's ALWAYS
@@ -48,6 +48,7 @@ class SiteServer:
 
     def serve(self, root: Path) -> None:
         self.root, self.requested, self.headers = root, [], {}
+        self.extra: dict[str, str] = {}
 
     def stop(self) -> None:
         self.httpd.shutdown()
@@ -57,6 +58,11 @@ class SiteServer:
 class SiteHandler(SimpleHTTPRequestHandler):
     def __init__(self, request, address, server):
         super().__init__(request, address, server, directory=server.site.root)
+
+    def end_headers(self):
+        for name, value in self.server.site.extra.items():
+            self.send_header(name, value)
+        super().end_headers()
 
     def log_request(self, *args):
         path = unquote(urlsplit(self.path).path)[1:]
@@ -77,10 +83,10 @@ class Monitored:
         self.root, self.server, self.site_server = root, server, site_server
         self.site, self.state = root / "site", root / "state"
         self.alerts = root / "run/alerts"
+        self.release = root / "lib/releases/1"
         self.checkout = root / "storage/proposals"
         self.env = {
             "SITE": site_server.url,
-            "RELEASES": f"file://{root}/releases",
             "GITLAB_API": server.api,
             "CCS_BACK": str(root / "storage"),
             "STATE_DIRECTORY": str(self.state),
@@ -98,8 +104,8 @@ class Monitored:
         fetcher = Fetcher(root / "web", server)
         shutil.copytree(fetcher.work, built.checkout)
         publish_merge_requests(server)
-        tar = publish(root / "releases", 1, keys)
-        shutil.unpack_archive(tar, built.release(1), filter="tar")
+        shutil.copytree(DIST, built.release / "dist")
+        shutil.copytree(DEPLOY, built.release / "deploy")
 
         shutil.rmtree(ETC, ignore_errors=True)
         make_etc(keys)
@@ -118,7 +124,7 @@ class Monitored:
 
         fetcher.fetch()
         env = {"CCS_DIR": str(fetcher.ccs), "SITE": site_server.url}
-        run(built.release(1) / "deploy/web/update.py", env=env)
+        run(built.release / "deploy/web/update.py", env=env)
         shutil.copytree((fetcher.ccs / "live").resolve(), built.site)
         site_server.serve(built.site)
         built.monitor()
@@ -131,7 +137,7 @@ class Monitored:
         shutil.copytree(self.root / "etc", ETC)
         shutil.copy(self.root / "values", VALUES)
         copy = Monitored(root, server, self.site_server)
-        for name in ("site", "state", "run", "storage", "lib", "releases"):
+        for name in ("site", "state", "run", "storage", "lib"):
             shutil.copytree(self.root / name, root / name)
         # ccs-back's checkout belongs to another user, as live
         run("chown", "-R", "1234:1234", copy.checkout)
@@ -139,11 +145,8 @@ class Monitored:
         self.site_server.serve(copy.site)
         return copy
 
-    def release(self, version: int) -> Path:
-        return self.root / "lib/releases" / str(version)
-
-    def monitor(self, release: int = 1, refusal: str | None = None, **env: str):
-        script = self.release(release) / "deploy/backend/monitor.py"
+    def monitor(self, refusal: str | None = None, **env: str):
+        script = self.release / "deploy/backend/monitor.py"
         return run(script, refusal=refusal, env={**self.env, **env})
 
     def failures(self) -> list[str]:

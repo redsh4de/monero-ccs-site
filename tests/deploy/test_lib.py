@@ -1,8 +1,11 @@
 """lib.py, gittree.py and alerts.py: what the deploy scripts share."""
 
+import functools
+import http.server
 import os
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -42,7 +45,6 @@ def test_export_tree_maps_each_file_to_the_merge_request_that_added_it(
     assert (out / "proposals/a.md").is_file()
     assert (out / "proposals/b c.md").is_file()
     assert (out / "mr/merged.tsv").read_text() == "7\ta.md\n8\tb c.md\n"
-    assert not (out / "mr/log").exists()
 
 
 def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path):
@@ -51,6 +53,14 @@ def test_export_tree_takes_gitlabs_merge_request_line_the_last(merged, tmp_path)
     merge(merged, "five", "g.md", "x\n", quoted + "monero-project/ccs-proposals!12")
     gittree.export_tree(merged / ".git", "master", tmp_path / "out")
     assert "12\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
+
+
+def test_export_tree_keeps_the_merge_request_of_a_renamed_file(merged, tmp_path):
+    request = "See merge request monero-project/ccs-proposals!12"
+    run("git", "-C", merged, "mv", "a.md", "g.md")
+    run("git", "-C", merged, "commit", "-q", "-m", request)
+    gittree.export_tree(merged / ".git", "master", tmp_path / "out")
+    assert "7\tg.md\n" in (tmp_path / "out/mr/merged.tsv").read_text()
 
 
 def test_export_tree_maps_a_name_that_was_once_a_folder(merged, tmp_path):
@@ -116,7 +126,7 @@ def test_export_tree_reads_no_file_an_old_commit_added(merged, tmp_path):
 
 
 def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, capfd):
-    """The tip lists, but its parent is missing, so git log stops."""
+    """The tip lists, but its parent is missing, so git rev-list stops."""
     git = ["git", "-C", merged]
     tree = run(*git, "rev-parse", "master^{tree}").stdout.strip()
     who = "t <t@example.org> 0 +0000"
@@ -128,7 +138,7 @@ def test_export_tree_fails_when_the_history_cannot_be_read(merged, tmp_path, cap
 
 def test_export_tree_fails_on_an_unknown_commit(merged, tmp_path):
     unknown = "0" * 39 + "1"
-    with pytest.raises(lib.Stop, match=unknown):
+    with pytest.raises(OSError, match="git exited 128"):
         gittree.export_tree(merged / ".git", unknown, tmp_path / "out")
 
 
@@ -214,12 +224,6 @@ def test_a_killed_runs_queued_alert_is_not_posted_later(alerts):
     assert alerts.state("k") is None
 
 
-def test_a_mark_for_a_removed_check_is_skipped(alerts):
-    alerts.dir.mkdir()
-    Alerts(alerts.dir, 300).mark_posted("sent", "gone")
-    assert alerts.state("gone") is None
-
-
 def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(
     alerts, tmp_path, monkeypatch
 ):
@@ -229,7 +233,7 @@ def test_the_alert_url_reaches_curl_on_stdin_never_in_its_arguments(
     arguments = (tmp_path / "args").read_text().splitlines()
     assert not any(alerts.server.url in argument for argument in arguments)
     assert f"url = {alerts.server.url}/alert" in (tmp_path / "stdin").read_text()
-    assert f"@{alerts.dir}/.outbox" in arguments
+    assert arguments[-2:] == ["--data-raw", "@/etc/hostname (x)"]
 
 
 @pytest.mark.parametrize(
@@ -303,6 +307,10 @@ def test_a_post_names_20_alerts_and_leaves_the_rest_to_the_next_run(alerts, caps
     assert second.split("|") == [f"A (a{i})" for i in range(20, 25)]
 
 
+def test_a_check_that_crashes_refuses():
+    assert not lib.accepts(lambda: 1 / 0)
+
+
 @given(st.binary())
 def test_any_alert_state_is_read_or_counts_as_none_never_a_crash(data):
     with tempfile.TemporaryDirectory() as folder:
@@ -318,3 +326,27 @@ def test_a_clock_jump_back_delays_no_alert_past_its_hold_or_repeat(alerts):
     for now in [500_000_000, 500_086_400]:
         alerts.run(now, check)
     assert alerts.server.alerts() == ["A (a)", "A (a)"]
+
+
+def test_a_release_download_waits_for_a_host_that_is_still_starting(tmp_path):
+    files = tmp_path / "download/site-v1"
+    files.mkdir(parents=True)
+    for name in ["SHA256SUMS", "SHA256SUMS.asc", "ccs-site-v1.tar"]:
+        (files / name).write_text(name)
+    handler = functools.partial(
+        http.server.SimpleHTTPRequestHandler, directory=tmp_path
+    )
+    # bound but not listening, so it refuses the first request
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler, False)
+    server.server_bind()
+    starting = threading.Timer(0.5, server.server_activate)
+    starting.start()
+    threading.Thread(target=lambda: (starting.join(), server.serve_forever())).start()
+    out = tmp_path / "out"
+    out.mkdir()
+    try:
+        lib.get_release(1, out, f"http://127.0.0.1:{server.server_port}")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert (out / "ccs-site-v1.tar").read_text() == "ccs-site-v1.tar"

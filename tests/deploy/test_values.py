@@ -196,7 +196,3 @@ def test_no_proposals_gives_only_the_gitlab_and_updated_lines(ccs_back, out):
 def test_values_py_without_ccs_back_fails_and_writes_nothing(out):
     run(VALUES_PY, out, refusal="KeyError: 'CCS_BACK'")
     assert not out.exists()
-
-
-def test_values_py_needs_a_file_to_write():
-    run(VALUES_PY, refusal="usage: values.py <file>")

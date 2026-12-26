@@ -17,7 +17,7 @@ GITLAB_TIME = re.compile(
 VOTES = ("upvotes", "downvotes")
 SNAPSHOT_FIELDS = {"iid", "title", "author", "web_url", "created_at", "adds", *VOTES}
 MAX_MERGE_REQUESTS = 1_000  # mrs.py reads at most 1,000
-# GitLab allows a title or a username 255 characters, and status.py a file name 253
+# GitLab allows a title or a username 255 characters, and inputs.py a file name 253
 MAX_TEXT = 1_000
 
 
@@ -44,8 +44,8 @@ def blank_or_matches(pattern: re.Pattern[str], value: object) -> bool:
     return isinstance(value, str) and (value == "" or bool(pattern.fullmatch(value)))
 
 
-def check_snapshot(data: bytes) -> None:
-    """Refuse a merge request snapshot that GitLab itself could not have sent.
+def check_snapshot(data: bytes) -> list[dict]:
+    """Return status.json's merge requests, if GitLab could have sent them.
 
     Anyone can give a merge request any title, so only a text's length is checked.
     """
@@ -58,6 +58,7 @@ def check_snapshot(data: bytes) -> None:
         raise Reject(f"snapshot: not a list of at most {most} merge requests")
     for mr in snapshot:
         check_merge_request(mr)
+    return snapshot
 
 
 def check_merge_request(mr: object) -> None:
@@ -69,7 +70,7 @@ def check_merge_request(mr: object) -> None:
     if not all(type(mr[k]) is int and 0 <= mr[k] <= MAX_VOTES for k in VOTES):
         raise Reject("snapshot: a vote count is malformed")
     adds = mr["adds"]
-    # status.py names a merge request's file only when it adds one
+    # inputs.py names a merge request's file only when it adds one
     if not isinstance(adds, list) or len(adds) > 1:
         raise Reject("snapshot: a merge request's files are malformed")
     texts = [mr["title"], mr["author"], *adds]

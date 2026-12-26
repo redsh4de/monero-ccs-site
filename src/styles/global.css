@@ -1,18 +1,16 @@
 :root {
   color-scheme: light dark;
 
-  /* Accent Colors */
+  /* keeps a link's target and the focus clear of the header and the bottom bar */
+  scroll-padding-block: var(--sticky-top) var(--bottom-bar-height, 0);
+
   --monero-orange: #e2611f;
   --orange-text: light-dark(#b84c18, #ef7a3a);
-
-  /* Text Colors */
   --heading-color: light-dark(#191b23, #f0f0f0);
   --text-primary: light-dark(#2e3038, #c6c6d0);
   --text-secondary: light-dark(#5c5e67, #9a9ba3);
   --paragraph-main: light-dark(#44464e, #c6c6d0);
   --paragraph-subtitle: light-dark(#75767f, #a9aab4);
-
-  /* Surface Colors */
   --bg-color: light-dark(#fff, #171717);
   --card-color: light-dark(#f9f7fc, #211f26);
   --card-hover-color: color-mix(
@@ -21,31 +19,19 @@
     var(--heading-color) 5%
   );
   --footer-color: light-dark(#f0ecf4, #211f26);
-
-  /* Button Colors */
   --secondary-button-color: light-dark(#f0ecf4, #36343b);
-
-  /* Border Colors */
   --border-color: light-dark(#e4e1e9, #36343b);
-
-  /* Border Radius */
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
   --radius-full: 999px;
-
-  /* Shadows */
   --shadow-sm: 0 2px 4px rgb(0 0 0 / 15%);
   --shadow-md: 0 4px 8px rgb(0 0 0 / 20%);
   --scrim-color: rgb(0 0 0 / 45%);
-
-  /* Z-Index */
   --z-dropdown: 10;
   --z-header: 20;
   --z-modal-background: 1000;
   --z-modal-content: 1001;
-
-  /* Spacing */
   --space-2xs: 0.35rem;
   --space-xs: 0.5rem;
   --space-sm: 0.75rem;
@@ -54,13 +40,9 @@
   --space-xl: 1.5rem;
   --space-2xl: 2rem;
   --space-4xl: 3rem;
-
-  /* Layout Spacing */
   --page-top-margin: var(--space-2xl);
   --desktop-padding-inline: 5rem;
   --mobile-padding-inline: var(--space-md);
-
-  /* Typography - Font Sizes */
   --font-size-base: 1rem;
   --font-size-xs: 0.75rem;
   --font-size-sm: 0.875rem;
@@ -68,20 +50,14 @@
   --font-size-xl: clamp(1.25rem, 2vw, 1.5rem);
   --font-size-2xl: clamp(1.5rem, 3vw, 1.875rem);
   --font-size-3xl: clamp(1.875rem, 4vw, 2.25rem);
-
-  /* Typography - Font Weights */
   --font-weight-normal: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
   --font-weight-bold: 700;
   --font-weight-extra-bold: 800;
-
-  /* Typography - Line Heights */
   --line-height-body: 1.6;
   --line-height-caption: 1.4;
   --line-height-title: 1.2;
-
-  /* Maximum Content Width */
   --content-max-width: 1600px;
 }
 
@@ -170,4 +146,8 @@ a[rel~="external"]::after {
   mask: url("../assets/icons/mask/external-link.avif") no-repeat center /
     contain;
   background-color: currentcolor;
+
+  @media (forced-colors: active) {
+    background-color: linktext;
+  }
 }

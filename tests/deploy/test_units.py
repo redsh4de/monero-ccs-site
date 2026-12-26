@@ -20,7 +20,7 @@ def installed():
     shutil.copytree(DEPLOY, release / "deploy")
     Path("/usr/local/lib/ccs/current").symlink_to(release)
     Path("/etc/ccs").mkdir(exist_ok=True)
-    shutil.copy(DEPLOY / "config.example", "/etc/ccs/config")
+    Path("/etc/ccs/config").touch()
     for unit in UNITS:
         shutil.copy(unit, SYSTEM)
     for service in SERVICES:

@@ -10,6 +10,7 @@ from typing import NoReturn
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 
 from safety import REMOVED, shows_image, unlisted
@@ -20,6 +21,8 @@ ALLOWED_TAG = re.compile(rf"</?({TAGS})>")
 ALLOWED_SCHEMES = ("http", "https", "mailto")
 SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.I)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+# the list's first marker shows the number, which could be part of an address
+LIST_START = re.compile(r'<ol start="(\d+)">')
 
 # characters, about three times the longest proposal's
 BODY_CAP = 100_000
@@ -42,9 +45,6 @@ class Markdown(MarkdownIt):
         probe = "".join(ch for ch in url if ch.isprintable() and not ch.isspace())
         scheme = SCHEME.match(probe)
         return scheme is None or scheme.group(1).lower() in ALLOWED_SCHEMES
-
-
-MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
 
 
 def allow_tags(raw: str) -> str:
@@ -109,22 +109,23 @@ def narrow(tokens: list[Token]) -> None:
             unlisted(token.content, set(), 0)
         ):
             token.content = REMOVED
-        elif token.type == "ordered_list_open":
-            # its marker would show the number, which could end an address
-            token.attrs.pop("start", None)
         elif token.type in ("th_open", "td_open") and "style" in token.attrs:
             # a class, as the CSP blocks inline styles
             align = str(token.attrs.pop("style")).removeprefix("text-align:")
             token.attrs["class"] = f"align-{align}"
 
 
+MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+MARKDOWN.core.ruler.push("narrow", lambda state: narrow(state.tokens))
+# an id on each heading, for links to it; after narrow(), so no id holds an address
+MARKDOWN.use(anchors_plugin, max_level=6)
+
+
 def to_html(markdown: str) -> str:
-    tokens = MARKDOWN.parse(markdown)
-    narrow(tokens)
-    page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
+    page = MARKDOWN.render(markdown)
     # narrow() checks each block alone, and guards/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
-    if any(unlisted(page, set())):
+    if any(unlisted(LIST_START.sub(r"\1", page), set())):
         return f"<p>{REMOVED}</p>\n"
     return page
 
@@ -175,4 +176,4 @@ def render(markdown: str) -> str:
 
 
 # rendered once in the parent, so each child inherits what the first parse builds
-to_html("www.example.com 4" + "1" * 94)
+to_html("www.example.com 4" + "K" * 94)

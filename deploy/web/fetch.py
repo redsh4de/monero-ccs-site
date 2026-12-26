@@ -12,30 +12,20 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from alerts import Alerts  # noqa: E402
-from guards.values import AHEAD, GITLAB, UPDATED  # noqa: E402
+import gittree
+import lib
+from alerts import Alerts
+from guards.values import AHEAD, GITLAB, UPDATED
 
 FETCH_DIR = lib.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
 REFETCH_AFTER = 3300
 
 
-def drop_cut_off_pushes(now: int) -> None:
-    """Delete the temporary files of pushes cut off midway.
-
-    A file ten minutes old is no push in flight.
-    """
-    for path in lib.IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
-        if not path.is_dir() and now - path.lstat().st_mtime > 600:
-            path.unlink()
-
-
 def check_values_age(alerts: Alerts) -> None:
     """Alert when the values applied last are over 10 minutes old.
 
-    update.py counts values as applied only once the site shows them.
+    update.py applies values only once a site that shows them is ready.
     """
     lines = lib.read(lib.WEB_STATE_DIR / "values").splitlines()
     times = [int(m[1]) for m in map(UPDATED.fullmatch, lines) if m]
@@ -84,22 +74,6 @@ def fetch_proposals() -> None:
     point(lib.IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
 
 
-def fetch_merge_requests() -> None:
-    """Fetch the open merge requests, and point in/mr at a set of them.
-
-    A set is new only when the merge requests changed.
-    """
-    new = FETCH_DIR / "mr.tmp"
-    shutil.rmtree(new, ignore_errors=True)
-    new.mkdir()
-    lib.get_merge_requests(new, FETCH_DIR / "changes")
-    digest = lib.sha256((new / "open.json").read_bytes())[:16]
-    merge_requests = FETCH_DIR / f"mr-{digest}"
-    if not merge_requests.is_dir():
-        lib.rename_synced(new, merge_requests)
-    point(lib.IN_DIR / "mr", merge_requests, f"{FETCH_DIR}/mr-")
-
-
 def read_gitlab_line() -> str:
     """Return the push's last gitlab line, or "".
 
@@ -110,7 +84,6 @@ def read_gitlab_line() -> str:
 
 
 def fetch(alerts: Alerts) -> int:
-    drop_cut_off_pushes(alerts.now)
     check_values_age(alerts)
     gitlab = read_gitlab_line()
     if not is_fetch_due(gitlab, alerts.now):
@@ -118,7 +91,7 @@ def fetch(alerts: Alerts) -> int:
     lib.write(FETCH_DIR / "last-fetch", str(alerts.now))
     try:
         fetch_proposals()
-        fetch_merge_requests()
+        lib.get_merge_requests(lib.IN_DIR, FETCH_DIR / "changes")
         lib.write(FETCH_DIR / "gitlab", gitlab)
         failed = False
     except lib.FAILED as error:

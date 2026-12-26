@@ -5,7 +5,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from decimal import Decimal, InvalidOperation
@@ -14,8 +13,10 @@ from urllib.parse import quote
 
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
+import lib
+
 # the web server's own patterns, as it refuses the whole file over one bad line
-from guards import values as web  # noqa: E402
+from guards import values as web
 
 URL = re.compile(r"/proposals/(.+)\.html")
 
@@ -30,15 +31,6 @@ def amount(value: object) -> str | None:
         return None
     # abs() turns -0 into 0, which the line pattern would refuse
     return format(abs(number).normalize(), "f")
-
-
-def proposals_commit(checkout: Path) -> str:
-    """Return the commit of ccs-back's checkout of ccs-proposals."""
-    # the checkout belongs to another user, so git is told to trust it
-    trust = f"safe.directory={checkout}"
-    git = ["git", "-c", trust, "-C", str(checkout), "rev-parse", "HEAD"]
-    run = subprocess.run(git, capture_output=True, check=True, text=True)
-    return run.stdout.strip()
 
 
 def read_groups(folder: Path) -> list:
@@ -79,34 +71,25 @@ def gitlab_line(commit: str, groups: list) -> str:
     return f"gitlab sha256={hashlib.sha256(known.encode()).hexdigest()}"
 
 
-def write_whole(path: Path, text: str) -> None:
-    """Replace the file in one rename, so no reader ever sees part of it."""
-    new = path.with_name(f"{path.name}.new")
-    with open(new, "w", encoding="utf-8") as file:
-        file.write(text)
-        os.fchmod(file.fileno(), 0o644)
-        os.fsync(file.fileno())
-    os.replace(new, path)
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        print("usage: values.py <file>", file=sys.stderr)
-        return 2
-    folder = Path(os.environ["CCS_BACK"])
+def main() -> None:
+    folder, out = Path(os.environ["CCS_BACK"]), Path(sys.argv[1])
+    checkout = folder / "proposals"
+    # the checkout belongs to another user, so git is told to trust it
+    git = ["git", "-c", f"safe.directory={checkout}", "-C", checkout]
     try:
-        commit = proposals_commit(folder / "proposals")
+        commit = lib.output(*git, "rev-parse", "HEAD").strip()
         groups = read_groups(folder)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        print(f"values: can't read ccs-back's files: {error}", file=sys.stderr)
-        return 1
+    except (ValueError, *lib.FAILED) as error:
+        raise lib.Stop(f"can't read ccs-back's files: {error}") from error
 
     rows = [row for group in groups for row in group.get("proposals", [])]
     lines = sorted(line for line in map(value_line, rows) if line)
     lines += [gitlab_line(commit, groups), f"updated {int(time.time())}"]
-    write_whole(Path(argv[0]), "".join(f"{line}\n" for line in lines))
-    return 0
+    # one rename, so no reader ever sees part of it
+    new = out.with_name(f"{out.name}.new")
+    lib.write(new, "\n".join(lines))
+    new.replace(out)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    lib.main(main)

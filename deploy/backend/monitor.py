@@ -8,6 +8,7 @@ reports through alerts.
 import calendar
 import contextlib
 import glob
+import json
 import os
 import secrets
 import shutil
@@ -20,12 +21,12 @@ from pathlib import Path
 # the physical path, so a run that overlaps an install stays in one release
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from alerts import Alerts, credential, request_url  # noqa: E402
-from guards import keys, site, snapshot, values  # noqa: E402
-from guards.release import unpack_release  # noqa: E402
-from guards.common import Reject, read_capped  # noqa: E402
+import gittree
+import lib
+from alerts import Alerts, credential, request_url
+from guards import keys, site, snapshot, values
+from guards.common import Reject, read_capped
+from inputs import read_merge_requests
 
 STATE_DIR = Path(os.environ["STATE_DIRECTORY"])
 RUN_DIR = STATE_DIR / "run"
@@ -38,6 +39,14 @@ BROWSER_AGENT = "Mozilla/5.0 (Windows NT 10.0; rv:153.0) Gecko/20100101 Firefox/
 BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 BROWSER = ["--compressed", "-A", BROWSER_AGENT, "-H", f"Accept: {BROWSER_ACCEPT}"]
 BROWSER += ["-H", "Accept-Language: en-US,en;q=0.5"]
+# each header nginx may send; any other, such as Location or Refresh, could take a
+# visitor elsewhere
+HEADERS = set(
+    "accept-ranges cache-control connection content-encoding content-length"
+    " content-security-policy content-type date etag expires last-modified"
+    " referrer-policy server strict-transport-security transfer-encoding"
+    " x-content-type-options".split()
+)
 DOWNLOAD = "--disable -fsS --max-time 60 --max-filesize 200000000".split()
 GIT = ["git", "-C", str(CHECKOUT)]
 MRS_DIFFER = "the site's merge requests differ from GitLab's"
@@ -86,18 +95,6 @@ def fetch_url(url: str, file: Path, circuit: str, *curl: str, **options) -> bool
     """Download one file through Tor, on a circuit of its own for each proxy user."""
     proxy = ["--proxy-user", f"{circuit}:x"]
     return lib.succeeds("curl", *DOWNLOAD, *proxy, *curl, "-o", file, url, **options)
-
-
-def status_py(release: Path, *arguments: str | Path) -> bytes:
-    """Run that release's status.py, and return its output.
-
-    Its errors may quote the site's data, so they are logged escaped.
-    """
-    try:
-        return lib.status_py(release, *arguments, capture_output=True).stdout
-    except subprocess.CalledProcessError as error:
-        lib.log(ascii(error.stderr.decode(errors="replace"))[1:-1])
-        raise
 
 
 def check_keys() -> None:
@@ -160,53 +157,6 @@ def read_status(circuit: str) -> tuple[int, str, bytes]:
     return release, commit, data
 
 
-def get_verified_release(version: int) -> Path | None:
-    """Return the release's folder, downloaded and verified as the install does.
-
-    Return None when it does not download or verify.
-    """
-    release = STATE_DIR / "releases" / str(version)
-    if release.is_dir():
-        return release
-    download, tree = RUN_DIR / "download", RUN_DIR / "tree"
-    download.mkdir()
-    try:
-        lib.get_release(version, download)
-    except lib.FAILED as error:
-        lib.log_failed(error)
-        return None
-    keyring = lib.RELEASE_SIGNERS
-    if not lib.accepts(unpack_release, download, keyring, version, tree):
-        return None
-    lib.rename_synced(tree, release)
-    return release
-
-
-def is_recent_enough(version: int, release: Path) -> bool:
-    """Return whether the site's release may run beside this one.
-
-    It may be this one or newer, or older by only backend/, signer/ and the docs.
-    So the site cannot fall back to a fixed bug, and no older render runs here.
-    """
-    if version >= int(lib.INSTALLED_VERSION):
-        return True
-    differ = ["diff", "-rq", "-x", "backend", "-x", "signer", "-x", "*.md"]
-    return lib.succeeds(*differ, release, lib.INSTALLED_DIR, stdout=subprocess.DEVNULL)
-
-
-def take_release(version: int) -> Path:
-    """Verify the site's release, delete the others, and return its folder."""
-    text = f"release {version} doesn't download or verify"
-    release = require("release", get_verified_release(version), text)
-    lib.keep(f"{STATE_DIR}/releases/", release, release)
-    text = (
-        f"the site runs release {version}, older than release"
-        f" {lib.INSTALLED_VERSION} here"
-    )
-    require("old-release", is_recent_enough(version, release), text)
-    return release
-
-
 def check_stall(commit: str) -> None:
     """Alert when the site's commit differs from ccs-back's for over LAG."""
     head = lib.output(*GIT, "rev-parse", "HEAD").strip()
@@ -223,18 +173,15 @@ def check_site_commit(commit: str) -> None:
     check_stall(commit)
 
 
-def read_snapshot(release: Path, status_json: bytes) -> bytes | None:
-    """Restore the site's merge requests from status.json, and return their snapshot.
+def read_mrs(folder: Path) -> bytes:
+    """Return the merge requests as the render reads them, but without their votes.
 
-    Return None when status.json's merge requests are malformed or cannot be restored.
+    Votes change between fetches.
     """
-    if not lib.accepts(snapshot.check_snapshot, status_json):
-        return None
-    try:
-        status_py(release, "restore", STATUS, RUN_DIR / "in")
-        return status_py(release, "mrs", RUN_DIR / "in")
-    except lib.FAILED:
-        return None
+    mrs = read_merge_requests(folder)
+    for mr in mrs:
+        del mr["upvotes"], mr["downvotes"]
+    return json.dumps(mrs).encode()
 
 
 def is_recently_verified(snapshot_sum: str) -> bool:
@@ -245,31 +192,35 @@ def is_recently_verified(snapshot_sum: str) -> bool:
     return verified_sum == snapshot_sum and fresh
 
 
-def verify_merge_requests(release: Path, site_mrs: bytes) -> str:
+def verify_merge_requests() -> str:
     """Return why the site's merge requests are unverified, or "" when GitLab's match."""
+    site_mrs = read_mrs(RUN_DIR / "in/mr")
     snapshot_sum = lib.sha256(site_mrs)
     if is_recently_verified(snapshot_sum):
         return ""
     gitlab = RUN_DIR / "gitlab"
-    (gitlab / "mr").mkdir(parents=True)
+    gitlab.mkdir()
     try:
-        lib.get_merge_requests(gitlab / "mr", STATE_DIR / "changes")
+        lib.get_merge_requests(gitlab, STATE_DIR / "changes")
     except subprocess.CalledProcessError:
         return NO_GITLAB
-    if status_py(release, "mrs", gitlab) != site_mrs:
+    if read_mrs(gitlab) != site_mrs:
         return MRS_DIFFER
     lib.write(STATE_DIR / "mrs-verified", f"{snapshot_sum} {NOW}")
     return ""
 
 
-def check_merge_requests(release: Path, status_json: bytes) -> None:
-    """Restore the site's merge requests, and compare them with GitLab's."""
-    text = "status.json's merge requests are malformed or cannot be restored"
-    site_mrs = require("snapshot", read_snapshot(release, status_json), text)
+def check_merge_requests(status_json: bytes) -> None:
+    """Give the render the site's merge requests, and compare them with GitLab's."""
+    checked = lib.checked(snapshot.check_snapshot, status_json)
+    text = "status.json's merge requests are malformed"
+    merge_requests: list[dict] = require("snapshot", checked, text)
+    lib.write(RUN_DIR / "in/mr/open.json", json.dumps(merge_requests))
     try:
-        text = verify_merge_requests(release, site_mrs)
-    except lib.FAILED as error:
-        lib.log_failed(error)
+        text = verify_merge_requests()
+    # escaped, as it may quote anyone's merge request
+    except Exception as error:
+        lib.log(ascii(error))
         text = "the site's merge requests can't be compared with GitLab's"
     # the web server can lag GitLab by an hour, so the alert waits 75 minutes
     check("merge-requests", bool(text), text, hold=4500)
@@ -289,7 +240,7 @@ def check_values() -> str:
     return lib.render_values(checked, RUN_DIR / "in", verified)
 
 
-def render_expected(release: Path, commit: str, inputs_hash: str) -> None:
+def render_expected(commit: str, inputs_hash: str) -> None:
     """Render the expected pages into EXPECTED_DIR, when the render's inputs changed."""
     rendered = STATE_DIR / "rendered"
     if inputs_hash == lib.read(rendered) and EXPECTED_DIR.is_dir():
@@ -298,7 +249,7 @@ def render_expected(release: Path, commit: str, inputs_hash: str) -> None:
     shutil.rmtree(EXPECTED_DIR, ignore_errors=True)
     rendered.unlink(missing_ok=True)
     gittree.export_tree(CHECKOUT, commit, RUN_DIR / "in")
-    lib.render(release, RUN_DIR / "in", EXPECTED_DIR)
+    lib.render(lib.INSTALLED_DIR, RUN_DIR / "in", EXPECTED_DIR)
     lib.write(rendered, inputs_hash)
 
 
@@ -313,24 +264,22 @@ def check_addresses() -> None:
 
     Also alert when a proposal that takes donations shows no address.
     """
-    if not lib.has_data(RUN_DIR / "addresses"):
-        text = "the address list doesn't verify, so no donation address shows"
-        check("addresses", True, text)
-        return
+    text = "the address list doesn't verify, so no donation address shows"
+    check("address-list", not lib.has_data(RUN_DIR / "addresses"), text)
     missing = pages_with(b'class="no-address"')
     named = " ".join(missing[:10]) + (" and more" if missing[10:] else "")
     text = f"proposals take donations with no address on the list: {named}"
     check("addresses", bool(missing), text)
 
 
-def check_render(release: Path, commit: str, status_json: bytes) -> None:
+def check_render(commit: str, status_json: bytes) -> None:
     """Render the site as it should be, and check it."""
     values_sum = check_values()
     status_sum = lib.sha256(status_json)
     inputs_hash = lib.sha256(f"{status_sum}\n{values_sum}\n".encode())
-    render_expected(release, commit, inputs_hash)
+    render_expected(commit, inputs_hash)
     check_addresses()
-    hosts = release / "deploy/site-hosts"
+    hosts = lib.DEPLOY / "site-hosts"
     allowed = lib.accepts(site.check_site, EXPECTED_DIR, RUN_DIR / "addresses", hosts)
     check("unlisted", not allowed, "the render shows an address or a link it may not")
 
@@ -365,7 +314,8 @@ def list_failing(listed: set[str]) -> list[str]:
     checks = {page_check(path): path for path in listed}
     failing = ALERTS.names("page-")
     for name in failing:
-        if name not in checks:
+        # the render of another commit can lack a failing page
+        if name not in checks and not ALERTS.names("stall"):
             check(name, False, "")
     return [checks[name] for name in failing if name in checks]
 
@@ -381,14 +331,17 @@ def is_same(fetched: Path, expected: Path) -> bool:
 def compare_page(path: str, circuit: str) -> None:
     """Fetch one file from the live site, and check it against the expected render.
 
-    The two must match byte for byte.
+    The two must match byte for byte, under no header but nginx's.
     """
-    page = RUN_DIR / "page"
+    page, headers = RUN_DIR / "page", RUN_DIR / "headers"
     asked = path.removesuffix("index.html") if Path(path).name == "index.html" else path
     url = f"{lib.SITE}/{urllib.parse.quote(asked)}"
-    fetched = fetch_url(url, page, circuit, *BROWSER)
-    same = fetched and is_same(page, EXPECTED_DIR / path)
-    check(page_check(path), not same, f"page {path} differs from the expected render")
+    fetched = fetch_url(url, page, circuit, *BROWSER, "-D", str(headers))
+    sent = {row.split(":")[0].lower() for row in lib.read(headers).splitlines()[1:]}
+    same = fetched and sent <= HEADERS and is_same(page, EXPECTED_DIR / path)
+    text = f"page {path} differs from the expected render"
+    # a donation can change the site during a run, or during two in a row
+    check(page_check(path), not same, text, hold=1800)
 
 
 def compare_pages(circuit: str) -> None:
@@ -408,17 +361,17 @@ def compare_pages(circuit: str) -> None:
 def monitor() -> None:
     """Run each check in order; a failing check the later ones need ends the run."""
     shutil.rmtree(RUN_DIR, ignore_errors=True)
-    (RUN_DIR / "in").mkdir(parents=True)
-    (STATE_DIR / "releases").mkdir(exist_ok=True)
+    (RUN_DIR / "in/mr").mkdir(parents=True)
     check_keys()
     # two new circuits, so the web server cannot tie the pages to the request
     # for status.json, which marks the monitor
     status_circuit, page_circuit = secrets.token_hex(8), secrets.token_hex(8)
     version, commit, status_json = read_status(status_circuit)
-    release = take_release(version)
+    text = f"the site runs release {version}, not {lib.INSTALLED_VERSION} as here"
+    require("release", str(version) == lib.INSTALLED_VERSION, text)
     check_site_commit(commit)
-    check_merge_requests(release, status_json)
-    check_render(release, commit, status_json)
+    check_merge_requests(status_json)
+    check_render(commit, status_json)
     compare_pages(page_circuit)
 
 
@@ -438,13 +391,14 @@ def main() -> None:
         GIT_CONFIG_KEY_0="safe.directory",
         GIT_CONFIG_VALUE_0=str(CHECKOUT),
     )
-    crashed = True
+    finished = False
     try:
         with contextlib.suppress(Ended):
             monitor()
-        crashed = False
+            finished = True
     finally:
-        check("monitor", crashed, "the monitor crashed or timed out")
+        # also after Ended, or a site could fail another check each run and never alert
+        check("monitor", not finished, "the monitor stopped before its last check")
         sent = ALERTS.send()
     if sent:
         send_heartbeat()

@@ -132,14 +132,15 @@ def keep_pins(values: str, addresses: set[str], pins: dict[str, str]) -> dict[st
 
 
 def apply_list(data: bytes, addresses: set[str]) -> str:
-    """Return checked values without pins, with each unlisted proposal address as -.
+    """Return checked values without pins, with each unlisted or unpinned address as -.
 
     Refuse a line that checked() never returns.
     """
     shown = ""
+    pins = {a: name for a, name in read_applied(data)[1].items() if a in addresses}
     for row in lines(data, "values"):
         value = VALUE.fullmatch(row)
-        if value and value["address"] not in addresses:
+        if value and pins.get(value["address"]) != value["name"]:
             row = row[: value.start("address")] + "-"
         elif not value and not any(p.fullmatch(row) for p in (*ROWS, PIN)):
             raise Reject("values: a line doesn't match")

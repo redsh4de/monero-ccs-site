@@ -3,10 +3,12 @@
 </div>
 
 <style>
-  @media (width < 1200px) {
-    :global(body:has(.bottom-bar)) {
+  @media screen and (width < 1200px) {
+    :global(:root:has(.bottom-bar)) {
       --bottom-bar-height: 4.25rem;
+    }
 
+    :global(body:has(.bottom-bar)) {
       box-sizing: border-box;
       padding-block-end: var(--bottom-bar-height);
     }

@@ -1,6 +1,7 @@
 """release.py: two identical builds, attestation, the review, and its refusals."""
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -154,10 +155,18 @@ def repo(tmp_path_factory) -> Path:
     run("git", "-C", repo, "config", "user.email", "tester@example.org")
     shutil.rmtree(repo / "deploy")
     shutil.copytree(REPO / "deploy", repo / "deploy")
-    run("git", "-C", repo, "add", "-A", "deploy")
+    # a new pin goes into release.py one release before package.json, so until then the
+    # tags name the new one, without the devEngines that the lockfile pins too
+    release = (repo / "deploy/signer/release.py").read_text()
+    pin = "pnpm@" + re.search(r'^PNPM_VERSION = "(.+)"', release, re.M)[1]
+    package = json.loads((repo / "package.json").read_text())
+    if package["packageManager"] != pin:
+        package["packageManager"] = pin
+        del package["devEngines"]
+        (repo / "package.json").write_text(json.dumps(package))
+    run("git", "-C", repo, "add", "-A", "deploy", "package.json")
     run("git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "deploy/ under test")
     run("git", "-C", repo, "tag", "site-v1")
-    # test-release.yml lists each file a tag edits, so a change to one runs these tests
     layout = "src/layouts/Layout.astro"
     css = "src/styles/global.css"
     unit = "deploy/web/ccs-update.service"
@@ -507,7 +516,7 @@ def test_a_build_that_differs_from_a_release_signers_is_not_signed(
     assert not (worktree / "release-site-v2/attestations").exists()
 
 
-def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env, published):
+def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env):
     worktree = checkout(repo, "site-v4", tmp_path)
     refusal = "a control byte in a text file"
     release(worktree, "site-v4", "tester", env=env, answer="y", refusal=refusal)
@@ -533,7 +542,7 @@ def tarball(repo: Path) -> None:
     """Fetch one package from another address than the registry's."""
     lock = repo / "pnpm-lock.yaml"
     text = lock.read_text()
-    entry = re.search(r"\n  undici-types@.*\n    resolution: {integrity: [^}]*", text)
+    entry = re.search(r"\n  undici@.*\n    resolution: {integrity: [^}]*", text)
     entry = entry[0]
     lock.write_text(text.replace(entry, f"{entry}, tarball: https://elsewhere.example"))
     run("git", "-C", repo, "add", "pnpm-lock.yaml")
@@ -562,7 +571,11 @@ def copies(size: int, count: int) -> Callable[[Path], None]:
             "holds more than 10000 entries or 100000000 bytes",
             id="big",
         ),
-        pytest.param(tarball, "is not YAML as pnpm writes it", id="tarball"),
+        pytest.param(
+            tarball,
+            "is not one that pnpm writes for a package from the registry",
+            id="tarball",
+        ),
     ],
 )
 def test_a_tag_holding_what_a_release_may_not_is_refused(
@@ -648,7 +661,7 @@ def test_release_py_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
 def test_a_diff_that_fails_stops_the_review(tmp_path, repo, env):
     """A failed diff prints nothing, as two equal folders would."""
     worktree = checkout(repo, "site-v1", tmp_path)
-    git = '#!/bin/sh\ncase "$*" in *--no-index*) exit 128;; esac\nexec /usr/bin/git "$@"\n'
+    git = '#!/bin/sh\ncase "$*" in *--no-index*) kill -9 $$;; esac\nexec /usr/bin/git "$@"\n'
     broken = {**env, "PATH": stand_in(tmp_path / "bin", "git", git)}
     release(worktree, "site-v1", "tester", env=broken, refusal="git diff failed")
 

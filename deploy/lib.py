@@ -15,13 +15,14 @@ from pathlib import Path
 
 from guards import values
 from guards.common import Reject, read_capped
-from guards.release import TAR_CAP, release_name, tag_for
+from guards.release import release_name, tag_for
 
 DEPLOY = Path(__file__).resolve().parent
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
 INSTALLED_DIR = DEPLOY.parent
 INSTALLED_VERSION = INSTALLED_DIR.name
-# defaults for ccs.getmonero.org, which /etc/ccs/config overrides
+# defaults for ccs.getmonero.org, which /etc/ccs/config overrides. SITE does not move
+# the names in nginx.conf and site-hosts, which only a release changes.
 CCS_DIR = Path(os.environ.get("CCS_DIR", "/var/lib/ccs"))
 GITLAB_API = os.environ.get(
     "GITLAB_API",
@@ -40,12 +41,6 @@ ADDRESS_SIGNERS = ETC / "address-signers.gpg"
 ADDRESS_LIST = ETC / "addresses.txt"
 IN_DIR = CCS_DIR / "in"
 WEB_STATE_DIR = CCS_DIR / "state"
-# mktemp's template for a push in flight, in IN_DIR
-PUSH_TEMPLATE = "values.XXXXXX"
-# TAR_CAP counts an archive's file bytes. GNU tar adds at most 6 KiB to each entry, for
-# its header, a long name and padding, and 11 KiB at the end. Nothing caps the entries:
-# 10,000 is headroom over the 112 or so of dist and deploy that a build packs.
-RELEASE_DOWNLOAD_CAP = TAR_CAP + 10_000 * 6 * 1024 + 11 * 1024
 RENDER_PYTHON = ["python3", "-I", "-B"]
 
 
@@ -158,17 +153,31 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def role_env(role: str) -> dict[str, str]:
+    """Return the environment for the role's requests.
+
+    The backend reaches out through Tor, so no service learns its address.
+    """
+    if role != "backend":
+        return dict(os.environ)
+    env = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+    return {**env, "ALL_PROXY": "socks5h://localhost/run/tor/socks"}
+
+
 def release_url(version: int, name: str, host: str = RELEASES) -> str:
     return f"{host}/download/{tag_for(version)}/{name}"
 
 
-def get_release(version: int, folder: Path, host: str = RELEASES) -> None:
+def get_release(version: int, folder: Path, host: str = RELEASES, **options) -> None:
     """Download the release's three files from host into folder, or raise Stop."""
-    limits = ["--max-time", "600", "--max-filesize", RELEASE_DOWNLOAD_CAP]
+    # on a first install, Tor may still be starting
+    retry = ["--retry", "3", "--retry-all-errors"]
+    limits = [*retry, "--max-time", "600", "--max-filesize", 200_000_000]
     try:
         for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
             url = release_url(version, name, host)
-            run("curl", "--disable", "-fsS", "-L", *limits, "-o", folder / name, url)
+            to = ["-o", folder / name]
+            run("curl", "--disable", "-fsS", "-L", *limits, *to, url, **options)
     except FAILED as error:
         raise Stop(f"can't download {tag_for(version)}") from error
 
@@ -226,14 +235,6 @@ def render(release: Path, in_dir: Path, out: Path) -> None:
         run("timeout", seconds, *command)
     except FAILED as error:
         raise Stop(f"the render failed, or took more than {seconds} s") from error
-
-
-def status_py(
-    release: Path, *arguments: object, **options
-) -> subprocess.CompletedProcess:
-    """Run the release's status.py, and raise CalledProcessError when it fails."""
-    script = release / "deploy/render/status.py"
-    return run(*RENDER_PYTHON, script, *arguments, **options)
 
 
 def swap(target: Path, link: Path) -> None:

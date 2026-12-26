@@ -1,4 +1,4 @@
-"""render.py and status.py, as update.py and the monitor run them."""
+"""render.py, as update.py and the monitor run it."""
 
 import html
 import json
@@ -13,11 +13,11 @@ from guards.common import Reject
 from guards.site import check_site
 from guards.snapshot import check_snapshot
 from harness import DEPLOY, EXAMPLE, replaced, run
+from inputs import read_merge_requests
 from web import DIST
 
 TEMPLATES = DIST / "templates"
 RENDER = DEPLOY / "render/render.py"
-STATUS = DEPLOY / "render/status.py"
 # valid Monero addresses: monero-oxide's monero_base58::decode_check accepts each
 ADDRESS = "4" + "1" * 88 + "2tQ6MS"
 ADDRESS_ENDING_IN_H = "4" + "3" * 10 + "1" * 78 + "5z1Qmh"
@@ -125,11 +125,21 @@ def opened(inputs, title1, title2):
     (inputs / "mr/open.json").write_text(json.dumps(merge_requests))
 
 
+def test_two_ideas_in_files_of_the_same_name_both_show(inputs, tmp_path):
+    opened(inputs, "First idea", "Second idea")
+    merge_requests = inputs / "mr/open.json"
+    merge_requests.write_text(
+        replaced(merge_requests.read_text(), "idea-901", "idea-900")
+    )
+    page = (checked(inputs, tmp_path / "out") / "ideas/index.html").read_text()
+    assert "First idea" in page and "Second idea" in page
+
+
 def checked(inputs, out):
     """Render as update.py does, status.json included, and check the site."""
     render(inputs, out)
-    status = run(*lib.RENDER_PYTHON, STATUS, "write", inputs, "1", "0" * 40)
-    (out / "status.json").write_text(status.stdout)
+    status = {"merge_requests": read_merge_requests(inputs / "mr")}
+    (out / "status.json").write_text(json.dumps(status))
     check_site(out, inputs / "addresses", DEPLOY / "site-hosts")
     return out
 
@@ -209,7 +219,7 @@ def test_front_matter_that_could_print_more_than_its_cap_counts_as_none(
 def test_a_body_that_shows_an_address_in_an_attribute_is_removed(inputs, tmp_path):
     """A code block's language becomes its class."""
     proposal = inputs / "proposals/example-funding.md"
-    block = f"```{'1' * 95}\nx\n```"
+    block = f"```{'K' * 95}\nx\n```"
     proposal.write_text(proposal.read_text() + "\n" + block + "\n")
     out = checked(inputs, tmp_path / "out")
     page = (out / "proposals/example-funding.html").read_text()
@@ -225,12 +235,14 @@ def test_a_control_character_in_a_title_never_breaks_the_feed(inputs, tmp_path):
     ElementTree.parse(out / "feed.xml")
 
 
-def test_a_proposal_whose_name_does_not_print_is_left_out(inputs, tmp_path):
-    """A newline in it would split it in two in the monitor's list of pages."""
+def test_a_link_or_a_name_that_does_not_print_is_left_out(inputs, tmp_path):
+    """A newline would split a name in two in the monitor's list of pages."""
     proposals = inputs / "proposals"
     shutil.copy(proposals / "example-funding.md", proposals / "two\nlines.md")
+    (proposals / "linked.md").symlink_to("/etc/passwd")
     out = checked(inputs, tmp_path / "out")
     assert not list((out / "proposals").glob("two*"))
+    assert not (out / "proposals/linked.html").exists()
 
 
 @pytest.mark.parametrize(
@@ -257,6 +269,7 @@ def test_a_malformed_input_stops_the_render(inputs, tmp_path, path, text, refusa
     [
         pytest.param(["idea-a.md", "idea-b.md"], id="two files"),
         pytest.param(["idea-" + "0" * 1100 + ".md"], id="a name too long for a page"),
+        pytest.param(["4" * 1_000_000 + ".md"], id="a name that is slow to redact"),
     ],
 )
 def test_a_merge_request_adds_a_file_only_by_one_name_a_proposal_could_have(
@@ -325,26 +338,15 @@ def restore(rendered, tmp_path):
     """Return the render's input, rebuilt as the monitor does from status.json."""
     restored = tmp_path / "restored"
     (restored / "mr").mkdir(parents=True)
-    run(
-        *lib.RENDER_PYTHON,
-        STATUS,
-        "restore",
-        rendered.current / "status.json",
-        restored,
-    )
+    merge_requests = check_snapshot((rendered.current / "status.json").read_bytes())
+    (restored / "mr/open.json").write_text(json.dumps(merge_requests))
     return restored
 
 
 def test_the_merge_request_snapshot_round_trips(rendered, tmp_path):
     restored = restore(rendered, tmp_path)
     served = rendered.served("merge_requests")
-    for merge_request in served:
-        del merge_request["upvotes"], merge_request["downvotes"]
-    expected = json.dumps(
-        served, sort_keys=True, ensure_ascii=False, separators=(",", ":")
-    )
-    mrs = run(*lib.RENDER_PYTHON, STATUS, "mrs", restored)
-    assert mrs.stdout.strip() == expected
+    assert read_merge_requests(restored / "mr") == served
 
 
 def test_the_restored_input_renders_the_same_ideas_and_proposal_pages(

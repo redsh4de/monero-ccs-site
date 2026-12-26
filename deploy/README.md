@@ -41,13 +41,21 @@ machines:
 - `address-signers.gpg`, `addresses.txt` and `addresses.txt.asc`, from the address
   signer, who makes them as in [The address list](docs/RELEASING.md#the-address-list).
 
-1. In a folder with the four files, show the keyrings' fingerprints. Compare each with
-   the one its owner publishes, for example in `utils/gpg_keys/` of the monero
-   repository:
+1. In a folder with the four files, show the keyrings' fingerprints, and check the address
+   list's signature:
 
    ```sh
-   gpg --show-keys release-signers.gpg address-signers.gpg
+   gpg --no-armor --show-keys release-signers.gpg address-signers.gpg
+   gpgv --keyring ./address-signers.gpg addresses.txt.asc addresses.txt
    ```
+
+   Compare each fingerprint with the one its owner publishes, for example in
+   `utils/gpg_keys/` of the monero repository. **Refuse a keyring that holds any other
+   key, or on which `gpg` reports an error.** Whoever has that key could sign in a
+   signer's place.
+
+   Go on only if `gpgv` shows a good signature, with no warning about the key.
+   **Otherwise the site shows no donation address.**
 
 2. Download the release, and check its signatures and its archive:
 
@@ -111,23 +119,39 @@ machines:
 
 Once both machines run the release:
 
-1. Point ccs.getmonero.org at the web server.
-2. When it serves the new site, test the alert channel from the backend, through Tor.
-   Some webhook services refuse Tor:
+1. Check that the web server serves the new site. The first page can take several
+   minutes:
 
    ```sh
-   curl -fsS -x socks5h://localhost/run/tor/socks --data test '<alert URL>'
+   curl -fsS --resolve 'ccs.getmonero.org:443:<web server's IP address>' \
+     https://ccs.getmonero.org/status.json
    ```
 
-3. Put the same URL in the backend's `/etc/ccs/alert_url`. If you do this before the
-   switch, the monitor alerts, as the old site has no `status.json`.
-4. Optional: put a heartbeat URL in the backend's `/etc/ccs/heartbeat_url`. **Without
+   **Go on only when it prints the release.** If it does not, read
+   `journalctl -u ccs-values -u ccs-push` on the backend, and
+   `journalctl -u ccs-fetch -u ccs-update` on the web server.
+
+2. Point ccs.getmonero.org at the web server.
+3. When it serves the new site, put the same URL in the backend's `/etc/ccs/alert_url`.
+   If you do this before the switch, the monitor alerts, as the old site has no
+   `status.json`.
+4. Send a test from each machine, and check that both arrive. The backend posts through
+   Tor, which some webhook services refuse:
+
+   ```sh
+   # on the web server
+   curl -fsS --data test "$(cat /etc/ccs/alert_url)"
+   # on the backend
+   curl -fsS -x socks5h://localhost/run/tor/socks --data test "$(cat /etc/ccs/alert_url)"
+   ```
+
+5. Optional: put a heartbeat URL in the backend's `/etc/ccs/heartbeat_url`. **Without
    it, nothing tells you when the monitor or Tor stops**, as the monitor's alerts leave
    through Tor too.
 
    Use a service that alerts when requests stop, such as healthchecks.io, with a period
    of 25 minutes and a grace of 30. The monitor requests the URL through Tor after each
-   run that leaves no alert unsent.
+   run that leaves no alert unsent. Check that the service shows the first request.
 
 From then on, each install posts a line to the channel. If the line does not arrive, see
 the causes in [ALERTS.md](docs/ALERTS.md#when-no-alert-arrives).
@@ -142,16 +166,16 @@ before it again.
 
 ### Go back a release
 
-The release before the current one stays on disk.
+After an upgrade, the release before it stays on disk. Install it on both machines within
+10 minutes. After that, the monitor alerts that their releases differ:
 
-1. On the backend, install the old release. The backend goes first, as the monitor
-   alerts on a site older than the backend's release:
+```sh
+/usr/local/lib/ccs/current/deploy/install.py web site-vN   # or backend
+```
 
-   ```sh
-   /usr/local/lib/ccs/current/deploy/install.py backend site-vN
-   ```
-
-2. On the web server, run the same command with `web` in place of `backend`.
+A machine installed or rebuilt since the last upgrade holds only the current release. On
+it, run `rm /usr/local/lib/ccs/current`. Once the other machine has gone back, run the
+older release's `setup.sh`.
 
 ### Debian packages
 
@@ -190,15 +214,17 @@ systemctl start ccs-monitor.timer
 
 ### Replace a damaged release
 
-If the release that the machine runs, N, is damaged, delete it. Then download and
-install it again with the other release on disk, M:
+If the release that the machine runs, N, is damaged, delete it. Delete the `rendered`
+files too, or the damaged pages stay until the content changes. Then download and install
+N again with the other release on disk, M:
 
 ```sh
-rm -rf /usr/local/lib/ccs/releases/N
+rm -rf /usr/local/lib/ccs/releases/N /var/lib/ccs/state/rendered \
+  /var/lib/private/ccs-monitor/rendered
 /usr/local/lib/ccs/releases/M/deploy/install.py web site-vN   # or backend
 ```
 
-With no other release on disk, run `setup.sh` again with release N, as in
+With no other release on disk, run the `rm`, then `setup.sh` with release N, as in
 [Install](#install).
 
 ### Rebuild a machine
@@ -211,9 +237,10 @@ To rebuild the web server:
    proposal's pinned address. Nothing else on the machine matters.
 2. On the new machine, restore `/etc/ccs/` and the certificate.
 3. Run `setup.sh`, as in [Install](#install).
-4. Put the saved `values` back:
+4. Put the saved `values` back, while no render runs, as one would overwrite them:
 
    ```sh
+   systemctl stop ccs-update
    install -o ccs-update -g ccs-update -m 644 values /var/lib/ccs/state/
    ```
 
@@ -243,10 +270,10 @@ A compromised backend:
 
 1. On the web server, revoke the push key:
    `truncate -s 0 /home/ccs-fetch/.ssh/authorized_keys`.
-2. Replace the alert URL in `/etc/ccs/alert_url` on both machines, and the heartbeat
-   URL.
-3. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine). Restore nothing from its
+2. Rebuild it, as in [Rebuild a machine](#rebuild-a-machine). Restore nothing from its
    old `/etc/ccs/`, so the install makes a new push key.
+3. Replace the alert URL in `/etc/ccs/alert_url` on both machines, and the heartbeat
+   URL.
 
 Until the backend is back, the site shows the last values. Each address it shows is on
 the address list and pinned to its proposal.
@@ -256,14 +283,20 @@ the address list and pinned to its proposal.
 ### New keyrings
 
 **An expired address signer key closes every donation box on both machines.** An expired
-release signer key stops installs, and the monitor raises `release`. The signers extend
-and replace keys as in [Keys](docs/RELEASING.md#keys).
+release signer key stops installs. The monitor raises `key-expiry` 30 days before. The
+signers extend and replace keys as in [Keys](docs/RELEASING.md#keys).
 
-When the signers send a new keyring, install it on both machines:
+1. When the signers send a new keyring, check it with `gpg --no-armor --show-keys`, as in
+   step 1 of [Check the release](#check-the-release).
+2. Install it on both machines:
 
-```sh
-install -m 0644 release-signers.gpg /etc/ccs/   # or address-signers.gpg
-```
+   ```sh
+   install -m 0644 release-signers.gpg /etc/ccs/   # or address-signers.gpg
+   ```
+
+3. When the address signer replaced their key, install the list signed with the new key
+   too, as in [A new address list](#a-new-address-list). Until then, every donation box
+   is closed.
 
 ### A new address list
 
@@ -276,7 +309,7 @@ change. The web server uses the list from the next push.
    install -m 0644 addresses.txt addresses.txt.asc /etc/ccs/
    ```
 
-2. Do the same on the other within 10 minutes. After that, the monitor alerts on pages
+2. Do the same on the other within 30 minutes. After that, the monitor alerts on pages
    that differ.
 
 ### SSH keys and addresses
@@ -290,8 +323,8 @@ Use the newest release that either machine runs, after you
 
 ### TLS certificate renewals
 
-Renew the certificate with an ACME client, over port 80. nginx serves `/var/www/acme` at
-`/.well-known/acme-challenge/`.
+Renew the certificate with an ACME client, over port 80. nginx serves the challenges from
+`/var/www/acme/.well-known/acme-challenge/`.
 
 **Do not let the client edit the nginx site.** `install.py` replaces it on each upgrade.
 

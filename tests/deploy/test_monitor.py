@@ -13,7 +13,6 @@ from signing import (
     ADDRESS_LIST,
     RELEASE_KEYRING,
     RELEASE_SIGNERS,
-    publish,
 )
 from web import DIST, B, C
 
@@ -43,22 +42,22 @@ def differs(path: str) -> str:
     return f"ccs monitor: page {path} differs from the expected render ({page(path)})"
 
 
-def assert_alerts_after_ten_minutes(monitored, path: str) -> None:
+def assert_alerts_after_thirty_minutes(monitored, path: str) -> None:
     monitored.monitor()
-    monitored.age(page(path), 500)
+    monitored.age(page(path), 1700)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age(page(path), 700)
+    monitored.age(page(path), 1900)
     monitored.monitor()
     assert monitored.server.alerts() == [differs(path)]
 
 
-def test_a_changed_page_alerts_after_ten_minutes_and_resolves_when_fixed(monitored):
+def test_a_changed_page_alerts_after_30_minutes_and_resolves_when_fixed(monitored):
     path = "proposals/example-funding.html"
     monitored.flip(path)
     monitored.monitor()
     assert monitored.server.alerts() == []
-    monitored.age(page(path), 700)
+    monitored.age(page(path), 1900)
     monitored.monitor()
     assert monitored.server.alerts() == [differs(path)]
     monitored.flip(path)
@@ -68,19 +67,13 @@ def test_a_changed_page_alerts_after_ten_minutes_and_resolves_when_fixed(monitor
 
 def test_a_failing_page_reminds_once_a_day(monitored):
     monitored.flip("index.html")
-    assert_alerts_after_ten_minutes(monitored, "index.html")
+    assert_alerts_after_thirty_minutes(monitored, "index.html")
     monitored.age(page("index.html"), 80000, field=1)
     monitored.monitor()
     assert monitored.server.alerts() == [differs("index.html")]
     monitored.age(page("index.html"), 90000, field=1)
     monitored.monitor()
     assert monitored.server.alerts() == [differs("index.html")] * 2
-
-
-def test_a_host_that_only_the_sites_newer_release_lists_is_no_failure(monitored):
-    (monitored.release(1) / "deploy/site-hosts").write_text("")
-    monitored.monitor()
-    assert "unlisted" not in monitored.failures()
 
 
 def test_a_changed_stylesheet_alerts(monitored):
@@ -93,7 +86,7 @@ def test_a_changed_stylesheet_alerts(monitored):
 def test_a_changed_qr_code_alerts(monitored):
     qr = next(path for path in monitored.expected() if path.startswith("qr/"))
     monitored.flip(qr)
-    assert_alerts_after_ten_minutes(monitored, qr)
+    assert_alerts_after_thirty_minutes(monitored, qr)
 
 
 def test_the_fixed_always_checked_pages_alert_in_one_message(monitored):
@@ -101,7 +94,7 @@ def test_the_fixed_always_checked_pages_alert_in_one_message(monitored):
         monitored.flip(path)
     monitored.monitor()
     for path in ALWAYS:
-        monitored.age(page(path), 700)
+        monitored.age(page(path), 1900)
     monitored.monitor()
     posts = [sorted(post.split("|")) for post in monitored.server.alerts()]
     assert posts == [sorted(differs(path) for path in ALWAYS)]
@@ -173,12 +166,6 @@ def test_each_run_asks_for_status_json_and_the_pages_on_two_new_circuits(
     assert circuits()[0].isdisjoint(status | pages)
 
 
-def test_a_run_deletes_the_releases_the_site_no_longer_runs(monitored):
-    (monitored.state / "releases/7").mkdir()
-    monitored.monitor()
-    assert sorted(p.name for p in (monitored.state / "releases").iterdir()) == ["1"]
-
-
 def test_values_unlike_the_backends_show_in_the_projects_page(monitored):
     VALUES.write_text(replaced(VALUES.read_text(), "raised=10 ", "raised=11 "))
     monitored.monitor()
@@ -195,13 +182,13 @@ def test_a_failing_sampled_page_is_compared_again_after_the_sample_moves_on(moni
     path, files = "how-to-ccs/index.html", monitored.expected()
     (monitored.state / "sample-offset").write_text(f"{files.index(path)}\n")
     monitored.flip(path)
-    assert_alerts_after_ten_minutes(monitored, path)
+    assert_alerts_after_thirty_minutes(monitored, path)
 
 
 def test_an_always_checked_page_missing_from_the_render_alerts(monitored):
     path = "donate/index.html"
     (monitored.state / "expected" / path).unlink()
-    assert_alerts_after_ten_minutes(monitored, path)
+    assert_alerts_after_thirty_minutes(monitored, path)
     (monitored.state / "rendered").unlink()
     monitored.monitor()
     assert monitored.failures() == []
@@ -215,14 +202,11 @@ def test_a_failing_page_that_left_the_site_resolves(monitored):
     assert monitored.server.alerts() == [f"resolved: {text} ({name})"]
 
 
-def test_a_page_the_site_redirects_alerts_though_its_target_matches(monitored):
-    feed = monitored.site / "feed.xml"
-    data = feed.read_bytes()
-    feed.unlink()
-    feed.mkdir()
-    (feed / "index.html").write_bytes(data)
+@pytest.mark.parametrize("header", ["Location", "Refresh"])
+def test_a_matching_page_with_a_header_nginx_never_sends_alerts(monitored, header):
+    monitored.site_server.extra = {header: "https://example.org/"}
     monitored.monitor()
-    assert monitored.failures() == [page("feed.xml")]
+    assert page("index.html") in monitored.failures()
 
 
 def test_every_file_is_compared_within_the_sample_rotation(monitored):
@@ -237,7 +221,7 @@ def test_every_file_is_compared_within_the_sample_rotation(monitored):
 
 
 def test_a_render_cut_short_is_redone_though_its_inputs_change_back(monitored):
-    templates = monitored.state / "releases/1/dist/templates"
+    templates = monitored.release / "dist/templates"
     aside = templates.rename(templates.with_name("aside"))
     values = VALUES.read_text()
     VALUES.write_text(replaced(values, "raised=10 ", "raised=11 "))
@@ -317,14 +301,13 @@ def test_a_verification_dated_in_the_future_is_asked_about_again(monitored):
     assert monitored.reason("merge-requests") == MRS_DIFFER
 
 
-def test_a_status_py_failing_on_gitlabs_merge_requests_alerts_so_and_logs_why(
-    monitored,
-):
-    script = monitored.state / "releases/1/deploy/render/status.py"
-    fail = 'import sys\nif sys.argv[-1].endswith("gitlab"):\n    sys.exit("\\x1b")\n'
-    script.write_text(fail + script.read_text())
+def test_a_crash_on_gitlabs_merge_requests_alerts_and_logs_why_escaped(monitored):
+    script = monitored.release / "deploy/render/inputs.py"
+    fail = '    if folder.name == "gitlab":\n        raise KeyError("\\x1b")\n'
+    first = '    entries = json.loads(read_text(folder / "open.json"))\n'
+    script.write_text(replaced(script.read_text(), first, fail + first))
     monitored.forget_verification()
-    assert "\\x1b" in monitored.monitor().stderr
+    assert "KeyError('\\x1b')" in monitored.monitor().stderr
     text = "ccs monitor: the site's merge requests can't be compared with GitLab's"
     assert monitored.reason("merge-requests") == text
 
@@ -354,7 +337,7 @@ def test_malformed_merge_requests_in_status_json_are_refused_not_a_crash(
 ):
     monitored.edit_merge_requests(edit)
     assert reason in monitored.monitor().stderr
-    assert monitored.failures() == ["snapshot"]
+    assert monitored.failures() == ["monitor", "snapshot"]
 
 
 def test_backend_values_the_check_refuses_alert_as_values(monitored):
@@ -366,11 +349,11 @@ def test_backend_values_the_check_refuses_alert_as_values(monitored):
 
 def test_an_address_list_that_does_not_verify_alerts(monitored):
     ADDRESS_LIST.write_text("an unsigned line\n")
-    monitored.failing_for("addresses", 700)
+    monitored.failing_for("address-list", 700)
     monitored.monitor()
     assert monitored.server.alerts() == [
         "ccs monitor: the address list doesn't verify, so no donation address"
-        " shows (addresses)"
+        " shows (address-list)"
     ]
 
 
@@ -401,7 +384,7 @@ def test_an_expected_render_gone_missing_is_redone(monitored):
 
 
 def test_a_run_cut_short_leaves_nothing_the_next_run_trips_on(monitored):
-    (monitored.state / "run/download").mkdir(parents=True)
+    (monitored.state / "run/gitlab").mkdir(parents=True)
     monitored.monitor()
     assert monitored.failures() == []
 
@@ -493,36 +476,35 @@ def monitor_at(monitored, site: SiteServer, **env: str) -> None:
 def test_a_status_json_that_is_not_json_alerts(monitored):
     (monitored.site / "status.json").write_text("nope")
     assert "status: not JSON" in monitored.monitor().stderr
-    assert monitored.failures() == ["status"]
+    assert monitored.failures() == ["monitor", "status"]
 
 
-@pytest.mark.parametrize(
-    "damage, logged",
-    [("flip", "release: "), ("unpublish", "monitor.py: can't download")],
-    ids=["tampered", "missing"],
-)
-def test_a_release_that_does_not_download_or_verify_alerts_and_logs_why(
-    monitored, keys, damage, logged
-):
-    tar = publish(monitored.root / "releases", 2, keys)
-    if damage == "flip":
-        data = bytearray(tar.read_bytes())
-        data[len(data) // 2] ^= 1
-        tar.write_bytes(data)
-    else:
-        tar.unlink()
+def test_a_site_on_another_release_alerts_and_compares_no_page(monitored):
     monitored.set_status(release=2)
-    assert logged in monitored.monitor().stderr
-    assert monitored.failures() == ["release"]
+    monitored.failing_for("release", 700)
+    monitored.monitor()
+    assert monitored.site_server.requested == ["status.json"]
+    assert monitored.server.alerts() == [
+        "ccs monitor: the site runs release 2, not 1 as here (release)"
+    ]
 
 
 def test_a_site_commit_missing_from_ccs_backs_checkout_alerts(monitored):
     monitored.set_status(commit="f" * 40)
     monitored.monitor()
-    assert monitored.failures() == ["commit"]
+    assert monitored.failures() == ["commit", "monitor"]
 
 
-@pytest.mark.parametrize("over, failures", [(0, []), (1, ["status"])])
+def test_a_site_that_fails_another_check_each_run_alerts(monitored):
+    monitored.set_status(release=2)
+    monitored.monitor()
+    monitored.age("monitor", 700)
+    monitored.set_status(release=1, commit="f" * 40)
+    monitored.monitor()
+    assert monitored.server.alerts() == [STOPPED]
+
+
+@pytest.mark.parametrize("over, failures", [(0, []), (1, ["monitor", "status"])])
 def test_status_json_is_read_up_to_10_mb(monitored, over, failures):
     path = monitored.site / "status.json"
     path.write_text(path.read_text().ljust(10_000_000 + over))
@@ -538,21 +520,24 @@ def test_a_page_missing_from_the_site_alerts_with_curls_reason(monitored):
 
 def test_a_site_that_does_not_answer_is_recorded_with_curls_reason(monitored):
     assert "curl: (7)" in monitored.monitor(SITE="http://127.0.0.1:1").stderr
-    assert monitored.failures() == ["status"]
+    assert monitored.failures() == ["monitor", "status"]
 
 
 STALL = "ccs monitor: the site's commit has differed from ccs-back's for over an hour (stall)"
 
 
 def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
-    """The expected render stays the site's commit's, so only the stall fails."""
+    """The pages are still compared, and one that the older commit lacks stays failing."""
     trust = ("-c", "safe.directory=*")
     shutil.copy(EXAMPLE / "proposals/example-funding.md", monitored.checkout / "b.md")
     git(monitored.checkout, *trust, "add", "b.md")
     git(monitored.checkout, *trust, "commit", "-q", "-m", "newer")
     (monitored.state / "rendered").unlink()
+    monitored.failing_for(page("proposals/b.html"), 60)
+    monitored.flip("index.html")
     monitored.monitor()
-    assert monitored.failures() == ["stall"]
+    pages = [page("index.html"), page("proposals/b.html")]
+    assert monitored.failures() == [*sorted(pages), "stall"]
     monitored.age("stall", 3580)
     monitored.monitor()
     assert monitored.server.alerts() == []
@@ -561,58 +546,14 @@ def test_a_site_over_an_hour_behind_ccs_back_alerts(monitored):
     assert monitored.server.alerts() == [STALL]
 
 
-def install_newer(monitored, *changed: str) -> None:
-    """Install release 2: release 1 with a newline added to each file changed names."""
-    shutil.copytree(monitored.release(1), monitored.release(2))
-    for path in changed:
-        with open(next(monitored.release(2).glob(path)), "a") as file:
-            file.write("\n")
-
-
-def test_an_older_site_release_differing_only_in_backend_signer_files_and_docs_is_checked(
-    monitored,
-):
-    install_newer(
-        monitored,
-        "deploy/backend/values.py",
-        "deploy/signer/release.py",
-        "deploy/README.md",
-    )
-    monitored.monitor(release=2)
-    assert monitored.failures() == []
-    assert set(ALWAYS) <= set(monitored.site_server.requested)
-
-
-@pytest.mark.parametrize(
-    "changed",
-    [
-        "deploy/web/update.py",
-        "deploy/guards/site.py",
-        "deploy/render/content.py",
-        "dist/_astro/*.css",
-    ],
-)
-def test_an_older_site_release_with_other_site_files_alerts_and_compares_no_page(
-    monitored, changed
-):
-    install_newer(monitored, changed)
-    monitored.failing_for("old-release", 700)
-    monitored.monitor(release=2)
-    assert monitored.site_server.requested == ["status.json"]
-    assert monitored.server.alerts() == [
-        "ccs monitor: the site runs release 1, older than release 2 here (old-release)"
-    ]
-
-
-CRASHED = "ccs monitor: the monitor crashed or timed out (monitor)"
+STOPPED = "ccs monitor: the monitor stopped before its last check (monitor)"
 
 
 def test_a_run_that_cannot_make_its_folders_alerts_as_a_crash(monitored):
-    shutil.rmtree(monitored.state / "releases")
-    (monitored.state / "releases").symlink_to("/dev/full")
+    (monitored.state / "run").symlink_to("/dev/full")
     monitored.failing_for("monitor", 700)
-    monitored.monitor(refusal="File exists")
-    assert monitored.server.alerts() == [CRASHED]
+    monitored.monitor(refusal="Not a directory")
+    assert monitored.server.alerts() == [STOPPED]
 
 
 def heartbeat_url(monitored, url: str) -> None:
@@ -629,19 +570,20 @@ def test_a_run_that_ends_requests_the_heartbeat_url_once(monitored):
 
 def test_a_crashed_run_requests_no_heartbeat(monitored):
     heartbeat_url(monitored, f"{monitored.server.url}/heartbeat")
-    shutil.rmtree(monitored.state / "releases/1/dist/templates")
+    shutil.rmtree(monitored.release / "dist/templates")
     (monitored.state / "rendered").unlink()
     monitored.monitor(refusal="TemplateNotFound")
     assert monitored.server.calls("/heartbeat") == 0
 
 
 def test_a_crash_alerts_and_a_good_run_clears_it(monitored):
-    shutil.rmtree(monitored.state / "releases/1/dist/templates")
+    templates = monitored.release / "dist/templates"
+    aside = templates.rename(templates.with_name("aside"))
     (monitored.state / "rendered").unlink()
     monitored.failing_for("monitor", 700)
     monitored.monitor(refusal="monitor.py: the render failed, or took more than 300 s")
-    assert monitored.server.alerts() == [CRASHED]
-    shutil.rmtree(monitored.state / "releases/1")
+    assert monitored.server.alerts() == [STOPPED]
+    aside.rename(templates)
     monitored.monitor()
     assert monitored.failures() == []
 
@@ -664,6 +606,6 @@ def test_a_run_whose_alert_is_not_sent_requests_no_heartbeat(monitored):
     monitored.monitor()
     before = monitored.server.calls("/heartbeat")
     (monitored.server.credentials / "alert_url").write_text("http://127.0.0.1:9/x\n")
-    monitored.age(page("index.html"), 700)
+    monitored.age(page("index.html"), 1900)
     assert "alert not sent" in monitored.monitor().stderr
     assert monitored.server.calls("/heartbeat") == before

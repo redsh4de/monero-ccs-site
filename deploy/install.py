@@ -24,10 +24,10 @@ from typing import NoReturn
 
 MODULES = Path(__file__).resolve().parent / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import lib  # noqa: E402
-from alerts import post_from_root  # noqa: E402
-from guards.release import tag_for, unpack_release, version_of  # noqa: E402
-from guards.values import VALUES_CAP  # noqa: E402
+import lib
+from alerts import post_from_root
+from guards.release import tag_for, unpack_release, version_of
+from guards.values import VALUES_CAP
 
 LIB = Path("/usr/local/lib/ccs")
 UNITS = Path("/etc/systemd/system")
@@ -42,14 +42,14 @@ TMPFILES = "/etc/tmpfiles.d/ccs-web.conf"
 # what an undo puts back as it was
 SAVED = [CONFIG, AUTHORIZED_KEYS, KNOWN_HOSTS]
 ADDRESS_FILES = [lib.ADDRESS_SIGNERS, lib.ADDRESS_LIST, Path(f"{lib.ADDRESS_LIST}.asc")]
-# sh runs it on each push; the \" are quotes inside the command="..." option. Its folder
-# stays tmpfiles.conf's /var/lib/ccs/in, whatever CCS_DIR install.py runs with.
+# sh runs it on each push. Its folder stays tmpfiles.conf's /var/lib/ccs/in, whatever
+# CCS_DIR install.py runs with.
 PUSH_COMMAND = (
-    f"f=$(mktemp /var/lib/ccs/in/{lib.PUSH_TEMPLATE})"
+    # rm, so a push that hung keeps its own file
+    "cd /var/lib/ccs/in && rm -f values.new"
     # one byte past the cap, so guards/values.py refuses a bigger push
-    rf" && head -c {VALUES_CAP + 1} > \"$f\""
-    r" && chmod 644 \"$f\""
-    r" && mv \"$f\" /var/lib/ccs/in/values"
+    f" && head -c {VALUES_CAP + 1} >values.new"
+    " && chmod 644 values.new && mv values.new values"
 )
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGQUIT)
 ARGS = {"backend": 3, "web": 2}
@@ -78,8 +78,7 @@ def read_config() -> dict[str, str]:
 def load_config() -> dict[str, str]:
     """Make the config and alert URL files on the first install; return the config."""
     lib.run("install", "-d", lib.ETC)
-    if not CONFIG.exists():
-        lib.run("install", "-m", "0600", lib.DEPLOY / "config.example", CONFIG)
+    CONFIG.touch()
     ALERT_URL.touch()
     CONFIG.chmod(0o600)
     ALERT_URL.chmod(0o600)
@@ -121,8 +120,10 @@ def check_tls_key() -> None:
 
 
 def unreadable(ccs_back: str) -> list[str]:
-    """Return ccs-back's files and folders that other users cannot read."""
-    found = []
+    """Return ccs-back's files and folders that other users cannot read or enter."""
+    folder = Path(ccs_back).resolve()
+    folders = [folder, *folder.parents]
+    found = [str(path) for path in folders if not path.stat().st_mode & stat.S_IXOTH]
     for name in ["proposals.json", "complete.json", "proposals"]:
         path = f"{ccs_back}/{name}"
         try:
@@ -160,8 +161,13 @@ def check_backend(settings: dict[str, str], args: list[str]) -> None:
         raise lib.Stop(
             "set WEB_HOST to the web server's own address, not the public name"
         )
-    if not os.path.isdir(settings["CCS_BACK"]):
-        raise lib.Stop(f"no folder {settings['CCS_BACK']}: is this the backend?")
+    folder = Path(settings["CCS_BACK"]).resolve()
+    if folder.is_relative_to("/home") or folder.is_relative_to("/root"):
+        raise lib.Stop(
+            "move ccs-back out of /home and /root, which the services cannot see"
+        )
+    if not os.path.isfile(f"{settings['CCS_BACK']}/complete.json"):
+        raise lib.Stop(f"no {settings['CCS_BACK']}/complete.json: is ccs-back here?")
     # values.py and the monitor read these as temporary users
     found = "\n".join(unreadable(settings["CCS_BACK"]))
     if found:
@@ -217,7 +223,7 @@ def download_release(
     # beside releases/, so the move is one rename and leaves no partial release
     download = Path(tempfile.mkdtemp(prefix="tmp.", dir=LIB))
     try:
-        lib.get_release(version, download, host)
+        lib.get_release(version, download, host, env=lib.role_env(role))
         tree = download / "tree"
         if not lib.accepts(
             unpack_release, download, lib.RELEASE_SIGNERS, version, tree
@@ -274,14 +280,14 @@ def write_backend_units(ccs_back: str) -> None:
     # the empty PathChanged= clears the unit's own path
     lib.write(
         UNITS / "ccs-values.path.d/path.conf",
-        f"[Path]\nPathChanged=\nPathChanged={ccs_back}/proposals.json",
+        f"[Path]\nPathChanged=\nPathChanged={ccs_back}/complete.json",
     )
     # the monitor renders what the web server sends: it must not see the wallet's files
     lib.write(
         UNITS / "ccs-monitor.service.d/view.conf",
         "[Service]\n"
-        "TemporaryFileSystem=/var:ro /srv:ro /opt:ro\n"
-        f"BindReadOnlyPaths={ccs_back} /var/lib/ccs-backend",
+        "TemporaryFileSystem=/run:ro /var:ro /srv:ro /opt:ro\n"
+        f"BindReadOnlyPaths=-/run/tor {ccs_back} /var/lib/ccs-backend",
     )
 
 
@@ -313,24 +319,11 @@ def write_push_key(backend_ip: str, push_key: str) -> None:
     lib.write(AUTHORIZED_KEYS, line)
 
 
-def write_backend_config(settings: dict[str, str]) -> None:
-    """Write WEB_HOST and CCS_BACK into the config lines that set them."""
-    text = CONFIG.read_text()
-    for name in ["WEB_HOST", "CCS_BACK"]:
-        line = f"{name}={settings[name]}"
-        text, found = re.subn(f"^{name}=.*", lambda _: line, text, flags=re.M)
-        if not found:
-            text += f"\n{line}\n"
-    CONFIG.write_text(text)
-
-
 def renders() -> bool:
     """Render with the current release; with a certificate, have nginx check it."""
-    # twice, as systemd joins a start to a run already going
-    for _ in range(2):
-        if not lib.succeeds("systemctl", "start", "ccs-update.service"):
-            return False
-    return not CERT.exists() or lib.succeeds("nginx", "-t")
+    # not start, which would join a run of the other release
+    rendered = lib.succeeds("systemctl", "restart", "ccs-update.service")
+    return rendered and (not CERT.exists() or lib.succeeds("nginx", "-t"))
 
 
 def start_web(release: Path) -> None:
@@ -356,6 +349,8 @@ def place(role: str, release: Path, other: Path | None) -> None:
     install_files(release, role, other)
     if role == "web":
         lib.run("systemd-sysusers")
+        # sysusers locks the account, and sshd without PAM then refuses its key
+        lib.run("usermod", "-p", "*", "ccs-fetch")
         lib.run("systemd-tmpfiles", "--create", TMPFILES)
 
 
@@ -389,9 +384,10 @@ def switch(install: Install) -> None:
     place(install.role, install.new, install.old)
     if install.given:
         if install.role == "backend":
-            web_host, _, host_key = install.given
-            write_backend_config(install.settings)
-            lib.write(KNOWN_HOSTS, f"{web_host} {host_key}")
+            *_, host_key = install.given
+            rows = (f"{name}={value}\n" for name, value in install.settings.items())
+            CONFIG.write_text("".join(rows))
+            lib.write(KNOWN_HOSTS, f"web {host_key}")
         else:
             write_push_key(*install.given)
     start_role(install.role, install.new, install.settings)
@@ -414,11 +410,11 @@ def undo(install: Install, old: Path, saved: Path) -> None:
     lib.log(f"Back on release {old.name}, its units, settings and site.")
 
 
-def log_failure(error: BaseException) -> None:
-    """Log why a step failed, as lib.main does; a stop signal's exit says nothing."""
+def log_failure(error: Exception) -> None:
+    """Log why a step failed, as lib.main does."""
     if isinstance(error, lib.FAILED):
         lib.log_failed(error)
-    elif not isinstance(error, SystemExit):
+    else:
         traceback.print_exception(error)
 
 
@@ -506,20 +502,8 @@ def show_log(stream: int) -> None:
         out.write(INSTALL_LOG.read_bytes())
 
 
-def ignore_stops() -> None:
-    """Ignore INT, TERM and QUIT, here and in each command run from now on."""
-    for number in STOPS:
-        signal.signal(number, signal.SIG_IGN)
-
-
-def on_stop(number: int, frame: object) -> None:
-    """End the install as a failed step does, and ignore any later stop."""
-    ignore_stops()
-    sys.exit(1)
-
-
 def switch_over(install: Install) -> None:
-    """Switch to the new release, and go back to the old one when anything stops it.
+    """Switch to the new release, and go back to the old one when a step fails.
 
     The output goes to the log, which the operator sees once it ends.
     """
@@ -527,14 +511,12 @@ def switch_over(install: Install) -> None:
     writes = f"the rest of the install writes to {INSTALL_LOG}"
     print(f"Switching to {folder_tag(install.new)}; {writes}.", flush=True)
     stdout, stderr = write_to_log()
+    # half a switch is worse than a finished one, so no signal stops it or the undo
+    for number in (signal.SIGHUP, *STOPS):
+        signal.signal(number, signal.SIG_IGN)
     try:
-        # a hangup stops neither the switch nor the undo
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
-        for number in STOPS:
-            signal.signal(number, on_stop)
         switch(install)
-    except BaseException as error:
-        ignore_stops()
+    except Exception as error:
         try:
             log_failure(error)
             go_back(install, saved)
@@ -544,7 +526,7 @@ def switch_over(install: Install) -> None:
     try:
         lib.remove(saved)
         finish(install)
-    except BaseException as error:
+    except Exception as error:
         log_failure(error)
         sys.exit(1)
     finally:

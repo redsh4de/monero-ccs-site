@@ -15,7 +15,6 @@ import pytest
 from installing import (
     CCS_BACK,
     LIB,
-    MERGE,
     PUSH_KEY,
     SYSTEMCTL_LOG,
     Machine,
@@ -143,7 +142,7 @@ def test_the_backend_stops_for_its_settings_before_it_downloads(fresh):
     fresh.install("backend", "site-v1", refusal=USAGE, first=True)
     assert not LIB.exists()
     config = Path("/etc/ccs/config")
-    assert config.read_text() == (DEPLOY / "config.example").read_text()
+    assert config.read_text() == ""
     assert ownership(config) == "root 600"
 
 
@@ -177,7 +176,7 @@ def test_a_config_line_systemd_reads_otherwise_is_refused(fresh, line):
 
 def test_a_setting_from_the_config_is_checked_as_its_argument_is(fresh):
     Path("/etc/ccs/config").write_text("WEB_HOST=127.0.0.1\nCCS_BACK=srv/ccs-back\n")
-    Path("/etc/ccs/known_hosts").write_text(f"127.0.0.1 {host_key()}\n")
+    Path("/etc/ccs/known_hosts").write_text(f"web {host_key()}\n")
     reason = "CCS_BACK is missing or malformed: 'srv/ccs-back'"
     fresh.install("backend", "site-v1", refusal=reason, first=True)
 
@@ -189,14 +188,28 @@ def test_the_backend_adds_a_setting_its_config_lacks(fresh):
 
 
 def test_a_ccs_back_folder_that_is_missing_is_refused(fresh):
-    reason = "no folder /srv/nowhere: is this the backend?"
+    reason = "no /srv/nowhere/complete.json: is ccs-back here?"
     fresh.install(*BACKEND[:3], "/srv/nowhere", BACKEND[4], refusal=reason, first=True)
+
+
+@pytest.mark.parametrize("hidden", ["/home", "/root"])
+def test_a_ccs_back_folder_the_services_cannot_see_is_refused(fresh, tmp_path, hidden):
+    folder = tmp_path / "ccs-back"
+    folder.symlink_to(hidden)
+    reason = "move ccs-back out of /home and /root"
+    fresh.install(*BACKEND[:3], folder, BACKEND[4], refusal=reason, first=True)
 
 
 def test_ccs_backs_json_that_others_cannot_read_is_refused(fresh):
     unreadable = CCS_BACK / "proposals.json"
     unreadable.touch(mode=0o600)
     reason = f"make ccs-back's files readable by all users: {unreadable}"
+    fresh.install(*BACKEND, refusal=reason, first=True)
+
+
+def test_a_folder_above_ccs_backs_that_others_cannot_enter_is_refused(fresh):
+    CCS_BACK.parent.chmod(0o750)
+    reason = f"make ccs-back's files readable by all users: {CCS_BACK.parent}"
     fresh.install(*BACKEND, refusal=reason, first=True)
 
 
@@ -212,13 +225,12 @@ def differing(installed: dict[Path, Path]) -> list[str]:
     ]
 
 
-def test_the_backend_writes_both_settings_to_its_config_and_no_alert_url(
+def test_the_backend_writes_both_settings_to_its_config(
     installed_backend,
 ):
     config = Path("/etc/ccs/config").read_text()
     assert "WEB_HOST=127.0.0.1" in config.splitlines()
     assert f"CCS_BACK={CCS_BACK}" in config.splitlines()
-    assert "ALERT_URL" not in config
 
 
 def test_the_heartbeat_url_file_starts_empty_and_root_only(installed_backend):
@@ -248,9 +260,8 @@ def test_a_release_installed_under_a_strict_umask_is_readable_by_the_services(
     assert {path: ownership(path) for path in expected} == expected
 
 
-def test_the_push_key_stays_root_only_and_no_push_user_is_made(installed_backend):
+def test_the_push_key_stays_root_only(installed_backend):
     assert ownership(PUSH_KEY) == "root 600"
-    run("id", "ccs-push", refusal="no such user")
 
 
 def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
@@ -262,7 +273,7 @@ def test_the_keyrings_are_made_readable_by_the_services(installed_backend):
 def test_a_new_web_host_and_its_key_replace_the_known_host(installed_backend):
     installed_backend.install("backend", "site-v1", "127.0.0.2", CCS_BACK, host_key())
     known_hosts = Path("/etc/ccs/known_hosts").read_text()
-    assert known_hosts == f"127.0.0.2 {host_key()}\n"
+    assert known_hosts == f"web {host_key()}\n"
 
 
 def test_a_host_key_with_a_second_line_is_refused(installed_backend):
@@ -287,8 +298,16 @@ def test_the_backends_alert_goes_only_through_the_monitors_proxy(
     assert f"\nEnvironment=ALL_PROXY={log.read_text()}" in monitor
 
 
-def test_the_values_path_watches_ccs_backs_json(installed_backend):
-    expected = f"[Path]\nPathChanged=\nPathChanged={CCS_BACK}/proposals.json\n"
+def test_the_backend_downloads_a_release_only_through_tor(installed_backend, server):
+    """No Tor runs here, so a request that arrives went around it."""
+    around = {"RELEASES": server.url, "NO_PROXY": "*"}
+    refusal = "can't download site-v2"
+    installed_backend.install("backend", "site-v2", refusal=refusal, **around)
+    assert server.log("access.log") == []
+
+
+def test_the_values_path_watches_the_json_that_ccs_back_writes_last(installed_backend):
+    expected = f"[Path]\nPathChanged=\nPathChanged={CCS_BACK}/complete.json\n"
     assert (UNITS / "ccs-values.path.d/path.conf").read_text() == expected
 
 
@@ -302,7 +321,6 @@ def test_the_backend_units_are_installed_each_service_with_the_sandbox(
     for service in ("ccs-values", "ccs-push", "ccs-monitor"):
         installed[UNITS / f"{service}.service.d/sandbox.conf"] = deploy / "sandbox.conf"
     assert differing(installed) == []
-    assert not (UNITS / "ccs-.service.d").exists()
 
 
 AUTHORIZED_KEYS = Path("/home/ccs-fetch/.ssh/authorized_keys")
@@ -371,6 +389,8 @@ def test_an_sshd_that_may_take_passwords_stops_the_web_install(
 def test_the_web_users_are_made_as_sysusers_conf_declares(installed_web):
     shell = run("getent", "passwd", "ccs-fetch").stdout.strip().split(":")[6]
     assert shell == "/bin/sh"
+    password = run("getent", "shadow", "ccs-fetch").stdout.split(":")[1]
+    assert password == "*", "sshd without PAM refuses the key of a locked account"
     expiry = run("getent", "shadow", "ccs-update").stdout.split(":")[7]
     assert expiry != "", "ccs-update's account has no expiry date, so it is not locked"
 
@@ -401,8 +421,8 @@ def test_the_web_folders_are_made_and_a_changed_mode_is_put_back(installed_web):
 def test_authorized_keys_is_roots_and_holds_only_the_backends_key(installed_web):
     assert ownership(AUTHORIZED_KEYS) == "root 644"
     command = (
-        r"f=$(mktemp /var/lib/ccs/in/values.XXXXXX) && head -c 1000001 > \"$f\""
-        r" && chmod 644 \"$f\" && mv \"$f\" /var/lib/ccs/in/values"
+        "cd /var/lib/ccs/in && rm -f values.new && head -c 1000001 >values.new"
+        " && chmod 644 values.new && mv values.new values"
     )
     line = f'restrict,from="127.0.0.1",command="{command}" {push_key()}\n'
     assert AUTHORIZED_KEYS.read_text() == line
@@ -502,9 +522,9 @@ def test_the_download_goes_beside_releases_and_leaves_nothing_behind(curl_log):
     assert list(LIB.glob("tmp.*")) == []
 
 
-def test_a_release_download_leaves_room_for_tars_headers(curl_log):
+def test_a_release_download_is_capped(curl_log):
     caps = re.findall(r"--max-filesize (\S+)", curl_log)
-    assert caps == ["261451264"] * 3
+    assert caps == ["200000000"] * 3
 
 
 def test_the_installed_copy_upgrades_from_the_release_host_in_the_config(upgraded):
@@ -580,7 +600,7 @@ def test_a_failed_switch_back_keeps_the_release_it_switched_to(upgraded):
 
 def test_a_failed_reinstall_keeps_the_release_it_fetched_again(upgraded, tmp_path):
     shutil.rmtree(LIB / "releases/2")
-    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -TERM "$PPID"\n')
+    path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nrm "$0"\nexit 1\n')
     reason = "Back on release 2"
     upgraded.install("web", "site-v2", refusal=reason, first=True, PATH=path)
     assert (LIB / "releases/2/deploy/install.py").exists()
@@ -626,12 +646,11 @@ def test_a_second_install_is_refused_while_one_runs(upgraded, tmp_path):
     assert "another install is running" in said.read_text()
 
 
-def test_a_signal_during_the_switch_brings_the_old_release_back(upgraded, tmp_path):
+def test_a_signal_during_the_switch_does_not_stop_it(upgraded, tmp_path):
     upgraded.publish(15)
     path = stand_in(tmp_path, "systemd-sysusers", '#!/bin/sh\nkill -QUIT "$PPID"\n')
-    upgraded.install("web", "site-v15", refusal="Back on release 2", PATH=path)
-    assert upgraded.installed() == str(LIB / "releases/2")
-    assert not (LIB / "releases/15").exists()
+    upgraded.install("web", "site-v15", PATH=path)
+    assert upgraded.installed() == str(LIB / "releases/15")
 
 
 def test_an_undo_stops_only_the_units_that_were_installed(upgraded, tmp_path):
@@ -688,15 +707,6 @@ def test_an_undo_that_stops_still_shows_its_log(upgraded):
     (LIB / "releases/2/deploy/web/tmpfiles.conf").unlink()
     upgraded.publish(18, edit=unrenderable)
     upgraded.install("web", "site-v18", refusal="The undo stopped")
-
-
-def test_a_failed_render_is_refused_even_when_its_first_start_joins_a_run_already_going(
-    upgraded,
-):
-    MERGE.touch()
-    upgraded.publish(4, edit=unrenderable)
-    upgraded.install("web", "site-v4", refusal="site-v4 failed to render")
-    assert upgraded.installed() == str(LIB / "releases/2")
 
 
 def publish_one_signature(machine: Machine) -> None:

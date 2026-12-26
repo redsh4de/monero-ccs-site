@@ -9,7 +9,6 @@ import contextlib
 import glob
 import os
 import subprocess
-import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -65,7 +64,7 @@ class Alerts:
         messages = [message for message, _, _ in posting]
         if rest:
             messages.append(f"and {rest} more next run")
-        posted = post_alert("\n".join(messages), self.folder / ".outbox")
+        posted = post_alert("\n".join(messages))
         if posted:
             for _, action, name in posting:
                 self.mark_posted(action, name)
@@ -77,8 +76,6 @@ class Alerts:
     def mark_posted(self, action: str, name: str) -> None:
         """Record when a check alerted, or forget a check that resolved."""
         state = self.folder / name
-        if not state.exists():
-            return
         if action == "resolved":
             state.unlink()
             return
@@ -105,25 +102,13 @@ def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> b
     return lib.succeeds(*command, input=f"url = {url}\n", **quiet)
 
 
-def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
-    """Post the message to the alert URL through the file outbox; False when it fails.
-
-    curl reads a message that starts with @ as a file name, so it goes in a file.
-    """
-    lib.write(outbox, message)
-    try:
-        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
-    finally:
-        outbox.unlink()
+def post_alert(message: str, env: Mapping[str, str] = os.environ) -> bool:
+    """Post the message to the alert URL; False when it fails."""
+    # --data would read a message that starts with @ as a file name
+    return request_url("alert_url", "--data-raw", message, env=env)
 
 
 def post_from_root(role: str, message: str) -> bool:
     """Post the message to the alert URL in /etc/ccs; False when it fails."""
-    env = dict(os.environ)
-    if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend reaches out through Tor, so no service learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    env["CREDENTIALS_DIRECTORY"] = str(lib.ETC)
-    with tempfile.TemporaryDirectory() as folder:
-        return post_alert(message, Path(folder, "outbox"), env)
+    env = {**lib.role_env(role), "CREDENTIALS_DIRECTORY": str(lib.ETC)}
+    return post_alert(message, env)

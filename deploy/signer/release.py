@@ -20,17 +20,12 @@ from pathlib import Path
 
 MODULES = Path(__file__).resolve().parents[1] / "modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from guards import build as built, lockfile  # noqa: E402
-from guards.common import JSON_ERRORS  # noqa: E402
-from guards.keys import signers  # noqa: E402
-from guards.release import (
-    release_name,
-    tag_for,
-    unpack_release,
-    version_of,
-)  # noqa: E402
+import gittree
+import lib
+from guards import build as built, lockfile
+from guards.common import JSON_ERRORS
+from guards.keys import signers
+from guards.release import release_name, tag_for, unpack_release, version_of
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
@@ -46,7 +41,7 @@ GIT_SETTINGS = {
     "GIT_CONFIG_VALUE_0": "/dev/null",
 }
 
-# pnpm as packageManager names it; Node and GCC from one StageX release
+# pnpm as packageManager names it
 PNPM_VERSION = "11.4.0"
 PNPM_URL = f"https://registry.npmjs.org/pnpm/-/pnpm-{PNPM_VERSION}.tgz"
 PNPM_SHA512 = (
@@ -57,16 +52,6 @@ NODE = (
     "docker.io/stagex/pallet-nodejs"
     "@sha256:2a555068fb2e4c9a6fc3bec8fdce265a1ea1206a67ad3dc71083ef7b6f091501"
 )
-GCC = (
-    "docker.io/stagex/core-gcc"
-    "@sha256:396679821776a7da0e5806e9ce78fd92113452a0977d90956f62a7caa32520db"
-)
-# lightningcss loads libgcc_s, which StageX's Node lacks
-CONTAINERFILE = f"""\
-FROM {GCC} AS gcc
-FROM {NODE}
-COPY --from=gcc /usr/lib/libgcc_s.so.1 /usr/lib/
-"""
 PNPM = "/pnpm/package/bin/pnpm.cjs"
 
 # made absolute in main, since gpgv looks a bare name up in ~/.gnupg
@@ -143,6 +128,8 @@ def fetch_pnpm(work: Path) -> None:
     if hashlib.sha512(tgz.read_bytes()).hexdigest() != PNPM_SHA512:
         raise lib.Stop("pnpm doesn't match its hash")
     lib.run("tar", "-xzf", tgz, "-C", work / "pnpm")
+    # lightningcss loads libgcc_s, for which the image's libunwind stands in
+    (work / "pnpm/libgcc_s.so.1").symlink_to("/usr/lib/libunwind.so.1")
 
 
 def get_previous_release(build: Build) -> Path:
@@ -166,37 +153,23 @@ def get_previous_release(build: Build) -> Path:
     return files / "deploy"
 
 
-def build_image(work: Path) -> str:
-    """Build the image to build the site in, and return its ID.
-
-    By its ID, no one can swap the image under a name meanwhile.
-    """
-    podman = ["podman", "build", "-q", "-f", "-", work / "image"]
-    try:
-        return lib.output(*podman, input=CONTAINERFILE).strip()
-    except lib.FAILED as error:
-        raise lib.Stop("can't build the image to build in") from error
-
-
-def run_node(
-    build: Build, image: str, folder: str, *arguments: str, online: bool = False
-) -> None:
-    """Run Node in the image on work/<folder>, with no network unless online."""
+def run_node(build: Build, folder: str, *arguments: str, online: bool = False) -> None:
+    """Run Node on work/<folder>, with no network unless online."""
     network = [] if online else ["--network=none"]
     # --timeout, as Node, the container's first process, ignores a plain stop;
     # cat -v, as any byte from the tag could be a terminal escape
     work = build.work
     podman = ["podman", "run", "--rm", "--timeout=1800", *network]
     podman += ["-e", "HOME=/tmp", "-e", f"SOURCE_DATE_EPOCH={build.epoch}"]
-    podman += ["-e", "ASTRO_TELEMETRY_DISABLED=1"]
+    podman += ["-e", "ASTRO_TELEMETRY_DISABLED=1", "-e", "LD_LIBRARY_PATH=/pnpm"]
     podman += ["-v", f"{work}/{folder}:/src:Z", "-v", f"{work}/store:/store:Z"]
     podman += ["-v", f"{work}/pnpm:/pnpm:ro,Z", "-w", "/src"]
-    podman += ["--entrypoint", "node", image, *arguments]
+    podman += ["--entrypoint", "node", NODE, *arguments]
     node = subprocess.Popen(podman, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     lib.piped(node, "cat", "-v")
 
 
-def install_packages(build: Build, image: str) -> None:
+def install_packages(build: Build) -> None:
     """Fetch the packages the tag's lockfile names, then install them offline."""
     lock = build.work / "lock/pnpm-lock.yaml"
     # online, pnpm sees only the lockfile, so no code of the tag has the network
@@ -208,12 +181,12 @@ def install_packages(build: Build, image: str) -> None:
     # the policies are set here, so no tag can loosen them
     fetch = """fetch --prod --store-dir=/store --config.minimumReleaseAge=20160
         --config.trustPolicy=no-downgrade --config.blockExoticSubdeps=true""".split()
-    run_node(build, image, "lock", PNPM, *fetch, online=True)
+    run_node(build, "lock", PNPM, *fetch, online=True)
     # the offline install trusts the fetch's policy check
     install = """install --offline --frozen-lockfile --trust-lockfile --prod
         --ignore-scripts --ignore-pnpmfile --config.strictStorePkgContentCheck=true
         --store-dir=/store""".split()
-    run_node(build, image, "src", PNPM, *install)
+    run_node(build, "src", PNPM, *install)
 
 
 def check_control_bytes(deploy: Path) -> None:
@@ -226,35 +199,25 @@ def check_control_bytes(deploy: Path) -> None:
         )
 
 
-def build_site(build: Build, image: str) -> None:
+def build_site(build: Build) -> None:
     """Build the site from the tag's source into work/src, and check the build."""
-    src = build.work / "src"
-    gittree.untar(gittree.git_archive(build.git, build.tag), src)
-    install_packages(build, image)
-    run_node(build, image, "src", "node_modules/astro/bin/astro.mjs", "build")
-    # deploy/ runs as root, so it comes from the tag, out of the build's reach
-    shutil.rmtree(src / "deploy")
-    gittree.untar(gittree.git_archive(build.git, build.tag, "deploy"), src)
-    check_control_bytes(src / "deploy")
-    hosts = src / "deploy/site-hosts"
-    if not lib.accepts(built.check_build, src / "dist", hosts, build.work / "tag"):
+    gittree.untar(gittree.git_archive(build.git, build.tag), build.work / "src")
+    install_packages(build)
+    run_node(build, "src", "node_modules/astro/bin/astro.mjs", "build")
+    dist, tag = build.work / "src/dist", build.work / "tag"
+    if not lib.accepts(built.check_build, dist, tag / "deploy", tag):
         raise lib.Stop("the build holds what a release may not, so it isn't signed")
 
 
 def pack_release(build: Build) -> None:
-    """Write the archive and SHA256SUMS into a new folder, release-<tag>.
-
-    One already there, even from the tag, stops the run.
-    """
-    try:
-        build.out.mkdir()
-    except FileExistsError as error:
-        raise lib.Stop(f"{build.out} already exists; move it away first") from error
+    """Write the archive and SHA256SUMS into a new folder, release-<tag>."""
+    build.out.mkdir()
     archive = release_name(build.version)
     tar = ["tar", "--sort=name", f"--mtime=@{build.epoch}", "--owner=0", "--group=0"]
     tar += ["--numeric-owner", "--mode=u=rwX,go=rX", "--format=gnu"]
-    src = build.work / "src"
-    lib.run(*tar, "-cf", build.out / archive, "-C", src, "dist", "deploy")
+    # deploy/ runs as root, so it comes from the tag, out of the build's reach
+    tar += ["-C", f"{build.work}/src", "dist", "-C", f"{build.work}/tag", "deploy"]
+    lib.run(*tar, "-cf", build.out / archive)
     sums = f"{lib.sha256((build.out / archive).read_bytes())}  {archive}\n"
     (build.out / "SHA256SUMS").write_text(sums)
     print(sums, end="")
@@ -336,7 +299,7 @@ def show_diff(work: Path, *options: str) -> bytes:
     git += ["--no-color", "--no-ext-diff", "--no-textconv"]
     # git diff exits 1 when the paths differ
     diff = subprocess.run([*git, *options], stdout=subprocess.PIPE)
-    if diff.returncode > 1:
+    if diff.returncode not in (0, 1):
         raise lib.Stop("git diff failed, so the changes can't be shown")
     shown, hunk = [], False
     # split at \n only: splitlines also splits at \r, which would let a line of a
@@ -452,7 +415,7 @@ def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
     lib.run("git", f"--git-dir={git}", "update-ref", "--stdin", input=refs.stdout)
     log = ["git", "-C", git, "log", "-1", "--format=%ct", tag_for(version)]
     epoch = lib.output(*log).strip()
-    for name in ["src", "lock", "store", "tag", "pnpm", "image", "new", "old"]:
+    for name in ["src", "lock", "store", "tag", "pnpm", "new", "old"]:
         (work / name).mkdir()
     return Build(version, builder, keyring, work, epoch)
 
@@ -472,6 +435,7 @@ def take_tag(build: Build) -> None:
         files = cat_v(odd).decode()
         raise lib.Stop(f"more than plain files, so {build.tag} isn't built: {files}")
     gittree.untar(gittree.git_archive(build.git, build.tag), build.work / "tag")
+    check_control_bytes(build.work / "tag/deploy")
 
 
 def hand_over(build: Build, scripts: Path) -> int:
@@ -497,6 +461,8 @@ def main() -> int:
         raise lib.Stop("set KEYRING to the release signers' keyring")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
         build = open_work(version, builder, KEYRING.resolve(), Path(work))
+        if build.out.exists():
+            raise lib.Stop(f"{build.out} already exists; move it away first")
         take_tag(build)
         scripts = get_previous_release(build)
         # only release N-1's scripts, which two signers read, build release N
@@ -506,8 +472,7 @@ def main() -> int:
 
         check_pnpm_pin(build)
         fetch_pnpm(build.work)
-        image = build_image(build.work)
-        build_site(build, image)
+        build_site(build)
         pack_release(build)
 
         trusted = compare_attestations(build, get_attestations(build))

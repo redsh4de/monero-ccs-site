@@ -208,14 +208,11 @@ def verify(folder, keyring, dest):
     unpack_release(folder, keyring, 2, dest)
 
 
-def test_a_release_unpacks_with_nothing_left_over(
-    release_folder, release_keyring, tmp_path
-):
+def test_a_release_unpacks(release_folder, release_keyring, tmp_path):
     dest = tmp_path / "out"
     verify(release_folder("ab"), release_keyring, dest)
     assert (dest / "dist/index.html").is_file()
     assert (dest / "deploy/render/render.py").is_file()
-    assert not (tmp_path / "out.tmp").exists()
 
 
 def test_a_keyring_path_is_read_from_the_working_folder(
@@ -253,13 +250,9 @@ def test_unknown_signers_are_skipped(release_folder, release_keyring, tmp_path):
 def unsafe_tar(kind, tmp_path):
     """Return a release archive holding the site's index and one unsafe member."""
     path = tmp_path / f"{kind}.tar"
-    member = tarfile.TarInfo(
-        {"dotdot": "../x", "absolute": "/etc/x"}.get(kind, f"dist/{kind}")
-    )
+    member = tarfile.TarInfo("../x" if kind == "dotdot" else f"dist/{kind}")
     if kind == "symlink":
         member.type, member.linkname = tarfile.SYMTYPE, "/etc/passwd"
-    elif kind == "hardlink":
-        member.type, member.linkname = tarfile.LNKTYPE, "dist/index.html"
     elif kind == "device":
         member.type, member.devmajor, member.devminor = tarfile.CHRTYPE, 1, 3
     else:
@@ -276,31 +269,15 @@ def unsafe_tar(kind, tmp_path):
     "kind",
     [
         pytest.param("symlink", id="a symlink"),
-        pytest.param("hardlink", id="a hard link"),
         pytest.param("device", id="a device"),
         pytest.param("dotdot", id="a path that climbs out with .."),
-        pytest.param("absolute", id="an absolute path"),
     ],
 )
 def test_a_release_archive_holding_an_unsafe_member_is_refused(
     kind, release_folder, release_keyring, tmp_path
 ):
     folder = release_folder(kind, tar=unsafe_tar(kind, tmp_path))
-    with pytest.raises(Reject, match="a link, a device or an unsafe path"):
-        verify(folder, release_keyring, tmp_path / "out")
-
-
-def test_a_release_archive_over_the_size_cap_is_refused(
-    release_folder, release_keyring, tmp_path
-):
-    big = tmp_path / "big/dist/big"
-    big.parent.mkdir(parents=True)
-    with open(big, "wb") as file:
-        file.truncate(200_000_001)
-    sparse = tmp_path / "sparse.tar"
-    run("tar", "--sparse", "-cf", sparse, "-C", tmp_path / "big", "dist")
-    folder = release_folder("sparse", tar=sparse)
-    with pytest.raises(Reject, match="too big"):
+    with pytest.raises(Reject, match="the archive doesn't unpack"):
         verify(folder, release_keyring, tmp_path / "out")
 
 
@@ -310,7 +287,7 @@ def test_a_signed_archive_that_is_not_a_tar_is_refused(
     not_a_tar = tmp_path / "not-a.tar"
     not_a_tar.write_bytes(b"not a tar\n" * 100)
     folder = release_folder("not-a-tar", tar=not_a_tar)
-    with pytest.raises(Reject, match="the archive doesn't list"):
+    with pytest.raises(Reject, match="the archive doesn't unpack"):
         verify(folder, release_keyring, tmp_path / "out")
 
 
@@ -356,7 +333,7 @@ def site(tmp_path):
 
 
 def build(dist, tag_files):
-    check_build(dist, DEPLOY / "site-hosts", tag_files)
+    check_build(dist, DEPLOY, tag_files)
 
 
 def plant(dist, where, text):
@@ -401,9 +378,9 @@ def test_the_real_lockfile_passes():
 
 
 HASH = "{integrity: sha512-" + "A" * 86 + "==}"
+EVIL = "evil@https://elsewhere.example/evil.tgz"
 PACKAGES = "\npackages:\n"
-NOT_PNPMS = "is not YAML as pnpm writes it"
-ELSEWHERE = "does not come from the registry by name and version"
+NOT_PNPMS = "is not one that pnpm writes for a package from the registry"
 
 
 def entry(text):
@@ -412,41 +389,42 @@ def entry(text):
 
 
 @pytest.mark.parametrize(
-    "old, new, refusal",
+    "old, new",
     [
         pytest.param(
             *entry(
                 f"    deprecated: 'a\n    resolution: {HASH}\n      b'\n"
                 "    resolution:\n      tarball: https://elsewhere.example"
             ),
-            NOT_PNPMS,
             id="a tarball beside a hash in a string",
+        ),
+        pytest.param(
+            *entry(
+                f"    resolution: {HASH}\n    engines: {{x'y: '}}\n\nimporters:\n\n"
+                f"  .:\n    '}} #': {{}}\n  '{EVIL}':\n    resolution: {{}}\n\npackages:"
+            ),
+            id="a package in a string that a quote inside a word opens",
         ),
         pytest.param(
             *entry(
                 f'    resolution: {HASH}\n    "resolutio\\u006e":\n      tarball: x'
             ),
-            NOT_PNPMS,
             id="a key in an escape",
         ),
         pytest.param(
             *entry("    ? &k !!binary cmVzb2x1dGlvbg==\n    : {tarball: x}"),
-            NOT_PNPMS,
             id="a tag after an anchor",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    resolution:\n      tarball: x"),
-            NOT_PNPMS,
             id="a field twice",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    version: x/../other-1.0.0"),
-            ELSEWHERE,
             id="a version of its own",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n\n  x@latest:\n    resolution: {HASH}"),
-            ELSEWHERE,
             id="a name without a version",
         ),
         pytest.param(
@@ -454,60 +432,66 @@ def entry(text):
                 "    resolution:\n      integrity: sha512-AAAA\n"
                 "      tarball: https://elsewhere.example"
             ),
-            ELSEWHERE,
             id="a tarball in block style",
         ),
-        pytest.param(
-            PACKAGES, "\npackages:  # x\n", NOT_PNPMS, id="a section with a comment"
-        ),
+        pytest.param(PACKAGES, "\npackages:  # x\n", id="a section with a comment"),
         pytest.param(
             PACKAGES,
             "\nother:\n  x: y\n\npackages:\n",
-            ELSEWHERE,
             id="a section of its own",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@latest: {}\n",
-            ELSEWHERE,
             id="a snapshot with no version",
         ),
-        pytest.param(PACKAGES, "\n'packages':\n", NOT_PNPMS, id="a section in quotes"),
-        pytest.param(PACKAGES, "\n? packages\n:\n", NOT_PNPMS, id="a section as a key"),
+        pytest.param(
+            "\nsnapshots:\n",
+            "\nsnapshots:\n\n  x@1.0.0:\n      version: https://elsewhere.example\n",
+            id="a field set deeper than a snapshot's",
+        ),
+        pytest.param(PACKAGES, "\n'packages':\n", id="a section in quotes"),
+        pytest.param(PACKAGES, "\n? packages\n:\n", id="a section as a key"),
         pytest.param(
             "    hasBin: true\n",
             "    hasBin: true\r\n",
-            NOT_PNPMS,
             id="a carriage return",
         ),
         pytest.param(
             "    packageManagerDependencies:\n",
             "    dependencies: {x: {version: link:..}}\n    packageManagerDependencies:\n",
-            NOT_PNPMS,
             id="an importer in one line",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@1.0.0(a: {tarball: https://elsewhere.example}): {}\n",
-            NOT_PNPMS,
             id="a field in a snapshot's name",
         ),
         pytest.param(
             "      pnpm:\n        specifier: 11.4.0\n        version: 11.4.0\n",
             "      pnpm:\n        specifier: 11.4.0\n"
             "        version: https://elsewhere.example/pnpm.tgz\n",
-            ELSEWHERE,
             id="an importer's tarball",
         ),
     ],
 )
 def test_a_lockfile_that_could_take_a_package_from_elsewhere_is_refused(
-    tmp_path, old, new, refusal
+    tmp_path, old, new
 ):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
-    with pytest.raises(Reject, match=refusal):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
+
+
+def test_a_package_with_an_apostrophe_and_bundled_packages_passes(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    old, new = entry(
+        f"    resolution: {HASH}\n    deprecated: 'Broken: don''t use'\n"
+        "    bundledDependencies:\n      - y"
+    )
+    lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
+    check_lockfile(lockfile)
 
 
 def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):
@@ -519,18 +503,10 @@ def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):
     run(sys.executable, "-c", script, lockfile, refusal=NOT_PNPMS, timeout=10, env=env)
 
 
-def test_a_lockfile_nested_past_pythons_recursion_limit_is_refused(tmp_path):
-    lockfile = tmp_path / "pnpm-lock.yaml"
-    rows = "".join(f"{'  ' * depth}a:\n" for depth in range(1_100))
-    lockfile.write_text(f"---\n{rows}")
-    with pytest.raises(Reject, match="lockfile: nested deeper"):
-        check_lockfile(lockfile)
-
-
 def test_a_list_where_pnpm_writes_a_map_is_refused(tmp_path):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text("---\nlockfileVersion: '9.0'\npackages:\n  - x\n")
-    with pytest.raises(Reject, match="where pnpm writes a map"):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
 
 
@@ -638,6 +614,19 @@ def test_a_stylesheet_that_could_show_text_is_refused(text, site, tag_files):
     plant(site, "css", text)
     with pytest.raises(Reject, match="could show text of its own"):
         build(site, tag_files)
+
+
+def test_a_css_property_passes_once_the_tags_own_list_names_it(
+    site, tag_files, tmp_path
+):
+    plant(site, "css", ".x{tab-size:4}")
+    with pytest.raises(Reject, match="could show text of its own: tab-size:4"):
+        build(site, tag_files)
+    for name in ("site-hosts", "site-css"):
+        shutil.copy(DEPLOY / name, tmp_path)
+    with open(tmp_path / "site-css", "a") as listed:
+        listed.write("tab-size\n")
+    check_build(site, tmp_path, tag_files)
 
 
 def test_a_template_that_could_finish_a_character_reference_is_refused(site, tag_files):

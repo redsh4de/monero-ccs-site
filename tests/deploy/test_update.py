@@ -9,7 +9,8 @@ import xml.etree.ElementTree as ET
 
 import pytest
 
-from harness import replaced
+from harness import replaced, run
+from signing import ADDRESS_LIST, CODE, GENERAL_FUND
 from web import A, B, C, COMMIT, DIST
 
 UNLISTED = "4" + "U" * 94
@@ -37,17 +38,51 @@ def broken_release(tmp_path, template, old, new):
     return dist
 
 
-def test_without_a_list_every_donation_box_is_closed(web):
+def test_without_a_signed_list_every_donation_box_is_closed(web):
+    ADDRESS_LIST.write_text(f"{A} {CODE}\ngeneral-fund {GENERAL_FUND} {CODE}\n")
     web.install(1)
     web.push()
     web.update()
     assert web.open_boxes() == 0
+    assert "Nothing needs funding" not in web.page("index.html")
     assert "/qr/" not in web.page("donate/index.html")
 
 
 def test_a_signed_list_opens_the_listed_boxes_and_the_general_fund_qr(rendered):
     assert rendered.open_boxes() >= 1
     assert "/qr/" in rendered.page("donate/index.html")
+
+
+def test_no_site_shows_before_the_first_push(web):
+    web.install(1)
+    web.update()
+    assert not web.current.exists()
+
+
+def test_a_longer_list_opens_no_box_for_an_address_the_pins_refuse(web, sign_list):
+    sign_list(A)
+    web.install(1)
+    web.push()
+    web.update()
+    funding = set_address("example-funding", B)
+    second = set_address("example-no-address", B)
+    web.push(edit=lambda text: second(funding(text)))
+    web.update()
+    assert web.applied() == web.pushed
+    sign_list(A, B)
+    web.update()
+    assert web.open_boxes() == 0
+
+
+def test_a_proposal_that_needs_no_funding_shows_no_donation_box(web, sign_list):
+    sign_list(A, B, C)
+    web.install(1)
+    funded = set_address("example-funded", B)
+    in_progress = set_address("example-progress", C)
+    web.push(edit=lambda text: in_progress(funded(text)))
+    web.update()
+    assert web.applied() == web.pushed
+    assert web.open_boxes() == 1
 
 
 @pytest.mark.parametrize(
@@ -130,19 +165,13 @@ def test_a_donation_renders_a_new_tree(rendered):
     assert "Raised 12 of 25 XMR" in rendered.page("feed.xml")
 
 
-def test_unchanged_files_keep_their_inode(rendered):
-    stylesheet = sorted((rendered.current / "_astro").glob("*.css"))[0]
-    inode = stylesheet.stat().st_ino
+def test_a_stylesheet_keeps_its_time_through_a_render(rendered):
+    """nginx tells a browser by it that its copy is current."""
+    path = next(rendered.current.glob("_astro/*.css")).relative_to(rendered.current)
+    changed = (rendered.current / path).stat().st_mtime
     rendered.push(raised="12")
     rendered.update()
-    assert (rendered.current / "_astro" / stylesheet.name).stat().st_ino == inode
-
-
-def test_two_trees_are_kept(rendered):
-    for raised in ("12", "13"):
-        rendered.push(raised=raised)
-        rendered.update()
-        assert rendered.trees() == 2
+    assert (rendered.current / path).stat().st_mtime == changed
 
 
 def test_an_address_the_new_list_drops_disappears_and_the_old_values_stay(
@@ -165,6 +194,20 @@ def test_a_push_giving_an_address_to_another_proposal_is_refused(rendered, sign_
     assert "example-no-address shows the address of example-funding" in refused.stderr
     assert rendered.applied() == applied
     assert A not in rendered.page("proposals/example-no-address.html")
+
+
+def test_a_renamed_proposal_keeps_its_address_once_its_old_pin_is_deleted(
+    rendered, sign_list
+):
+    sign_list(A, B)
+    rendered.update()
+    rendered.push(edit=lambda text: text.replace(" example-funding ", " renamed "))
+    refused = rendered.update()
+    assert "renamed shows the address of example-funding" in refused.stderr
+    values = rendered.ccs / "state/values"
+    run("sed", "-i", "/^pin example-funding /d", values)
+    rendered.update()
+    assert f"pin renamed {A}\n" in values.read_text()
 
 
 def test_a_push_moving_a_proposal_to_another_listed_address_is_refused(
@@ -236,9 +279,9 @@ def test_a_release_that_hides_a_link_to_an_unlisted_host_is_refused(
 def test_a_release_whose_status_json_shows_an_unlisted_address_is_refused(rendered):
     tree = rendered.tree()
     rendered.install(3)
-    status = rendered.lib / "releases/3/deploy/render/status.py"
-    status.write_text(
-        replaced(status.read_text(), '"commit": commit', f'"commit": "{UNLISTED}"')
+    script = rendered.lib / "releases/3/deploy/web/update.py"
+    script.write_text(
+        replaced(script.read_text(), '"commit": commit', f'"commit": "{UNLISTED}"')
     )
     rendered.update(refusal="the render shows an address or a link it may not")
     assert rendered.tree() == tree

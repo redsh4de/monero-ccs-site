@@ -1,6 +1,8 @@
 name: check
 
 on:
+  schedule:
+    - cron: "0 5 * * 1"
   pull_request:
   push:
     branches: [main]
@@ -45,3 +47,10 @@ jobs:
       - name: raise the inotify limit, which systemd needs to boot in a container
         run: sudo sysctl -w fs.inotify.max_user_instances=1024
       - run: pnpm test:deploy
+
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - run: sh tests/deploy/run.sh tests/deploy/test_release.py

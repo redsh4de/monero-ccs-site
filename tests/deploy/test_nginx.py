@@ -1,6 +1,8 @@
 """nginx.conf: what the web server sends, as nginx serves the rendered site."""
 
 import shutil
+import socket
+import ssl
 from pathlib import Path
 
 import pytest
@@ -149,9 +151,41 @@ def test_a_symlink_is_refused(nginx, path):
     assert status(path) == 403
 
 
+@pytest.mark.parametrize(
+    "path", ["/", "/feed.xml", "/index.php/projects", "_astro/*.css"]
+)
+def test_text_is_sent_compressed(nginx, path):
+    path = built(path) if "*" in path else path
+    assert "content-encoding: gzip" in head(path, "-H", "Accept-Encoding: gzip")
+
+
+def send_odd_hello():
+    """Offer TLS without the groups extension, which nginx logs at crit."""
+    context, sent = ssl.create_default_context(), ssl.MemoryBIO()
+    context.set_ecdh_curve("prime256v1")
+    with pytest.raises(ssl.SSLWantReadError):
+        context.wrap_bio(ssl.MemoryBIO(), sent, server_hostname="x").do_handshake()
+    hello, groups = sent.read(), b"\0\x0a\0\4\0\2\0\x17"
+    assert groups in hello
+    with socket.create_connection(("127.0.0.1", 443), timeout=10) as client:
+        client.sendall(hello.replace(groups, b"\xff" + groups[1:]))
+        while client.recv(4096):
+            pass
+
+
+def test_no_log_names_a_visitor(nginx):
+    for path in ("/", "/missing.html", "/leak.html", "/proposals/"):
+        status(path)
+        plain(path)
+    plain("/.well-known/acme-challenge/missing")
+    send_odd_hello()
+    logs = [path.read_text() for path in Path("/var/log/nginx").glob("*.log")]
+    assert logs and not any("127.0.0.1" in log for log in logs)
+
+
 def test_only_astro_files_are_cached_for_good(nginx):
     assert headers(built("_astro/*.css"), "Cache-Control") == ["max-age=315360000"]
-    assert headers("/", "Cache-Control") == []
+    assert headers("/", "Cache-Control") == ["no-cache"]
 
 
 def test_port_80_answers_acme_and_redirects_the_rest_to_https(nginx):

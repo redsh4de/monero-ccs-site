@@ -111,7 +111,8 @@ def read_merge_requests(folder: Path) -> list[dict]:
     for mr in entries:
         adds = mr.get("adds")
         name = str(adds[0]) if isinstance(adds, list) and len(adds) == 1 else ""
-        name = redact(name)
+        # its length is checked first, as a long path takes long to redact
+        usable = name and usable_name(name.removesuffix(".md"))
         mrs.append(
             {
                 "iid": mr.get("iid"),
@@ -119,9 +120,7 @@ def read_merge_requests(folder: Path) -> list[dict]:
                 "author": redact(str(mr.get("author") or "")),
                 "web_url": clean(str(mr.get("web_url") or "")),
                 "created_at": clean(str(mr.get("created_at") or "")),
-                "adds": (
-                    [name] if name and usable_name(name.removesuffix(".md")) else []
-                ),
+                "adds": [redact(name)] if usable else [],
                 "upvotes": mr.get("upvotes", 0),
                 "downvotes": mr.get("downvotes", 0),
             }

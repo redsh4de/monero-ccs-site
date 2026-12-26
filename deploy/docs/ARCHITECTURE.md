@@ -101,17 +101,17 @@ The folders in `deploy/` follow the machine that runs their files:
 
 | Folder           | Holds                                                                         | Runs on                                   |
 | :--------------- | :---------------------------------------------------------------------------- | :---------------------------------------- |
-| `deploy/` itself | `install.py`, `setup.sh`, the settings, the README and the shared scripts     | Both servers; `setup.sh` on your computer |
+| `deploy/` itself | `install.py`, `setup.sh`, the README and the shared scripts                   | Both servers; `setup.sh` on your computer |
 | `web/`           | `fetch.py`, `update.py`, their units and nginx's settings                     | The web server                            |
 | `backend/`       | `values.py`, `monitor.py` and their units                                     | The backend                               |
 | `signer/`        | `release.py` and `address-list.py`                                            | The signers' machines                     |
-| `render/`        | `render.py`, `status.py` and their modules                                    | Both servers                              |
+| `render/`        | `render.py` and its modules                                                   | Both servers                              |
 | `guards/`        | The deploy's checks, one module for each input                                | Both servers and the signers' machines    |
 | `docs/`          | How the site works, why it is safe, how to release, and what each alert means | Read by people; each release ships them   |
 
 Each script that imports the deploy's modules loads them through `modules.py`, from their
 own source, so a planted folder or a cached `.pyc` never runs. `modules.py` loads
-`safety.py` and `qr.py` from `render/`. `render.py` and `status.py` instead import their
+`safety.py`, `qr.py` and `inputs.py` from `render/`. `render.py` instead imports its
 modules from `render/` through the import path, and `mrs.py` imports only Python's own.
 
 Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The link
@@ -119,17 +119,14 @@ Both servers keep the installed releases in `/usr/local/lib/ccs/releases/`. The 
 
 The web server keeps its data in `/var/lib/ccs/`:
 
-| Path      | Holds                                                                         | Written by           |
-| :-------- | :---------------------------------------------------------------------------- | :------------------- |
-| `in/`     | The pushed `values`, and the links `repo` and `mr` to the fetched content     | The push, `fetch.py` |
-| `fetch/`  | The proposals repository, its exported trees, and the merge request sets      | `fetch.py`           |
-| `state/`  | The `values` applied last, with the pins, and the hash of the inputs rendered | `update.py`          |
-| `work/`   | One run's input and output, made afresh each run                              | `update.py`          |
-| `site/`   | The site that nginx serves, and the one before it                             | `update.py`          |
-| `current` | A link to the site in `site/` that nginx serves                               | `update.py`          |
-
-So `/var/lib/ccs/current` is the served site, and `/usr/local/lib/ccs/current` is the
-installed release.
+| Path     | Holds                                                                                            | Written by           |
+| :------- | :----------------------------------------------------------------------------------------------- | :------------------- |
+| `in/`    | The pushed `values`, the open merge requests in `open.json`, and `repo`, a link to the proposals | The push, `fetch.py` |
+| `fetch/` | The proposals repository, its exported trees, and the files each merge request adds              | `fetch.py`           |
+| `state/` | The `values` applied last, with the pins, and the hash of the inputs rendered                    | `update.py`          |
+| `work/`  | One run's input and output, made afresh each run                                                 | `update.py`          |
+| `site/`  | The site that nginx serves, and the one before it                                                | `update.py`          |
+| `live`   | A link to the site in `site/` that nginx serves                                                  | `update.py`          |
 
 The backend keeps the values it pushes in `/var/lib/ccs-backend/values`. The monitor
 keeps its state in `/var/lib/private/ccs-monitor/`.
@@ -167,13 +164,13 @@ from the keys in `release-signers.gpg`, and skips any other.
 
 - refuses a release older than the installed one, unless that release is still on disk;
 - installs the Debian packages in `deploy/packages` and `deploy/<role>/packages`;
+- downloads the release from GitHub, on the backend through Tor;
 - unpacks the release into `/usr/local/lib/ccs/releases/N`, and points
   `/usr/local/lib/ccs/current` at it;
 - starts the release's paths and timers, and removes the units only the old one had;
 - on the web server, renders with the new release and lets nginx check the new site
   first;
-- goes back to the old release and its settings when any part of the switch fails or is
-  stopped by INT, TERM or QUIT;
+- goes back to the old release and its settings when any part of the switch fails;
 - logs the switch and any undo to `/var/log/ccs-install.log`, and goes on after a
   dropped SSH session.
 
@@ -185,7 +182,7 @@ Two path units and two timers start all the work.
 
 | Unit                 | Starts when                                        | Runs                                             |
 | -------------------- | -------------------------------------------------- | ------------------------------------------------ |
-| `ccs-values.path`    | ccs-back rewrites `proposals.json`                 | `values.py`, then the push in `ccs-push.service` |
+| `ccs-values.path`    | ccs-back rewrites `complete.json`, its last file   | `values.py`, then the push in `ccs-push.service` |
 | `ccs-fetch.path`     | A push lands in `/var/lib/ccs/in/values`           | `fetch.py`                                       |
 | `ccs-fetch.timer`    | Every hour, after a random wait of up to 5 minutes | `fetch.py`, for when the backend is silent       |
 | `ccs-update.service` | After every fetch, whatever its result             | `update.py`                                      |
@@ -200,13 +197,14 @@ nginx, which serves every visitor, gets a sandbox of its own,
 
 - it keeps only the rights to bind ports 80 and 443, drop to www-data, and open its
   logs;
-- it writes only its logs and temporary files;
+- it writes only its logs and temporary files, and logs no visits;
 - it sees its own folder as `/run`, so it cannot reach systemd.
 
 ## What the monitor checks
 
 Each run, the monitor rebuilds the site from the backend's own sources: the values from
-ccs-back's latest file, and the pages rendered again when an input changed. It compares
+ccs-back's latest file, and the pages rendered again when an input changed. It renders
+with the release installed beside it, so both machines must run the same one. It compares
 them with the live site, byte for byte.
 [ALERTS.md](ALERTS.md#monitor-alerts) lists its checks in order, each with its alert.
 

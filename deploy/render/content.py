@@ -55,7 +55,7 @@ class Site:
     def home(self) -> dict:
         funding = [proposal for proposal in self.listed if proposal.funding]
         return {
-            "needs_funding": [p for p in funding if p.open][:HOME_CARDS],
+            "needs_funding": [p for p in funding if not p.fully_funded][:HOME_CARDS],
             "funding_count": len(funding),
             "see_all": len(funding) > HOME_CARDS,
         }
@@ -84,19 +84,18 @@ def is_new_proposal(name: str) -> bool:
 
 def open_ideas(merge_requests: list[dict], slugs: set[str]) -> list[Idea]:
     """Return the ideas among the open merge requests, newest first."""
-    ideas, taken = [], set()
+    ideas = []
     for mr in merge_requests:
         if len(mr["adds"]) != 1:
             continue
         name = mr["adds"][0]
         slug = name.removesuffix(".md")
-        if not is_new_proposal(name) or slug in slugs or name in taken:
+        if not is_new_proposal(name) or slug in slugs:
             continue
         try:
             created = datetime.fromisoformat(mr["created_at"])
         except ValueError:
             continue
-        taken.add(name)
         ideas.append(
             Idea(
                 title=mr["title"],
