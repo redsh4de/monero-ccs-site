@@ -7,7 +7,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 
 from fake_server import FakeServer
-from harness import DEPLOY, EXAMPLE, run
+from harness import DEPLOY, EXAMPLE, REPO, run
 
 
 def git(repo: Path, *args: str) -> str:
@@ -73,11 +73,17 @@ class Fetcher:
         env = {**self.env, **env}
         return run(DEPLOY / "web/fetch.py", refusal=refusal, env=env, timeout=200)
 
-    def links(self) -> tuple[str, str]:
-        return os.readlink(self.ccs / "in/repo"), os.readlink(self.ccs / "in/mr")
+    def content(self) -> tuple[str, str]:
+        """Return the proposals tree in use, and the merge requests."""
+        merge_requests = (self.ccs / "in/open.json").read_text()
+        return os.readlink(self.ccs / "in/repo"), merge_requests
 
     def tip(self) -> str:
         return git(self.origin, "rev-parse", "master")
+
+    def tree(self, commit: str) -> str:
+        """Return where this release exports a commit."""
+        return str(self.ccs / f"fetch/trees/{REPO.name}-{commit}")
 
     def commit(self, name: str) -> None:
         shutil.copy(EXAMPLE / "proposals/example-funding.md", self.work / name)

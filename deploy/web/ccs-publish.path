@@ -1,0 +1,8 @@
+[Unit]
+Description=Render the CCS site after each values push, whatever GitLab does
+
+[Path]
+PathChanged=/var/lib/ccs/in/values
+
+[Install]
+WantedBy=multi-user.target

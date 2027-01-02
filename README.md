@@ -28,6 +28,16 @@ pnpm dev
 This serves the site at http://localhost:4321 with the sample data in `example-data/`.
 It rebuilds on each change. Reload the page to see it.
 
+To see the pages of someone's pull request without running its code, download `site` from
+its `check` run and unpack it into `site/`. Then serve it from your own checkout, under the
+live site's rules against scripts, on http://localhost:4321. Run `pnpm dev` once before, as
+it builds the image:
+
+```sh
+podman run --rm -p 127.0.0.1:4321:4321 -v "$PWD:/w:ro,z" -v ./site:/out/dist:ro,z -w /w \
+  localhost/ccs-render python3 -B dev/serve.py
+```
+
 | Command            | Action                                                                 |
 | :----------------- | :--------------------------------------------------------------------- |
 | `pnpm build`       | Build the static pages and templates into `dist/`                      |

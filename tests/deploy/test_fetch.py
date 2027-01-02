@@ -1,15 +1,20 @@
-"""fetch.py and mrs.py: the content the web server fetches from GitLab."""
+"""fetch.py and merge_requests.py: the content the web server fetches from GitLab."""
 
+import contextlib
 import json
-import os
 import re
+import shutil
 import socket
+import ssl
 import time
+from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from fetching import git
-from harness import DEPLOY, EXAMPLE, stand_in
+from harness import DEPLOY, EXAMPLE, run, stand_in
+from monitoring import SiteServer, certificate
 
 
 @pytest.fixture
@@ -32,7 +37,7 @@ def read(fetcher, path):
 
 def adds(fetcher):
     """Return the files that each open merge request adds, by its number."""
-    merge_requests = json.loads(read(fetcher, "mr/open.json"))
+    merge_requests = json.loads(read(fetcher, "open.json"))
     return {mr["iid"]: mr["adds"] for mr in merge_requests if mr["adds"]}
 
 
@@ -40,15 +45,15 @@ def requests(fetcher):
     return len(fetcher.server.log("access.log"))
 
 
-def test_a_first_fetch_links_the_head_tree_and_the_merge_requests(fetcher):
+def test_a_first_fetch_links_the_head_tree_and_writes_the_merge_requests(fetcher):
     fetcher.values(1)
     fetcher.fetch()
-    repo, _ = fetcher.links()
-    assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
+    repo, _ = fetcher.content()
+    assert repo == fetcher.tree(fetcher.tip())
     proposals = list((fetcher.ccs / "in/repo/proposals").glob("*.md"))
     assert len(proposals) == len(list((EXAMPLE / "proposals").glob("*.md")))
     assert read(fetcher, "repo/mr/merged.tsv").startswith("1\t")
-    merge_requests = json.loads(read(fetcher, "mr/open.json"))
+    merge_requests = json.loads(read(fetcher, "open.json"))
     assert len(merge_requests) == 3
     fields = "iid title author web_url created_at adds upvotes downvotes"
     assert set(merge_requests[0]) == set(fields.split())
@@ -74,8 +79,8 @@ def test_no_git_config_file_moves_the_proposals_fetch(
     (tmp_path / ".gitconfig").write_text(redirect)
     fetcher.values(1)
     fetcher.fetch(**{variable: str(tmp_path / path)})
-    repo, _ = fetcher.links()
-    assert repo == str(fetcher.ccs / "fetch/trees" / fetcher.tip())
+    repo, _ = fetcher.content()
+    assert repo == fetcher.tree(fetcher.tip())
 
 
 def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
@@ -85,11 +90,11 @@ def test_the_same_gitlab_line_within_the_hour_makes_no_call(fetched):
 
 
 def test_a_new_gitlab_line_calls_the_api_and_reuses_cached_diffs(fetched):
-    links, before = fetched.links(), requests(fetched)
+    content, before = fetched.content(), requests(fetched)
     fetched.values(2)
     fetched.fetch()
     assert requests(fetched) > before
-    assert fetched.links() == links
+    assert fetched.content() == content
     assert fetched.server.calls("merge_requests/3/diffs") == 1
 
 
@@ -106,11 +111,11 @@ def test_fetch_follows_a_new_commit_and_a_force_push(fetched):
     fetched.commit("new-one.md")
     fetched.values(3)
     fetched.fetch()
-    assert fetched.links()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
+    assert fetched.content()[0] == fetched.tree(fetched.tip())
     fetched.rewrite()
     fetched.values(4)
     fetched.fetch()
-    assert fetched.links()[0] == str(fetched.ccs / "fetch/trees" / fetched.tip())
+    assert fetched.content()[0] == fetched.tree(fetched.tip())
     assert len(list((fetched.ccs / "fetch/trees").iterdir())) == 2
 
 
@@ -126,13 +131,21 @@ def many(fetched):
 
 
 def test_150_merge_requests_arrive_in_api_order_over_pages(many):
-    iids = [mr["iid"] for mr in json.loads(read(many, "mr/open.json"))]
+    iids = [mr["iid"] for mr in json.loads(read(many, "open.json"))]
     assert iids == list(range(150, 0, -1))
     assert many.server.calls("/api/graphql after=100") == 1
 
 
 def test_paths_with_a_tab_or_newline_are_left_out(many):
     assert adds(many) == {150: ["ok.md"], 3: ["idea.md"]}
+
+
+def test_an_idea_with_a_picture_still_shows(many):
+    many.server.changes(151, [("pic.png", True), ("new.md", True), ("a/b.md", True)])
+    many.mrs(151)
+    many.values(6)
+    many.fetch()
+    assert adds(many)[151] == ["new.md"]
 
 
 def test_a_merge_requests_files_are_read_up_to_the_second(many):
@@ -145,23 +158,19 @@ def test_a_merge_requests_files_are_read_up_to_the_second(many):
     assert many.server.calls("merge_requests/151/diffs") == 1
 
 
-def test_two_merge_request_sets_are_kept(many):
-    many.mrs(151)
-    many.values(6)
-    many.fetch()
-    assert len(list((many.ccs / "fetch").glob("mr-*"))) == 2
-
-
 def test_over_1000_open_merge_requests_fails(fetched):
+    fetched.mrs(1000)
+    fetched.values(6)
+    fetched.fetch()
+    assert len(json.loads(read(fetched, "open.json"))) == 1000
     fetched.mrs(1001)
     fetched.values(7)
     fetched.fetch(refusal="more than 1000 entries")
 
 
 def test_one_failing_merge_request_is_left_out_and_retried(fetched):
+    """The first fetch got no diffs for it, which GitLab may not have worked out yet."""
     fetched.server.changes(2, [("two.md", True)])
-    for cached in (fetched.ccs / "fetch/changes").glob("2.*"):
-        cached.unlink()
     fetched.server.fail_changes(2)
     fetched.values(11)
     fetched.fetch()
@@ -173,13 +182,55 @@ def test_one_failing_merge_request_is_left_out_and_retried(fetched):
     assert adds(fetched) == {3: ["idea.md"], 2: ["two.md"]}
 
 
-def test_a_failing_api_fails_the_fetch_and_keeps_the_links(fetched):
+def test_a_new_merge_request_shows_as_soon_as_gitlab_knows_its_files(fetched):
+    now = datetime.now(UTC).isoformat()
+    fetched.server.set_merge_requests([{"iid": 9, "sha": "9" * 40, "updated_at": now}])
+    fetched.values(13)
+    fetched.fetch()
+    assert adds(fetched) == {}
+    fetched.server.changes(9, [("nine.md", True)])
+    fetched.values(13)
+    fetched.fetch()
+    assert adds(fetched) == {9: ["nine.md"]}
+
+
+def test_an_older_idea_with_a_new_commit_comes_back_with_the_next_push(fetched):
+    now = datetime.now(UTC).isoformat()
+    changed = {"iid": 3, "sha": "3" * 40, "updated_at": now, "created_at": "2020-01-01"}
+    fetched.server.set_merge_requests([changed])
+    fetched.server.fail_changes(3)
+    fetched.values(14)
+    fetched.fetch()
+    assert adds(fetched) == {}
+    fetched.server.fail_changes(3, False)
+    fetched.values(14)
+    fetched.fetch()
+    assert adds(fetched) == {3: ["idea.md"]}
+
+
+def test_a_closed_merge_request_is_no_longer_an_idea(fetched):
+    closed = {"iid": 3, "sha": "3" * 40, "state": "closed"}
+    fetched.server.set_merge_requests([closed])
+    fetched.values(15)
+    fetched.fetch()
+    assert json.loads(read(fetched, "open.json")) == []
+
+
+def test_a_new_release_fetches_and_exports_at_the_next_push(fetched, tmp_path):
+    before, _ = fetched.content()
+    deploy = shutil.copytree(DEPLOY, tmp_path / "2/deploy")
+    run(deploy / "web/fetch.py", env=fetched.env)
+    after, _ = fetched.content()
+    assert Path(before).name != Path(after).name == f"2-{fetched.tip()}"
+
+
+def test_a_failing_api_fails_the_fetch_and_keeps_the_content(fetched):
     fetched.server.fail()
     fetched.values(16)
-    links = fetched.links()
+    content = fetched.content()
     failed = fetched.fetch(refusal="fetch: content failed")
     assert "GitLab's list didn't load" in failed.stderr
-    assert fetched.links() == links
+    assert fetched.content() == content
 
 
 def test_one_500_is_retried(fetched):
@@ -193,11 +244,11 @@ def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
     script = (
         '#!/bin/sh\ncase "$*" in *rev-parse*) exit 1 ;; esac\nexec /usr/bin/git "$@"\n'
     )
-    links = fetched.links()
+    content = fetched.content()
     fetched.values(30)
     path = stand_in(tmp_path / "bin", "git", script)
     fetched.fetch(refusal="fetch: content failed", PATH=path)
-    assert fetched.links() == links
+    assert fetched.content() == content
 
 
 @pytest.mark.parametrize(
@@ -287,6 +338,15 @@ def test_stale_values_alert_at_once_once_an_hour_then_resolve(fetched):
     assert fetched.server.alerts()[-1] == f"resolved: {STALE} (stale-values)"
 
 
+def test_an_alert_channel_that_is_down_holds_up_no_new_proposal(fetched):
+    applied(fetched, int(time.time()) - 700)
+    fetched.server.fail_alerts()
+    fetched.commit("new-one.md")
+    fetched.values(41)
+    fetched.fetch()
+    assert fetched.content()[0] == fetched.tree(fetched.tip())
+
+
 def test_a_full_disk_still_sends_the_alert_that_is_due(fetched):
     applied(fetched, int(time.time()) - 700)
     (fetched.ccs / "fetch/last-fetch").unlink()
@@ -296,15 +356,19 @@ def test_a_full_disk_still_sends_the_alert_that_is_due(fetched):
     assert fetched.server.alerts() == [f"{STALE} (stale-values)"]
 
 
-def test_an_old_push_leftover_is_cleared_and_one_in_flight_is_left(fetched):
-    old, in_flight = fetched.ccs / "in/values.Ab12Cd", fetched.ccs / "in/values.Ef34Gh"
-    old.touch()
-    twenty_minutes_ago = time.time() - 1200
-    os.utime(old, (twenty_minutes_ago, twenty_minutes_ago))
-    in_flight.touch()
+def test_a_moved_address_alerts_at_once_naming_both_proposals(fetched):
+    address, own, unused = ("8" + char * 94 for char in "ABC")
+    # c shows its own address, and d shows none
+    shown = {"b": address, "c": own, "d": "-"}
+    rows = [
+        f"proposal {n} raised=0 contributions=0 address={a}" for n, a in shown.items()
+    ]
+    rows += [f"updated {int(time.time())}", f"pin a {address}", f"pin c {own}"]
+    rows += [f"pin d {unused}", ""]
+    (fetched.ccs / "state/values").write_text("\n".join(rows))
     fetched.fetch()
-    assert not old.exists()
-    assert in_flight.exists()
+    moved = "ccs: a donation address moved: b shows the address of a (moved-address)"
+    assert fetched.server.alerts() == [moved]
 
 
 @pytest.fixture
@@ -336,7 +400,7 @@ def test_a_tag_named_master_does_not_hide_the_branch(fetcher):
     git(fetcher.origin, "tag", "master", "master~1")
     fetcher.values(1)
     fetcher.fetch()
-    assert fetcher.links()[0] == str(fetcher.ccs / "fetch/trees" / tip)
+    assert fetcher.content()[0] == fetcher.tree(tip)
 
 
 @pytest.mark.parametrize(
@@ -368,3 +432,76 @@ def test_a_head_sha_that_is_no_hash_names_no_cache_file(fetched):
     fetched.values(8)
     fetched.fetch()
     assert adds(fetched) == {}
+
+
+def test_a_gitlab_whose_certificate_does_not_verify_gives_no_proposals(
+    fetched, tmp_path
+):
+    """Anyone on the network could answer in its place."""
+    content = fetched.content()
+    fetched.commit("late.md")
+    git(fetched.origin, "update-server-info")
+    impostor = SiteServer(certificate(tmp_path / "gitlab.pem", 1))
+    impostor.serve(fetched.origin)
+    fetched.values(60)
+    fetched.fetch(refusal="fetch: content failed", PROPOSALS_GIT=impostor.url)
+    impostor.stop()
+    assert fetched.content() == content
+
+
+def test_a_gitlab_whose_certificate_does_not_verify_gives_no_merge_requests(
+    fetched, tmp_path
+):
+    content, httpd = fetched.content(), fetched.server.httpd
+    fetched.mrs(4)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate(tmp_path / "gitlab.pem", 1))
+    httpd.socket = tls.wrap_socket(httpd.socket, server_side=True)
+    fetched.values(61)
+    api = fetched.env["GITLAB_API"].replace("http:", "https:")
+    fetched.fetch(refusal="fetch: content failed", GITLAB_API=api)
+    assert fetched.content() == content
+
+
+def empty_objects(repo: Path) -> None:
+    for path in (repo / "objects").rglob("*"):
+        if path.is_file():
+            path.chmod(0o644)
+            path.write_text("")
+
+
+def empty_proposal(repo: Path) -> None:
+    blob = run(
+        "git", "-C", repo, "rev-parse", "master:example-funding.md"
+    ).stdout.strip()
+    path = repo / "objects" / blob[:2] / blob[2:]
+    path.chmod(0o644)
+    path.write_text("")
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        pytest.param(empty_objects, id="empty objects"),
+        pytest.param(empty_proposal, id="one empty proposal"),
+        pytest.param(
+            lambda repo: (repo / "refs/heads/master.lock").touch(), id="a lock"
+        ),
+        pytest.param(
+            lambda repo: (repo / "refs/heads/master").write_text(""), id="an empty ref"
+        ),
+        pytest.param(
+            lambda repo: (repo / "config").write_text(""), id="an empty config"
+        ),
+        pytest.param(lambda repo: (repo / "HEAD").write_text(""), id="an empty HEAD"),
+    ],
+)
+def test_a_damaged_copy_of_the_proposals_repairs_itself(fetched, damage):
+    damage(fetched.ccs / "fetch/proposals.git")
+    fetched.commit("late.md")
+    fetched.values(50)
+    # git need not mind the damage, so the first fetch may also work
+    with contextlib.suppress(pytest.fail.Exception):
+        fetched.fetch()
+    fetched.fetch()
+    assert (fetched.ccs / "in/repo/proposals/late.md").exists()

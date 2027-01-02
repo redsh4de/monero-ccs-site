@@ -3,10 +3,13 @@
 </div>
 
 <style>
-  @media (width < 1200px) {
-    :global(body:has(.bottom-bar)) {
+  /* in place on a window too short for it, as at 400% zoom */
+  @media screen and (width < 1200px) and (height >= 20rem) {
+    :global(:root:has(.bottom-bar)) {
       --bottom-bar-height: 4.25rem;
+    }
 
+    :global(body:has(.bottom-bar)) {
       box-sizing: border-box;
       padding-block-end: var(--bottom-bar-height);
     }
@@ -19,6 +22,12 @@
       block-size: var(--bottom-bar-height);
       background: var(--bg-color);
       border-block-start: 1px solid var(--border-color);
+    }
+  }
+
+  @media print {
+    .bottom-bar {
+      display: none;
     }
   }
 

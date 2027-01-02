@@ -11,5 +11,9 @@ DynamicUser=yes
 LoadCredential=push_key:/etc/ccs/push_key
 StandardInput=file:/var/lib/ccs-backend/values
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ExecStart=/usr/bin/ssh -T -i %d/push_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ccs/known_hosts -o ConnectTimeout=20 -o ServerAliveInterval=15 ccs-fetch@${WEB_HOST}
+# the web server answers with its pins, of which each day's last copy stays a month
+StateDirectory=ccs-push
+LimitFSIZE=1M
+ExecStartPost=/bin/sh -c 'test ! -s "$$STATE_DIRECTORY/new" || mv "$$STATE_DIRECTORY/new" "$$STATE_DIRECTORY/values-$$(date +%%d)"'
+ExecStart=/bin/sh -c '"$$@" >"$$STATE_DIRECTORY/new"' sh /usr/bin/ssh -T -i %d/push_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ccs/known_hosts -o HostKeyAlias=web -o ConnectTimeout=20 -o ServerAliveInterval=15 ccs-fetch@${WEB_HOST}
 TimeoutStartSec=120

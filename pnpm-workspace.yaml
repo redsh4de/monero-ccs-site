@@ -1,6 +1,3 @@
-# no package runs code at install
-allowBuilds:
-  esbuild: false
 # astro lists sharp as optional; its images come optimised from src/assets
 ignoredOptionalDependencies:
   - sharp

@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect the CCS values from ccs-back's JSON
+After=ccs-push.service
+OnSuccess=ccs-push.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=ccs-backend
+ExecStart=/usr/local/lib/ccs/current/deploy/backend/collect.py /var/lib/ccs-backend/values
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX

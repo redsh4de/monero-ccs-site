@@ -23,3 +23,27 @@ payouts:
 ## What
 
 An example proposal that's being worked on.
+
+## Plan
+
+| Part      | Weeks |
+| :-------- | ----: |
+| Done part |     4 |
+| Next part |     6 |
+
+1. Write the code.
+2. Review it with others:
+   - on GitLab
+   - in the `#monero-dev` channel
+
+> Text that someone else wrote.
+
+```sh
+make release
+```
+
+<details><summary>More detail</summary>Text that a reader can open.</details>
+
+A footnote follows.[^1]
+
+[^1]: The text of the footnote.

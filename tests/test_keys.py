@@ -2,8 +2,8 @@
 
 import pytest
 
-from guards.common import Reject
-from guards.keys import expiring
+from checks.common import Reject
+from checks.expiry import expiring
 
 
 def export(keys, tmp_path, name):
@@ -21,14 +21,30 @@ def test_key_expiring_after_30_days_passes(keys, tmp_path):
     expiring([export(keys, tmp_path, "later")])
 
 
-def test_keyrings_not_placed_yet_pass(tmp_path):
-    expiring([str(tmp_path / "missing.gpg")])
+def test_a_missing_or_empty_keyring_is_refused(keys, tmp_path):
+    placed = export(keys, tmp_path, "later")
+    (tmp_path / "empty.gpg").touch()
+    for name in ["missing.gpg", "empty.gpg"]:
+        with pytest.raises(Reject, match=f"no keyring in .*{name}"):
+            expiring([placed, str(tmp_path / name)])
 
 
 def test_a_keyring_gpg_cannot_read_is_refused(tmp_path):
     (tmp_path / "broken.gpg").write_text("not a keyring\n")
     with pytest.raises(Reject, match="can't read"):
         expiring([str(tmp_path / "broken.gpg")])
+
+
+def test_an_armored_key_cannot_hide_the_others(keys, tmp_path):
+    """gpgv skips the unknown packet it is in, and trusts the key that follows."""
+    keys.gpg("--quick-gen-key", "in-armor", "ed25519", "sign", "31d")
+    keys.gpg("--quick-gen-key", "hidden", "ed25519", "sign", "29d")
+    armored = keys.gpg("--armor", "--export", "in-armor")
+    packet = b"\xfc\xff" + len(armored).to_bytes(4) + armored
+    keyring = tmp_path / "keyring.gpg"
+    keyring.write_bytes(packet + keys.gpg("--export", "hidden"))
+    with pytest.raises(Reject, match="hidden: 20"):
+        expiring([str(keyring)])
 
 
 def test_a_key_that_cannot_sign_passes_though_it_expires(keys, tmp_path):
@@ -71,4 +87,4 @@ def test_signer_whose_signing_keys_all_expired_is_named(keys, tmp_path):
 
 
 def test_keys_that_never_expire_pass(release_keyring, tmp_path):
-    expiring([release_keyring, tmp_path / "not-placed-yet.gpg"])
+    expiring([release_keyring])

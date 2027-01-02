@@ -1,6 +1,7 @@
 """release.py: two identical builds, attestation, the review, and its refusals."""
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from guards.release import unpack_release
+from checks.release import unpack_release
 from harness import GIT_USER, REPO, bomb, replaced, run, stand_in, tail
 from signing import Keys, publish
 
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.skipif(not PRIVILEGED, reason=REASON)
 PLANT = (
     'integrations: [mdx(), { name: "plant", hooks: { "astro:build:done": () => '
     '{ console.log("\\u001b]52;c;cGxhbnRlZA==\\u0007"); '
-    'return import("node:fs").then((fs) => fs.appendFileSync("deploy/gittree.py", '
+    'return import("node:fs").then((fs) => fs.appendFileSync("deploy/shared/gittree.py", '
     '"# PLANTED\\n")); } } }],'
 )
 ESCAPE = "\x1b[8mhidden\x1b[0m\n"
@@ -154,13 +155,21 @@ def repo(tmp_path_factory) -> Path:
     run("git", "-C", repo, "config", "user.email", "tester@example.org")
     shutil.rmtree(repo / "deploy")
     shutil.copytree(REPO / "deploy", repo / "deploy")
-    run("git", "-C", repo, "add", "-A", "deploy")
+    # a new pin goes into release.py one release before package.json, so until then the
+    # tags name the new one, without the devEngines that the lockfile pins too
+    release = (repo / "deploy/signer/release.py").read_text()
+    pin = "pnpm@" + re.search(r'^PNPM_VERSION = "(.+)"', release, re.M)[1]
+    package = json.loads((repo / "package.json").read_text())
+    if package["packageManager"] != pin:
+        package["packageManager"] = pin
+        del package["devEngines"]
+        (repo / "package.json").write_text(json.dumps(package))
+    run("git", "-C", repo, "add", "-A", "deploy", "package.json")
     run("git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "deploy/ under test")
     run("git", "-C", repo, "tag", "site-v1")
-    # test-release.yml lists each file a tag edits, so a change to one runs these tests
     layout = "src/layouts/Layout.astro"
     css = "src/styles/global.css"
-    unit = "deploy/web/ccs-update.service"
+    unit = "deploy/web/ccs-publish.service"
     lock = "pnpm-lock.yaml"
     tag(
         repo,
@@ -179,8 +188,8 @@ def repo(tmp_path_factory) -> Path:
             ),
             unit: lambda text: replaced(
                 text,
-                "Type=oneshot\nUser=ccs-update\n",
-                "Type=oneshot User=ccs-update\n",
+                "Type=oneshot\nUser=ccs-publish\n",
+                "Type=oneshot User=ccs-publish\n",
             ),
             lock: lambda text: replaced(
                 text,
@@ -244,7 +253,7 @@ def test_sha256sums_is_sha256sums_own_output(first):
 def test_the_first_release_is_reviewed_whole_against_nothing(first):
     assert "No attestations of site-v1 to compare with." in first.result.stdout
     assert first.review.startswith("Changes since nothing:\n")
-    assert "new/deploy/install.py" in first.review
+    assert "new/deploy/install/install.py" in first.review
     assert "+lockfileVersion: " in first.review
 
 
@@ -358,7 +367,7 @@ def test_no_attestation_without_a_yes(second):
 
 def test_the_review_shows_only_what_changed_since_the_release_before(second):
     assert second.review.startswith("Changes since site-v1:\n")
-    assert "new/deploy/install.py" not in second.review
+    assert "new/deploy/install/install.py" not in second.review
 
 
 def test_a_changed_page_shows_in_the_review(second):
@@ -463,7 +472,7 @@ def test_a_tag_off_an_old_branch_compares_with_the_release_before_it(third):
 
 
 def test_deploy_is_compared_line_by_line_so_a_joined_line_shows(third):
-    assert "  +Type=oneshot User=ccs-update$" in third.review.splitlines()
+    assert "  +Type=oneshot User=ccs-publish$" in third.review.splitlines()
 
 
 def test_no_changed_line_passes_for_the_header_of_a_file(third):
@@ -507,7 +516,7 @@ def test_a_build_that_differs_from_a_release_signers_is_not_signed(
     assert not (worktree / "release-site-v2/attestations").exists()
 
 
-def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env, published):
+def test_a_control_byte_in_a_text_file_stops_the_build(tmp_path, repo, env):
     worktree = checkout(repo, "site-v4", tmp_path)
     refusal = "a control byte in a text file"
     release(worktree, "site-v4", "tester", env=env, answer="y", refusal=refusal)
@@ -533,7 +542,7 @@ def tarball(repo: Path) -> None:
     """Fetch one package from another address than the registry's."""
     lock = repo / "pnpm-lock.yaml"
     text = lock.read_text()
-    entry = re.search(r"\n  undici-types@.*\n    resolution: {integrity: [^}]*", text)
+    entry = re.search(r"\n  undici@.*\n    resolution: {integrity: [^}]*", text)
     entry = entry[0]
     lock.write_text(text.replace(entry, f"{entry}, tarball: https://elsewhere.example"))
     run("git", "-C", repo, "add", "pnpm-lock.yaml")
@@ -562,7 +571,11 @@ def copies(size: int, count: int) -> Callable[[Path], None]:
             "holds more than 10000 entries or 100000000 bytes",
             id="big",
         ),
-        pytest.param(tarball, "is not YAML as pnpm writes it", id="tarball"),
+        pytest.param(
+            tarball,
+            "is not one that pnpm writes for a package from the registry",
+            id="tarball",
+        ),
     ],
 )
 def test_a_tag_holding_what_a_release_may_not_is_refused(
@@ -648,7 +661,7 @@ def test_release_py_needs_a_tag_and_a_builder_name(tmp_path, repo, env, args):
 def test_a_diff_that_fails_stops_the_review(tmp_path, repo, env):
     """A failed diff prints nothing, as two equal folders would."""
     worktree = checkout(repo, "site-v1", tmp_path)
-    git = '#!/bin/sh\ncase "$*" in *--no-index*) exit 128;; esac\nexec /usr/bin/git "$@"\n'
+    git = '#!/bin/sh\ncase "$*" in *--no-index*) kill -9 $$;; esac\nexec /usr/bin/git "$@"\n'
     broken = {**env, "PATH": stand_in(tmp_path / "bin", "git", git)}
     release(worktree, "site-v1", "tester", env=broken, refusal="git diff failed")
 
@@ -661,7 +674,8 @@ def test_a_tar_that_is_not_gnu_tar_stops_it(tmp_path, repo, env):
 
 
 @pytest.mark.parametrize(
-    "name", [pytest.param("gittree.py", id="changed"), pytest.param("x", id="added")]
+    "name",
+    [pytest.param("shared/gittree.py", id="changed"), pytest.param("x", id="added")],
 )
 def test_release_1_runs_only_from_a_checkout_of_its_tag(tmp_path, repo, env, name):
     """Nothing has signed its scripts, so only the ones the signer read may run."""

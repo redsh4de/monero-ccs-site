@@ -17,10 +17,10 @@ from pathlib import Path
 
 import zbar  # type: ignore[import-not-found]
 
-MODULES = Path(__file__).resolve().parents[1] / "modules.py"
+MODULES = Path(__file__).resolve().parents[1] / "shared/modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import qr  # noqa: E402
-from safety import is_address, is_checksummed  # noqa: E402
+from checks import qr
+from checks.addresses import is_address, is_checksummed
 
 SCALE = 8
 

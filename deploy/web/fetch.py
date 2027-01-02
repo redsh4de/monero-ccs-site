@@ -10,38 +10,35 @@ import time
 from pathlib import Path
 
 # the physical path, so a run that overlaps an install stays in one release
-MODULES = Path(__file__).resolve().parents[1] / "modules.py"
+MODULES = Path(__file__).resolve().parents[1] / "shared/modules.py"
 exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
-import gittree  # noqa: E402
-import lib  # noqa: E402
-from alerts import Alerts  # noqa: E402
-from guards.values import AHEAD, GITLAB, UPDATED  # noqa: E402
+from checks.values import AHEAD, GITLAB, UPDATED, moved_addresses
+from shared import config, history, lib, merge_requests
+from shared.alerts import Alerts
 
-FETCH_DIR = lib.CCS_DIR / "fetch"
+FETCH_DIR = config.CCS_DIR / "fetch"
 # 55 minutes, so each hourly run calls GitLab despite the timer's random delay
 REFETCH_AFTER = 3300
-
-
-def drop_cut_off_pushes(now: int) -> None:
-    """Delete the temporary files of pushes cut off midway.
-
-    A file ten minutes old is no push in flight.
-    """
-    for path in lib.IN_DIR.glob(lib.PUSH_TEMPLATE.replace("X", "?")):
-        if not path.is_dir() and now - path.lstat().st_mtime > 600:
-            path.unlink()
 
 
 def check_values_age(alerts: Alerts) -> None:
     """Alert when the values applied last are over 10 minutes old.
 
-    update.py counts values as applied only once the site shows them.
+    publish.py applies values only once a site that shows them is ready.
     """
-    lines = lib.read(lib.WEB_STATE_DIR / "values").splitlines()
+    lines = lib.read(config.WEB_STATE_DIR / "values").splitlines()
     times = [int(m[1]) for m in map(UPDATED.fullmatch, lines) if m]
     stale = not -AHEAD <= alerts.now - (times or [0])[-1] <= 600
     text = "ccs: no values from the backend applied for over 10 minutes"
     alerts.check("stale-values", stale, hold=0, repeat=3000, text=text)
+
+
+def check_moved_addresses(alerts: Alerts) -> None:
+    """Alert when a proposal shows an address that isn't pinned to it."""
+    values = lib.read(config.WEB_STATE_DIR / "values")
+    moved = moved_addresses(values.encode())
+    text = f"ccs: a donation address moved: {', '.join(moved)}"
+    alerts.check("moved-address", bool(moved), hold=0, repeat=86400, text=text)
 
 
 def is_fetch_due(gitlab: str, now: int) -> bool:
@@ -73,31 +70,23 @@ def fetch_proposals() -> None:
     # the "fetch" alert still runs
     stall = "-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60".split()
     fetch = ["timeout", "300", "git", "-C", repo, *stall, "fetch", "-q"]
-    lib.run(*fetch, lib.PROPOSALS_GIT, "+refs/heads/master:refs/heads/master")
-    commit = lib.output("git", "-C", repo, "rev-parse", "refs/heads/master").strip()
-    tree = FETCH_DIR / "trees" / commit
-    if not tree.is_dir():
-        temporary = Path(f"{tree}.tmp")
-        shutil.rmtree(temporary, ignore_errors=True)
-        gittree.export_tree(repo, commit, temporary)
-        lib.rename_synced(temporary, tree)
-    point(lib.IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
-
-
-def fetch_merge_requests() -> None:
-    """Fetch the open merge requests, and point in/mr at a set of them.
-
-    A set is new only when the merge requests changed.
-    """
-    new = FETCH_DIR / "mr.tmp"
-    shutil.rmtree(new, ignore_errors=True)
-    new.mkdir()
-    lib.get_merge_requests(new, FETCH_DIR / "changes")
-    digest = lib.sha256((new / "open.json").read_bytes())[:16]
-    merge_requests = FETCH_DIR / f"mr-{digest}"
-    if not merge_requests.is_dir():
-        lib.rename_synced(new, merge_requests)
-    point(lib.IN_DIR / "mr", merge_requests, f"{FETCH_DIR}/mr-")
+    try:
+        lib.run(*fetch, config.PROPOSALS_GIT, "+refs/heads/master:refs/heads/master")
+        commit = lib.output("git", "-C", repo, "rev-parse", "refs/heads/master").strip()
+        # a new release may export more, so each makes its own
+        tree = FETCH_DIR / f"trees/{config.INSTALLED_VERSION}-{commit}"
+        if not tree.is_dir():
+            temporary = Path(f"{tree}.tmp")
+            shutil.rmtree(temporary, ignore_errors=True)
+            history.export_tree(repo, commit, temporary)
+            lib.rename_synced(temporary, tree)
+    except lib.Stop:
+        raise
+    except lib.FAILED:
+        # a crash can damage it, and the next run fetches it whole
+        shutil.rmtree(repo)
+        raise
+    point(config.IN_DIR / "repo", tree, f"{FETCH_DIR}/trees/")
 
 
 def read_gitlab_line() -> str:
@@ -105,21 +94,25 @@ def read_gitlab_line() -> str:
 
     The push is unchecked here, and only decides when to call GitLab.
     """
-    lines = lib.read(lib.IN_DIR / "values").splitlines()
+    lines = lib.read(config.IN_DIR / "values").splitlines()
     return ([line for line in lines if GITLAB.fullmatch(line)] or [""])[-1]
 
 
 def fetch(alerts: Alerts) -> int:
-    drop_cut_off_pushes(alerts.now)
     check_values_age(alerts)
-    gitlab = read_gitlab_line()
+    check_moved_addresses(alerts)
+    alerts.check_restart("web server")
+    # with the release, so the first push after an upgrade fetches
+    gitlab = f"{config.INSTALLED_VERSION} {read_gitlab_line()}"
     if not is_fetch_due(gitlab, alerts.now):
         return 0
     lib.write(FETCH_DIR / "last-fetch", str(alerts.now))
     try:
         fetch_proposals()
-        fetch_merge_requests()
-        lib.write(FETCH_DIR / "gitlab", gitlab)
+        changes = FETCH_DIR / "changes"
+        done = merge_requests.fetch(config.GITLAB_API, config.IN_DIR, changes)
+        # with no line saved, the next push fetches again
+        lib.write(FETCH_DIR / "gitlab", gitlab if done else "")
         failed = False
     except lib.FAILED as error:
         lib.log(f"fetch: content failed: {error}")

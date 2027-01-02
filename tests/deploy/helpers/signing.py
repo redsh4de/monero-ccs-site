@@ -96,7 +96,7 @@ def publish(
     tree: Path = REPO,
     signers: Sequence[str] = RELEASE_SIGNERS,
 ) -> Path:
-    """Publish tree as a signed release, as get_release fetches it; return its tar."""
+    """Publish tree as a signed release, laid out as on GitHub; return its tar."""
     folder = host / "download" / f"site-v{version}"
     folder.mkdir(parents=True)
     tar = folder / f"ccs-site-v{version}.tar"

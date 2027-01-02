@@ -10,9 +10,12 @@ from typing import NoReturn
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
+from mdit_py_plugins.anchors import anchors_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 
-from safety import REMOVED, shows_image, unlisted
+from checks.addresses import REMOVED, unlisted
+from checks.markup import shows_image
+from render.inputs import REPO
 
 TAGS = "details|summary|sup"
 ESCAPED_TAG = re.compile(rf"&lt;(/?({TAGS}))&gt;")
@@ -20,6 +23,7 @@ ALLOWED_TAG = re.compile(rf"</?({TAGS})>")
 ALLOWED_SCHEMES = ("http", "https", "mailto")
 SCHEME = re.compile(r"([a-z][a-z0-9+.-]*):", re.I)
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+LIST_TAG = re.compile(r'<(/?)(ol|ul|li)\b(?: start="(\d+)")?[^<>]*>')
 
 # characters, about three times the longest proposal's
 BODY_CAP = 100_000
@@ -43,8 +47,17 @@ class Markdown(MarkdownIt):
         scheme = SCHEME.match(probe)
         return scheme is None or scheme.group(1).lower() in ALLOWED_SCHEMES
 
-
-MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+    def normalizeLink(self, url: str) -> str:
+        """Return the URL as the link holds it, with what its author left out."""
+        if url.startswith("#"):
+            # as anchors_plugin writes a heading's id
+            url = url.lower()
+        elif url.startswith("www."):
+            url = f"https://{url}"
+        elif url.startswith("/uploads/"):
+            # as GitLab writes an image dropped into a merge request
+            url = f"{REPO}{url}"
+        return super().normalizeLink(url)
 
 
 def allow_tags(raw: str) -> str:
@@ -109,22 +122,45 @@ def narrow(tokens: list[Token]) -> None:
             unlisted(token.content, set(), 0)
         ):
             token.content = REMOVED
-        elif token.type == "ordered_list_open":
-            # its marker would show the number, which could end an address
-            token.attrs.pop("start", None)
         elif token.type in ("th_open", "td_open") and "style" in token.attrs:
             # a class, as the CSP blocks inline styles
             align = str(token.attrs.pop("style")).removeprefix("text-align:")
             token.attrs["class"] = f"align-{align}"
 
 
+MARKDOWN = Markdown("gfm-like", {"html": True}).use(footnote_plugin)
+MARKDOWN.core.ruler.push("narrow", lambda state: narrow(state.tokens))
+# an id on each heading, for links to it; after narrow(), so no id holds an address
+MARKDOWN.use(anchors_plugin, max_level=6)
+
+
+def numbered(page: str) -> str:
+    """Return the page with each list item's number in place of its tag.
+
+    A browser shows the number, which could be part of an address.
+    """
+    # the next number of each open list, and None for one with bullets
+    lists: list[int | None] = []
+
+    def shown(tag: re.Match[str]) -> str:
+        closes, name, start = tag.groups()
+        if name != "li" and closes:
+            lists.pop()
+        elif name != "li":
+            lists.append(int(start or 1) if name == "ol" else None)
+        elif not closes and (number := lists[-1]) is not None:
+            lists[-1] = number + 1
+            return str(number)
+        return tag[0]
+
+    return LIST_TAG.sub(shown, page)
+
+
 def to_html(markdown: str) -> str:
-    tokens = MARKDOWN.parse(markdown)
-    narrow(tokens)
-    page = MARKDOWN.renderer.render(tokens, MARKDOWN.options, {})
-    # narrow() checks each block alone, and guards/site.py also finds an address
+    page = MARKDOWN.render(markdown)
+    # narrow() checks each block alone, and checks/site.py also finds an address
     # split across blocks, or in an attribute such as a code block's language
-    if any(unlisted(page, set())):
+    if any(unlisted(numbered(page), set())):
         return f"<p>{REMOVED}</p>\n"
     return page
 
@@ -175,4 +211,4 @@ def render(markdown: str) -> str:
 
 
 # rendered once in the parent, so each child inherits what the first parse builds
-to_html("www.example.com 4" + "1" * 94)
+to_html("www.example.com 4" + "K" * 94)

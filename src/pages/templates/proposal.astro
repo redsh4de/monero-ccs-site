@@ -3,8 +3,10 @@ import ContributeBar from "@/components/pages/proposals/ContributeBar.astro";
 import ProposalMeta from "@/components/pages/proposals/ProposalMeta.astro";
 import ProposalSummary from "@/components/pages/proposals/ProposalSummary.astro";
 import BackLink from "@/components/ui/BackLink.astro";
+import Link from "@/components/ui/Link.astro";
 import Prose from "@/components/ui/Prose.astro";
 import SectionTabs from "@/components/ui/tabs/SectionTabs.astro";
+import { stages } from "@/data/stages";
 import Layout from "@/layouts/Layout.astro";
 
 // a template: the render passes one proposal as `it`, and its text as `body`
@@ -16,13 +18,22 @@ const meta = [
 const tabs = [
   { label: "Proposal" },
   { label: "Milestones" },
-  { label: "Payouts", when: "it.in_progress or it.completed" },
+  { label: "Payouts", when: "it.payouts or it.in_progress or it.completed" },
 ];
 ---
 
 <Layout title="[[ it.title ]]" description="[[ it.description ]]">
   <div class="proposal stage-[[ it.stage ]]">
-    <BackLink href="[[ it.back_href ]]">[[ it.back_label ]]</BackLink>
+    {
+      stages.map(({ name, slug, label }) => (
+        <>
+          <Fragment set:html={`[% if it.stage == '${name}' %]`} />
+          <BackLink href={`/${slug}/`}>{label}</BackLink>
+          [% endif %]
+        </>
+      ))
+    }
+    [% if not it.listed %]<BackLink href="/">Home</BackLink>[% endif %]
 
     <div class="columns">
       <div class="heading">
@@ -30,11 +41,14 @@ const tabs = [
         <ProposalMeta items={meta} />
         [% if it.address_missing %]<p class="no-address">
           The donation address isn't available right now.
+        </p>[% endif %] [% if not it.listed %]<p class="unlisted">
+          [[ it.description ]]{" "}
+          <a href="/how-to-ccs/#front-matter">The guide explains each field.</a>
         </p>[% endif %]
       </div>
 
       {/* on phones the bar is all a proposal without an address needs */}
-      [% if it.summary_heading %]<div
+      [% if it.listed %]<div
         class="side[% if it.funding and not it.open %] desktop-only[% endif %]"
       >
         <ProposalSummary />
@@ -45,28 +59,29 @@ const tabs = [
           <Prose>[[ body ]]</Prose>
           <div class="discussion">
             <h2>Community discussion and updates</h2>
-            <a
-              href="[[ it.gitlab_url ]]"
-              target="_blank"
-              rel="noopener noreferrer external"
+            <Link href="[[ it.gitlab_url ]]" external
+              >View community discussion, comments, and proposal updates on
+              GitLab</Link
             >
-              View community discussion, comments, and proposal updates on
-              GitLab
-            </a>
           </div>
         </Fragment>
 
         <Fragment slot="panel-1">
           [% if it.milestones %]<ol class="cards">
             [% for milestone in it.milestones %]<li class="milestone">
-              <h2>[[ milestone.name ]]</h2>
+              <h2>
+                [% if milestone.name %][[ milestone.name ]][% else %]Milestone
+                [[ loop.index ]][% endif %]
+              </h2>
               <span
                 class="status[% if milestone.finished %] stage-completed[% endif %]"
                 >[% if milestone.finished %]Finished[% else %]Unfinished[% endif
                 %]</span
               >
-              [% if milestone.funds %]<p>To be paid: [[ milestone.funds ]]</p>[%
-              endif %] [% if milestone.done %]<p>
+              [% if milestone.funds %]<p>
+                [% if milestone.finished %]Amount[% else %]To be paid[% endif
+                %]: [[ milestone.funds ]]
+              </p>[% endif %] [% if milestone.done %]<p>
                 Completion date: [[ milestone.done ]]
               </p>[% endif %]
             </li>[% endfor %]
@@ -76,8 +91,11 @@ const tabs = [
         <Fragment slot="panel-2">
           [% if it.payouts %]<ol class="cards">
             [% for payout in it.payouts %]<li class="payout">
-              <h2>[[ payout.date ]]</h2>
-              <span>Funds awarded: [[ payout.amount ]]</span>
+              <h2>[[ payout.date or "No date given" ]]</h2>
+              <span
+                >[% if payout.date %]Funds awarded[% else %]Amount[% endif %]:
+                [[ payout.amount ]]</span
+              >
             </li>[% endfor %]
           </ol>[% else %]<p class="empty">No payouts yet.</p>[% endif %]
         </Fragment>
@@ -124,10 +142,6 @@ const tabs = [
       font-size: var(--font-size-lg);
       font-weight: var(--font-weight-semibold);
     }
-
-    a {
-      color: var(--orange-text);
-    }
   }
 
   .empty {
@@ -171,6 +185,7 @@ const tabs = [
 
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
 
     p {
       grid-column: 1 / -1;
@@ -188,22 +203,25 @@ const tabs = [
   }
 
   /* phones only: desktop says so in the side card */
-  .no-address {
+  .no-address,
+  .unlisted {
     margin: 0;
     color: var(--text-secondary);
   }
 
-  @media (width < 1200px) {
+  @media screen and (width < 1200px) {
     .desktop-only {
       display: none;
     }
   }
 
-  @media (width >= 1200px) {
+  @media print, (width >= 1200px) {
     .no-address {
       display: none;
     }
+  }
 
+  @media (width >= 1200px) {
     .columns:has(.side) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) var(--summary-width);

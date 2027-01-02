@@ -4,7 +4,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from guards.release import tag_for, version_of
+from checks.release import tag_for, version_of
 
 
 def test_version_of_reads_the_version():

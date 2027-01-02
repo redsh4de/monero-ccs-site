@@ -5,23 +5,35 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from safety import clean, is_address, redact, unlisted
+from checks.addresses import clean, is_address, redact, unlisted
+
+GITLAB = "https://repo.getmonero.org/"
+REPO = f"{GITLAB}monero-project/ccs-proposals"
 
 
 @dataclass(frozen=True)
 class Wallet:
-    """One proposal's checked values from the backend."""
+    """One proposal's checked values from the backend, or what shows without them."""
 
-    raised: str = "0"
-    contributions: str = "0"
+    raised: str = "an unknown part"
+    contributions: str = ""
     address: str = ""
+
+
+@dataclass(frozen=True)
+class Merge:
+    """How a proposal's file came to its name, as far as the history tells."""
+
+    number: str = ""  # The merge request that added it
+    day: str = ""  # When that was merged
+    former: tuple[str, ...] = ()  # The file names it had before
 
 
 @dataclass(frozen=True)
 class Inputs:
     proposals: dict[str, str]  # File name without .md, to the file's text
     wallets: dict[str, Wallet]  # Proposal id, to its values
-    merged: dict[str, str]  # File name, to the merge request that added it
+    merged: dict[str, Merge]  # File name, to how it came to it
     merge_requests: list[dict]  # What the render reads of each open merge request
     general_fund: str  # The General Fund's address, or ""
     site_url: str
@@ -45,7 +57,7 @@ def usable_name(stem: str) -> bool:
         stem.isprintable()
         # the longest file name Linux file systems take, in bytes, with .html
         and len(stem.encode()) <= 255 - len(".html")
-        # as guards/site.py reads the path, so .html cannot complete an address
+        # as checks/site.py reads the path, so .html cannot complete an address
         and not any(unlisted(path, set(), 0))
     )
 
@@ -91,19 +103,18 @@ def read_addresses(path: Path) -> tuple[str, dict[str, str]]:
     return general_fund, qr_codes
 
 
-def read_merged(path: Path) -> Iterator[tuple[str, str]]:
-    """Yield the number and file name from each line of merged.tsv."""
+def read_merged(path: Path) -> Iterator[tuple[str, Merge]]:
+    """Yield the file name in each line of merged.tsv, and how it came to it."""
     # export_tree ends each line with \n, and a name may hold U+2028 and the like
-    for line in read_text(path).split("\n"):
-        number, _, name = line.partition("\t")
-        if number.isdigit() and name:
-            yield number, name
+    for line in read_text(path).split("\n")[:-1]:
+        number, day, name, *former = line.split("\t")
+        yield name, Merge(number, day, tuple(former))
 
 
 def read_merge_requests(folder: Path) -> list[dict]:
     """Return what the render reads of each open merge request, in GitLab's order."""
     entries = json.loads(read_text(folder / "open.json"))
-    # mrs.py writes nothing else, so anything else is corrupt, not no ideas
+    # merge_requests.py writes nothing else, so anything else is corrupt, not no ideas
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         raise ValueError("open.json: not a list of merge requests")
     mrs = []
@@ -111,7 +122,8 @@ def read_merge_requests(folder: Path) -> list[dict]:
     for mr in entries:
         adds = mr.get("adds")
         name = str(adds[0]) if isinstance(adds, list) and len(adds) == 1 else ""
-        name = redact(name)
+        # its length is checked first, as a long path takes long to redact
+        usable = name and usable_name(name.removesuffix(".md"))
         mrs.append(
             {
                 "iid": mr.get("iid"),
@@ -119,9 +131,7 @@ def read_merge_requests(folder: Path) -> list[dict]:
                 "author": redact(str(mr.get("author") or "")),
                 "web_url": clean(str(mr.get("web_url") or "")),
                 "created_at": clean(str(mr.get("created_at") or "")),
-                "adds": (
-                    [name] if name and usable_name(name.removesuffix(".md")) else []
-                ),
+                "adds": [redact(name)] if usable else [],
                 "upvotes": mr.get("upvotes", 0),
                 "downvotes": mr.get("downvotes", 0),
             }
@@ -136,9 +146,7 @@ def read(folder: Path) -> Inputs:
             path.stem: read_text(path) for path in proposal_files(folder / "proposals")
         },
         wallets=read_wallets(folder / "values"),
-        merged={
-            name: number for number, name in read_merged(folder / "mr" / "merged.tsv")
-        },
+        merged=dict(read_merged(folder / "mr" / "merged.tsv")),
         merge_requests=read_merge_requests(folder / "mr"),
         general_fund=general_fund,
         site_url=read_text(folder / "site").strip(),

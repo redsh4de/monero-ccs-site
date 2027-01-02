@@ -1,5 +1,6 @@
-"""A web server's folders and actions, as update.py sees them."""
+"""A web server's folders and actions, as publish.py sees them."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 from subprocess import CompletedProcess
 
+from checks.addresses import BASE58
 from harness import DEPLOY, EXAMPLE, REPO, replaced, run
 
 DIST = REPO / "dist"
@@ -19,8 +21,23 @@ A = next(
     for line in (EXAMPLE / "values").read_text().splitlines()
     if not line.endswith("address=-")
 )
-B = "8" + "B" * 94
-C = "8" + "C" * 94
+
+
+def address(seed: int) -> str:
+    """Return a valid subaddress, whose keys are this byte over and over."""
+    data = bytes([42, *[seed] * 64])
+    data += hashlib.new("keccak-256", data).digest()[:4]
+    text = ""
+    # Monero writes each 8 bytes as 11 characters, and the last 5 as 7
+    for start in range(0, len(data), 8):
+        block = data[start : start + 8]
+        number, size = int.from_bytes(block, "big"), 11 if len(block) == 8 else 7
+        text += "".join(BASE58[number // 58**i % 58] for i in reversed(range(size)))
+    return text
+
+
+# SPARE is on the signed list, for a proposal to come
+B, C, SPARE = map(address, (0xB0, 0xC0, 0xD0))
 
 
 def as_pushed(text: str, updated: int) -> str:
@@ -31,15 +48,12 @@ def as_pushed(text: str, updated: int) -> str:
 def lay_out(ccs: Path) -> None:
     """Lay out in ccs what fetch.py leaves: the example proposals and merge requests."""
     tree = ccs / "fetch/trees" / COMMIT
-    merge_requests = ccs / "fetch/mr-0000000000000000"
     shutil.copytree(EXAMPLE / "proposals", tree / "proposals")
     (tree / "mr").mkdir()
     shutil.copy(EXAMPLE / "mr/merged.tsv", tree / "mr")
-    merge_requests.mkdir()
-    shutil.copy(EXAMPLE / "mr/open.json", merge_requests)
     (ccs / "in").mkdir(exist_ok=True)
     (ccs / "in/repo").symlink_to(tree)
-    (ccs / "in/mr").symlink_to(merge_requests)
+    shutil.copy(EXAMPLE / "mr/open.json", ccs / "in")
 
 
 class WebServer:
@@ -74,8 +88,8 @@ class WebServer:
         text = as_pushed(text, self.pushed)
         (self.ccs / "in/values").write_text(edit(text) if edit else text)
 
-    def update(self, refusal: str | None = None, **env: str) -> CompletedProcess[str]:
-        script = self.lib / "current/deploy/web/update.py"
+    def publish(self, refusal: str | None = None, **env: str) -> CompletedProcess[str]:
+        script = self.lib / "current/deploy/web/publish.py"
         return run(script, refusal=refusal, env={"CCS_DIR": str(self.ccs), **env})
 
     def applied(self) -> int:

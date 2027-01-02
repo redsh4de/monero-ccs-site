@@ -22,7 +22,6 @@ const fullTitle = title ? `${title} | Monero CCS` : "Monero CCS";
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="generator" content={Astro.generator} />
 
     <link
       rel="preload"
@@ -64,6 +63,8 @@ const fullTitle = title ? `${title} | Monero CCS` : "Monero CCS";
       <slot />
     </main>
     <Footer />
+    {/* read out with each link that leaves the site */}
+    <span id="new-tab" class="new-tab">Opens in a new tab</span>
   </body>
 </html>
 

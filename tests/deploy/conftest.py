@@ -48,7 +48,7 @@ def rendered(web, sign_list) -> WebServer:
     web.install(1)
     sign_list(A)
     web.push()
-    web.update()
+    web.publish()
     return web
 
 

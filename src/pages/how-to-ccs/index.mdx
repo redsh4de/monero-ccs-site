@@ -2,21 +2,19 @@
 layout: ../../layouts/ContentLayout.astro
 title: How to submit a CCS proposal
 lead: The CCS utilizes git, and Monero’s Gitlab instance for proposal tracking.
+description: How to write a proposal for the Monero Community Crowdfunding System, and submit it on GitLab.
 ---
 
-import { Image } from "astro:assets";
-
-import newBranchSuccess from "@/assets/how-to/new-branch-success.avif";
 import CodeSample from "@/components/pages/how-to-ccs/CodeSample.astro";
 import CodeSamples from "@/components/pages/how-to-ccs/CodeSamples.astro";
 import Field from "@/components/pages/how-to-ccs/Field.astro";
 import AccordionItem from "@/components/ui/accordion/AccordionItem.astro";
 import Callout from "@/components/ui/Callout.astro";
 import PageSection from "@/components/ui/layout/PageSection.astro";
-import ProseLink from "@/components/ui/ProseLink.astro";
+import Link from "@/components/ui/Link.astro";
 import SectionTabs from "@/components/ui/tabs/SectionTabs.astro";
 
-export const components = { a: ProseLink };
+export const components = { a: Link };
 
 **Note:** Read the [What is the CCS and What Are Its Rules and Expectations](/what-is-ccs/#ccs-rules-and-expectations) page before continuing!
 
@@ -50,11 +48,7 @@ Then click on New Branch.
 
 Fill in the "Branch Name" on the next screen by naming it something similar to your proposal. No spaces are allowed though. Leave the other field as is (it should say "Master") and click Create Branch. You should be taken back to your repository, but now on the new branch, as evidenced by seeing the name of your new branch on the screen. A screenshot is provided below to show where you would see it.
 
-<Image
-  id="new-branch-success"
-  src={newBranchSuccess}
-  alt="Hooray! You're on your new branch."
-/>
+![Hooray! You're on your new branch.](../../assets/how-to/new-branch-success.avif)
 
 </AccordionItem>
 <AccordionItem title="3. Make the proposal file" open>
@@ -66,7 +60,7 @@ From here, you're going to click on the + button near the top center of your scr
 On this new screen, fill in the File Name field with a descriptive title that includes your name, or online handle, is relevant to your proposal, and ends in `.md`. As an example, if Diego "rehrar" Salazar was to make a proposal asking for funding so I can make videos for Monero, I might title the file `rehrar-make-videos-for-monero.md`.
 
 </AccordionItem>
-<AccordionItem title="4. Front matter" open>
+<AccordionItem title="4. Front matter" id="front-matter" open>
 
 Before you begin writing your proposal, however, you must copy the following template and paste it onto the top of your file:
 
@@ -139,10 +133,10 @@ Fill this template out as follows:
 
 <dl>
 <Field name="layout:">Do NOT touch this field.</Field>
-<Field name="title:">Fill this in with a descriptive title of what your proposal wants to accomplish. Copy this field into a notepad program, as the EXACT title will be used in Step 6.</Field>
+<Field name="title:">Fill this in with a descriptive title of what your proposal wants to accomplish. Copy this field into a notepad program, as the EXACT title will be used in Step 6. Put a title with a colon in quotes: `title: "Spaceship: phase two"`.</Field>
 <Field name="author:">Put your name or handle here.</Field>
 <Field name="date:">Put the date you are proposing and submitting this to the community in the following format: `January 31, 2019`.</Field>
-<Field name="amount:">Put the amount of Monero you are requesting to complete this.</Field>
+<Field name="amount:">Put the amount of Monero you are requesting to complete this. Write it without commas, such as `18000` or `97.5`.</Field>
 <Field name="milestones:">
 
 Do not put anything after Milestones directly, but rather the fields that follow it. Copy and paste from one dash (`-`) to the other, depending on how many milestones your proposal will take. So if you have four milestones, you should put the following:
@@ -274,7 +268,9 @@ Locate the dropdown with all of your active branches, click it, and select the b
 
 ![Branches dropdown](../../assets/how-to/edit-find-branch.avif)
 
-Once you are on the page with the correct branch, as evidenced by the name of the branch showing (see [the last screenshot in step 2](#new-branch-success) of the step-by-step instruction to see where) find and select the file of your proposal (this is why descriptive branch and file names are important).
+Once you are on the page with the correct branch, as evidenced by the name of the branch showing, find and select the file of your proposal (this is why descriptive branch and file names are important).
+
+![The name of your branch, above the files](../../assets/how-to/new-branch-success.avif)
 
 ### Editing the file
 
