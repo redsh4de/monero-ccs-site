@@ -1,6 +1,7 @@
-"""release.py's checks that need no network: its downloads, builds and attestations."""
+"""release.py's checks that need no network: its downloads, builds and signatures."""
 
 import multiprocessing
+import os
 import re
 import runpy
 import shutil
@@ -12,7 +13,7 @@ import pytest
 
 from fetching import git, new_repository
 from harness import DEPLOY, REPO, run, stand_in
-from signing import publish
+from signing import first_signed, publish
 
 PAST = ["--faked-system-time", "20250101T000000"]
 
@@ -22,7 +23,7 @@ def release_py(function: str, *args):
 
     Loading release.py replaces the deploy's modules, so this process keeps its own.
     """
-    with multiprocessing.get_context("fork").Pool(1) as pool:
+    with multiprocessing.get_context("spawn").Pool(1) as pool:
         return pool.apply(call, (function, *args))
 
 
@@ -30,48 +31,47 @@ def call(function: str, *args):
     return runpy.run_path(str(DEPLOY / "signer/release.py"))[function](*args)
 
 
-def attestation(folder: Path, keys, *signers: str) -> Path:
-    """Write release 1's SHA256SUMS into folder, signed by each signer; return folder."""
-    folder.mkdir(parents=True)
-    (folder / "SHA256SUMS").write_text(f"{'0' * 64}  ccs-site-v1.tar\n")
-    keys.sign(folder / "SHA256SUMS", *signers)
-    return folder
-
-
-def test_a_release_signers_attestation_counts(keys, release_keyring, tmp_path):
-    folder = attestation(tmp_path / "signer-a", keys, "signer-a")
-    assert release_py("is_release_signer", release_keyring, folder)
-
-
-def test_an_attestation_by_an_expired_signer_key_does_not_count(keys, tmp_path):
-    keys.gpg(*PAST, "--quick-gen-key", "lapsed-signer", "ed25519", "sign", "1d")
-    folder = attestation(tmp_path / "lapsed", keys)
-    sums = folder / "SHA256SUMS"
-    sign = ["--local-user", "lapsed-signer", "--detach-sign", "--armor", "-o-", sums]
-    (folder / "SHA256SUMS.asc").write_bytes(keys.gpg(*PAST, *sign))
-    keyring = keys.keyring(tmp_path / "keyring.gpg", "lapsed-signer")
-    assert not release_py("is_release_signer", keyring, folder)
-
-
-def test_an_attestation_that_adds_an_unknown_signature_does_not_count(
-    keys, release_keyring, tmp_path
-):
-    folder = attestation(tmp_path / "mallory", keys, "signer-a", "outsider")
-    assert not release_py("is_release_signer", release_keyring, folder)
-
-
-def test_no_unknown_signature_rides_into_the_release_on_a_signers_one(
-    keys, release_keyring, tmp_path
-):
-    attestations = tmp_path / "attestations"
-    own = attestation(attestations / "signer-a", keys, "signer-a")
-    attestation(attestations / "mallory", keys, "signer-a", "outsider")
-    out = tmp_path / "out"
+@pytest.fixture
+def signed(server, keys, release_keyring, tmp_path, monkeypatch) -> SimpleNamespace:
+    """Return a build of release 1, which signer-a has signed on the release host."""
+    monkeypatch.setenv("RELEASES", server.url)
+    first = first_signed(server.state / "download/site-v1", keys, "signer-a")
+    out = tmp_path / "release-site-v1"
     out.mkdir()
-    (out / "SHA256SUMS").write_bytes((own / "SHA256SUMS").read_bytes())
-    build = SimpleNamespace(out=out, keyring=release_keyring)
-    trusted = release_py("compare_attestations", build, attestations)
-    assert trusted == (own / "SHA256SUMS.asc").read_bytes()
+    shutil.copy(first / "SHA256SUMS", out)
+    return SimpleNamespace(
+        version=1,
+        tag="site-v1",
+        out=out,
+        work=tmp_path,
+        keyring=release_keyring,
+        signature=first / "SHA256SUMS.asc",
+    )
+
+
+def test_the_second_signer_gets_the_first_signers_signature(signed):
+    assert release_py("get_signature", signed) == signed.signature.read_bytes()
+
+
+def test_a_release_that_no_signer_signed_is_not_signed(signed, keys):
+    """Whoever can edit the release could put any file there."""
+    keys.sign(signed.signature.with_suffix(""), "outsider")
+    with pytest.raises(Exception, match="no current release signer signed the site-v1"):
+        release_py("get_signature", signed)
+
+
+def test_a_github_that_fails_does_not_mean_that_nobody_signed(signed, server):
+    (server.state / "fail").write_text("500")
+    with pytest.raises(Exception, match="can't download"):
+        release_py("get_signature", signed)
+
+
+@pytest.mark.parametrize("scheme", ["http", "file"])
+def test_the_first_signer_finds_no_signature(scheme, signed, server, monkeypatch):
+    signed.signature.unlink()
+    if scheme == "file":
+        monkeypatch.setenv("RELEASES", f"file://{server.state}")
+    assert release_py("get_signature", signed) == b""
 
 
 def test_the_review_cuts_only_long_unchanged_runs():
@@ -129,9 +129,8 @@ def test_only_the_scripts_of_the_release_before_run(keys, release_keyring, tmp_p
     git(repo, "commit", "-q", "-m", "x")
     git(repo, "tag", "site-v2")
     env = {"RELEASES": f"file://{tmp_path}/releases", "KEYRING": str(release_keyring)}
-    env["ATTESTATIONS_REF"] = "refs/heads/master"
     script = DEPLOY / "signer/release.py"
-    ran = run(script, "site-v2", "bob", cwd=repo, env=env).stdout
+    ran = run(script, "site-v2", cwd=repo, env=env).stdout
     assert "ran read\n" in ran and "ran unread\n" not in ran
 
 
@@ -168,16 +167,30 @@ def test_the_first_release_is_shown_whole(tmp_path, capfd):
     assert [name for name in names if f"  +all of {name}$" not in shown] == []
 
 
-@pytest.mark.parametrize("answer", ["", "n", "not yet"])
-def test_anything_but_a_clear_yes_signs_nothing(answer, keys, tmp_path):
-    out = attestation(tmp_path / "release-site-v1", keys)
+def sign(build, keys, answer: str, first: bytes = b"", refusal: str | None = None):
+    """Run sign_release on the build, as signer-a, and answer its question."""
     script = f"""import runpy
 from pathlib import Path
 release = runpy.run_path("{DEPLOY}/signer/release.py")
-build = release["Build"](1, "bob", Path("none"), Path("{tmp_path}"), "0")
-release["sign_release"](build, b"")"""
+build = release["Build"](1, Path("{build.keyring}"), Path("{build.work}"), "0")
+release["lib"].main(lambda: release["sign_release"](build, {first!r}))"""
+    options = {"input": f"{answer}\n", "cwd": build.work, "refusal": refusal}
     env = {"GNUPGHOME": str(keys.home)}
-    command = [sys.executable, "-c", script]
-    said = run(*command, input=f"{answer}\n", cwd=tmp_path, env=env).stdout
-    assert said.endswith("Not signed.\n")
-    assert not (out / "attestations").exists()
+    return run(sys.executable, "-c", script, env=env, **options).stdout
+
+
+@pytest.mark.parametrize("answer", ["", "n", "not yet"])
+def test_anything_but_a_clear_yes_signs_nothing(answer, signed, keys):
+    assert sign(signed, keys, answer).endswith("Not signed.\n")
+    assert os.listdir(signed.out) == ["SHA256SUMS"]
+
+
+def test_one_signer_twice_is_not_two(signed, keys):
+    first = signed.signature.read_bytes()
+    sign(signed, keys, "y", first, refusal="site-v1 still needs another signer")
+
+
+def test_a_key_that_is_not_in_the_keyring_signs_nothing(signed, keys, tmp_path):
+    signed.keyring = keys.keyring(tmp_path / "keyring.gpg", "signer-b")
+    sign(signed, keys, "y", refusal="your key isn't a current key in")
+    assert os.listdir(signed.out) == ["SHA256SUMS"]

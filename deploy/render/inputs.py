@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from checks.addresses import clean, is_address, redact, unlisted
+from shared.config import GITLAB, PROPOSALS
 
-GITLAB = "https://repo.getmonero.org/"
-REPO = f"{GITLAB}monero-project/ccs-proposals"
+REPO = f"{GITLAB}{PROPOSALS}"
 
 
 @dataclass(frozen=True)

@@ -1,29 +1,20 @@
-#!/usr/bin/python3 -I
-"""Fetch GitLab's open merge requests and the files each one adds.
-
-Usage: merge_requests.py <project-api> <out-dir> <cache-dir>
-
-  <project-api>  GitLab's API address for ccs-proposals, GITLAB_API in config.py;
-                 the list comes from the GraphQL API on the same host
-  <out-dir>      where open.json goes
-  <cache-dir>    the files each merge request adds, kept between runs
-
-curl takes its proxy from ALL_PROXY.
-
-Exit: 0 written, 1 when GitLab's list cannot be read whole, 2 usage, 3 written, but
-the files of a merge request that just changed are missing.
-"""
+"""Fetch GitLab's open merge requests and the files each one adds."""
 
 import json
 import os
 import re
+import signal
 import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import unquote
 
+from checks.common import JSON_ERRORS
+from shared import lib
+
+# seconds, inside the limit of both units that fetch, so their alerts still go out
+LIMIT = 420
 MAX_ENTRIES = 1000
 # 100 merge requests, each with only the short fields asked for
 LIST_CAP = 1_000_000
@@ -123,7 +114,7 @@ def cached_files(api: str, iid: int, path: Path) -> list[str]:
         try:
             files = added_files(api, iid)
         except (subprocess.CalledProcessError, ValueError):
-            print(f"merge requests: !{iid}'s files didn't load", file=sys.stderr)
+            lib.log(f"merge requests: !{iid}'s files didn't load")
             return []
         write(path, "".join(f"{name}\n" for name in files))
     return path.read_text(encoding="utf-8").split("\n")[:-1]
@@ -139,30 +130,30 @@ def is_recent(updated: object) -> bool:
         return False
 
 
+def out_of_time(*_: object) -> NoReturn:
+    raise lib.Stop(f"GitLab took over {LIMIT} s")
+
+
 def fetch(api: str, out: Path, cache: Path) -> bool:
-    """Run this script, in at most 420 s, and return whether it is worth no retry.
+    """Write GitLab's open merge requests to out/open.json.
 
-    The files each merge request adds stay in cache, so a run cut short helps the next.
+    Return False when the files of one that just changed are still missing. Raise Stop
+    when the list cannot be read whole, or after LIMIT. The files that each one adds
+    stay in cache, so a run cut short helps the next.
     """
-    command = ["timeout", "420", __file__, api, str(out), str(cache)]
-    status = subprocess.run(command).returncode
-    if status not in (0, 3):
-        raise subprocess.CalledProcessError(status, command)
-    return status == 0
-
-
-def main(argv: list[str]) -> int:
-    if len(argv) != 3:
-        print(__doc__, file=sys.stderr, end="")
-        return 2
-    api, out, cache = argv[0], Path(argv[1]), Path(argv[2])
-
+    signal.signal(signal.SIGALRM, out_of_time)
+    signal.alarm(LIMIT)
     try:
-        entries = open_merge_requests(api)
-    except (subprocess.CalledProcessError, ValueError) as error:
-        print(f"merge requests: GitLab's list didn't load: {error}", file=sys.stderr)
-        return 1
+        return write_open(api, out, cache)
+    except (subprocess.CalledProcessError, *JSON_ERRORS) as error:
+        raise lib.Stop(f"GitLab's list didn't load: {error}") from error
+    finally:
+        signal.alarm(0)
 
+
+def write_open(api: str, out: Path, cache: Path) -> bool:
+    """Write open.json as fetch does, with no time limit."""
+    entries = open_merge_requests(api)
     cache.mkdir(parents=True, exist_ok=True)
     used, merge_requests, waits = set(), [], False
     for mr in entries:
@@ -194,8 +185,4 @@ def main(argv: list[str]) -> int:
             old.unlink()
 
     write(out / "open.json", json.dumps(merge_requests, ensure_ascii=False))
-    return 3 if waits else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    return not waits

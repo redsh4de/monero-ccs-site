@@ -2,21 +2,22 @@
 
 import os
 from pathlib import Path
+from urllib.parse import quote
 
 DEPLOY = Path(__file__).resolve().parents[1]
 # an installed DEPLOY is releases/<N>/deploy, so the release's folder name is its number
 INSTALLED_DIR = DEPLOY.parent
 INSTALLED_VERSION = INSTALLED_DIR.name
-# defaults for ccs.getmonero.org, which /etc/ccs/config overrides. SITE does not move
-# the names in nginx.conf and site-hosts, which only a release changes.
+GITLAB = "https://repo.getmonero.org/"
+PROPOSALS = "monero-project/ccs-proposals"
+# defaults for ccs.getmonero.org, which /etc/ccs/config overrides. SITE and CCS_DIR do
+# not move the names and folders in nginx.conf, site-hosts and the units, which only a
+# release changes.
 CCS_DIR = Path(os.environ.get("CCS_DIR", "/var/lib/ccs"))
 GITLAB_API = os.environ.get(
-    "GITLAB_API",
-    "https://repo.getmonero.org/api/v4/projects/monero-project%2Fccs-proposals",
+    "GITLAB_API", f"{GITLAB}api/v4/projects/{quote(PROPOSALS, safe='')}"
 )
-PROPOSALS_GIT = os.environ.get(
-    "PROPOSALS_GIT", "https://repo.getmonero.org/monero-project/ccs-proposals.git"
-)
+PROPOSALS_GIT = os.environ.get("PROPOSALS_GIT", f"{GITLAB}{PROPOSALS}.git")
 SITE = os.environ.get("SITE", "https://ccs.getmonero.org")
 ETC = Path("/etc/ccs")
 RELEASE_SIGNERS = ETC / "release-signers.gpg"

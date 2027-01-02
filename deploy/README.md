@@ -81,9 +81,6 @@ machines:
      key.
    - `ccs-site-vN.tar: OK`.
 
-   `gpgv` cannot check the signature of a builder whose key you do not hold. That is
-   fine.
-
 3. Unpack it in the same folder:
 
    ```sh

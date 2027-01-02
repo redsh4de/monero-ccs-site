@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from fetching import git
+from fetching import cut_limit, git
 from harness import DEPLOY, EXAMPLE, run, stand_in
 from monitoring import SiteServer, certificate
 
@@ -257,18 +257,21 @@ def test_a_failed_git_rev_parse_fails_the_fetch(fetched, tmp_path):
 def test_a_gitlab_slower_than_the_steps_limit_fails_the_fetch(
     fetched, tmp_path, command, slow
 ):
-    """A stand-in cuts each limit to 1 s, and logs the real ones.
+    """Each limit is cut to 1 s, and the real ones are logged.
 
     A new commit makes the run take every step.
     """
     limits = tmp_path / "limits"
+    deploy = shutil.copytree(DEPLOY, tmp_path / "1/deploy")
+    limits.write_text(f"{cut_limit(deploy)}\n")
     short = f'#!/bin/sh\necho "$1" >>{limits}\nshift\nexec /usr/bin/timeout 1 "$@"\n'
     stand_in(tmp_path / "bin", "timeout", short)
     fetched.commit("new-one.md")
     fetched.values(32)
     script = f'case "$*" in {slow}) sleep 60 ;; esac\nexec /usr/bin/{command} "$@"\n'
     path = stand_in(tmp_path / "bin", command, f"#!/bin/sh\n{script}")
-    fetched.fetch(refusal="fetch: content failed", PATH=path)
+    env = {**fetched.env, "PATH": path}
+    run(deploy / "web/fetch.py", refusal="fetch: content failed", env=env)
     assert (fetched.alerts / "fetch").exists()
     unit = (DEPLOY / "web/ccs-fetch.service").read_text()
     units_limit = int(re.search(r"^TimeoutStartSec=(\d+)$", unit, re.M)[1])

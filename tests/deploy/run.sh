@@ -3,7 +3,7 @@
 #
 # Usage: tests/deploy/run.sh [<test file>...]
 #        run from the repo's root; with no file, it runs every one but
-#        test_release.py, which builds the site eight times.
+#        test_release.py, which builds the site many times.
 #
 # Exit: 0 when every file passes, 1 when any fails.
 set -eu
