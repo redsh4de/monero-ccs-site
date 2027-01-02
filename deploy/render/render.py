@@ -1,3 +1,4 @@
+#!/usr/bin/python3 -I
 """Render the site's data pages from the input folder.
 
 Usage: render.py <input-dir> <templates-dir> <out-dir>
@@ -6,8 +7,7 @@ Usage: render.py <input-dir> <templates-dir> <out-dir>
   <templates-dir>  the Jinja templates, dist/templates in a release
   <out-dir>        where the pages go
 
-Also writes <out-dir>.spans, where each proposal page holds its body, for
-guards/site.py.
+Prints, as JSON, where each proposal page holds its body, for checks/site.py.
 """
 
 import itertools
@@ -22,13 +22,11 @@ import jinja2.sandbox
 from jinja2 import nodes
 from markupsafe import Markup
 
-# python3 -I leaves this folder off the import path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bodies  # noqa: E402
-import content  # noqa: E402
-import inputs  # noqa: E402
-import qr  # noqa: E402
-import safety  # noqa: E402
+MODULES = Path(__file__).resolve().parents[1] / "shared/modules.py"
+exec(compile(MODULES.read_bytes(), MODULES, "exec"), {"__file__": str(MODULES)})
+from checks import addresses, qr
+from render import bodies, content, inputs
+from render.inputs import page_file
 
 # all a template may use, so no page shows chance, such as a random pick, and
 # the monitor renders the same site
@@ -37,6 +35,9 @@ NODES = tuple(
     for name in "Output TemplateData If For Name Const Getattr Getitem Compare"
     " Operand And Or Not".split()
 )
+
+# how often leaving values out may join others into an address, before all go
+PASSES = 5
 
 # bytes, about seven times the whole site, so a template cannot fill the disk
 OUTPUT_CAP = 100_000_000
@@ -58,16 +59,14 @@ def check_template(template: nodes.Template, name: str) -> None:
 def shown(value: object) -> Markup:
     """Return a printed value as the page holds it: escaped, without bidi controls."""
     if isinstance(value, str):
-        value = value.translate(safety.BIDI_CONTROLS)
+        value = value.translate(addresses.BIDI_CONTROLS)
     return Markup.escape(value)
 
 
 class Render:
-    """One run of the render: the listed addresses, and how much its pages hold."""
+    """One run of the render, which counts how much its pages hold."""
 
-    def __init__(self, listed: set[str]) -> None:
-        self.listed = listed
-        self.spent = 0
+    spent = 0
 
     def spend(self, size: int) -> None:
         """Count bytes of the pages, and stop the render once they pass OUTPUT_CAP."""
@@ -76,14 +75,21 @@ class Render:
             sys.exit(f"render: the pages hold more than {OUTPUT_CAP} bytes")
 
     def fill(
-        self, template: jinja2.Template, values: Mapping[str, object], decodes: int = 1
+        self,
+        template: jinja2.Template,
+        values: Mapping[str, object],
+        address: str = "",
+        decodes: int = 1,
     ) -> tuple[str, dict[str, range]]:
-        """Return the page, and where each value that it prints lies."""
+        """Return the page, and where each value that it prints lies.
+
+        The page shows no donation address but the one given.
+        """
         parts = []
         for part in template.generate(values):
             self.spend(len(part.encode()))
             parts.append(part)
-        return kept(parts, self.listed, decodes)
+        return kept(parts, {address} - {""}, decodes)
 
 
 # so Jinja calls this as it renders, for constants too
@@ -119,28 +125,31 @@ def templates(folder: Path, names: list[str]) -> dict[str, jinja2.Template]:
     return {**pages, "feed": env.from_string(FEED)}
 
 
-def kept(
-    parts: list[str], listed: set[str], decodes: int = 1
-) -> tuple[str, dict[str, range]]:
+def kept(parts: list[str], own: set[str], decodes: int) -> tuple[str, dict[str, range]]:
     """Return the parts as one text, and where each printed value lies in it.
 
-    A value that shows an address the list lacks, alone or with the text near it,
-    is left out, so no data makes guards/site.py refuse a file.
+    A value that shows an address not its own, alone or with the text near it,
+    is left out, so no data makes checks/site.py refuse a file.
     """
     values = {i: part for i, part in enumerate(parts) if isinstance(part, Markup)}
-    may_go = [i for i, value in values.items() if not stays(value, listed, decodes)]
-    for passes in range(2):
+    may_go = [i for i, value in values.items() if not stays(value, own, decodes)]
+    for _ in range(PASSES):
         text, spans = joined(parts)
-        found = list(safety.unlisted(text, listed, decodes))
-        out = [
-            i
-            for i in may_go
-            if any(s < spans[i].stop and spans[i].start < e for _, s, e in found)
-        ]
+        out = []
+        for _, start, end in addresses.unlisted(text, own, decodes):
+            within = [
+                i
+                for i in may_go
+                if parts[i] and start < spans[i].stop and spans[i].start < end
+            ]
+            # its ends, as what lies between them can be anyone's
+            out += within[:1] + within[-1:]
         if not out:
             break
-        # on a second find, every value that may go goes, so no data can chain finds
-        for i in may_go if passes else out:
+        for i in out:
+            parts[i] = ""
+    else:
+        for i in may_go:
             parts[i] = ""
     text, spans = joined(parts)
     return text, {value: spans[i] for i, value in values.items()}
@@ -152,10 +161,10 @@ def joined(parts: list[str]) -> tuple[str, list[range]]:
     return "".join(parts), [range(*pair) for pair in itertools.pairwise(ends)]
 
 
-def stays(text: str, listed: set[str], decodes: int) -> bool:
-    """Return whether a value stays, such as a wallet's link: a listed address only."""
-    return not listed.isdisjoint(safety.ADDRESS.findall(text)) and not any(
-        safety.unlisted(text, listed, decodes)
+def stays(text: str, own: set[str], decodes: int) -> bool:
+    """Return whether a value stays, such as a wallet's link: the page's own address."""
+    return not own.isdisjoint(addresses.ADDRESS.findall(text)) and not any(
+        addresses.unlisted(text, own, decodes)
     )
 
 
@@ -181,7 +190,7 @@ def feed_items(
         {
             "title": it.title,
             "link": site_url + it.url,
-            "date": format_datetime(it.day) if it.day else "",
+            "date": format_datetime(it.opened) if it.opened else "",
             # a reader shows it as HTML, so it is escaped here and again as it prints
             "description": escape(
                 f"Raised {it.raised} of {it.amount} XMR, by {it.author}"
@@ -196,32 +205,40 @@ def write_proposals(
     template: jinja2.Template,
     proposals: list[content.Proposal],
     out: Path,
-) -> None:
-    """Write each proposal's page and where its body lies."""
+) -> dict[str, list[int]]:
+    """Write each proposal's page, and return where its body lies."""
     spans = {}
-    Path(f"{out}.spans").unlink(missing_ok=True)
     for proposal in proposals:
         body = Markup(bodies.render(proposal.markdown))
-        text, values = run.fill(template, {"it": proposal, "body": body})
+        page = {"it": proposal, "body": body}
+        text, values = run.fill(template, page, proposal.address)
         at = values.get(shown(body), range(0))
         spans[proposal.file] = [at.start, at.stop]
         write(out / proposal.file, text)
-    # JSON, as a proposal's file name may hold any character
-    write(Path(f"{out}.spans"), json.dumps(spans))
+    return spans
 
 
 def write_lists(
-    run: Render, pages: dict[str, jinja2.Template], site: content.Site, out: Path
+    run: Render,
+    pages: dict[str, jinja2.Template],
+    site: content.Site,
+    site_url: str,
+    out: Path,
 ) -> None:
-    """Write the home, stage and donate pages, and the projects JSON."""
+    """Write the home, stage, donate and moved pages, and the projects JSON."""
     shared = {"counts": site.counts, "home": site.home}
     write(out / "index.html", run.fill(pages["home"], shared)[0])
     for page, cards in site.stage_pages.items():
         text, _ = run.fill(pages[page], {"cards": cards, **shared})
         write(out / page / "index.html", text)
-    donate, _ = run.fill(pages["donate"], {"it": {"address": site.general_fund}})
+    for name, proposal in site.moved.items():
+        text, _ = run.fill(pages["moved"], {"it": proposal})
+        write(out / page_file(name), text)
+    fund = site.general_fund
+    donate, _ = run.fill(pages["donate"], {"it": {"address": fund}}, fund)
     write(out / "donate" / "index.html", donate)
-    write(out / "index.php" / "projects", json.dumps({"data": site.projects}))
+    projects = [proposal.project(site_url) for proposal in site.listed]
+    write(out / "index.php" / "projects", json.dumps({"data": projects}))
 
 
 def write_qr_codes(addresses: set[str], codes: dict[str, str], out: Path) -> None:
@@ -241,15 +258,17 @@ def main() -> None:
 
     given = inputs.read(in_dir)
     site = content.build(given)
-    run = Render(set(given.qr_codes))
-    names = ["home", "proposal", "donate", *site.stage_pages]
+    run = Render()
+    names = ["home", "proposal", "moved", "donate", *site.stage_pages]
     pages = templates(template_dir, names)
-    write_proposals(run, pages["proposal"], site.proposals, out)
-    write_lists(run, pages, site, out)
+    spans = write_proposals(run, pages["proposal"], site.proposals, out)
+    write_lists(run, pages, site, given.site_url, out)
     items = feed_items(site.in_stage("funding-required"), given.site_url)
-    feed, _ = run.fill(pages["feed"], {"site": given.site_url, "items": items}, 2)
+    values = {"site": given.site_url, "items": items}
+    feed, _ = run.fill(pages["feed"], values, decodes=2)
     write(out / "feed.xml", feed)
     write_qr_codes(site.addresses_shown, given.qr_codes, out)
+    print(json.dumps(spans))
 
 
 if __name__ == "__main__":

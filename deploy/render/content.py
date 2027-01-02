@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import quote
 
-from inputs import Inputs, Wallet
-from proposals import GITLAB, STAGES, Proposal, shown_date
+from render.inputs import GITLAB, Inputs, Merge, Wallet, usable_name
+from render.proposals import Proposal, shown_date
 
 HOME_CARDS = 4
 
@@ -18,7 +18,6 @@ class Idea:
     date: str
     upvotes: int
     downvotes: int
-    created: str  # As GitLab sent it, for sorting
 
     # Read by the card template, like a proposal's fields.
     stage = "idea"
@@ -42,10 +41,12 @@ class Site:
     @property
     def stage_pages(self) -> dict[str, list[Proposal] | list[Idea]]:
         """Each stage page's path, also its template's name, mapped to its cards."""
-        pages: dict[str, list[Proposal] | list[Idea]] = {"ideas": self.ideas}
-        for name, stage in STAGES.items():
-            pages[stage.page] = self.in_stage(name)
-        return pages
+        return {
+            "ideas": self.ideas,
+            "funding-required": self.in_stage("funding-required"),
+            "work-in-progress": self.in_stage("work-in-progress"),
+            "completed-proposals": self.in_stage("completed"),
+        }
 
     @property
     def counts(self) -> dict[str, int]:
@@ -55,14 +56,22 @@ class Site:
     def home(self) -> dict:
         funding = [proposal for proposal in self.listed if proposal.funding]
         return {
-            "needs_funding": [p for p in funding if p.open][:HOME_CARDS],
+            "needs_funding": [p for p in funding if not p.fully_funded][:HOME_CARDS],
             "funding_count": len(funding),
             "see_all": len(funding) > HOME_CARDS,
         }
 
     @property
-    def projects(self) -> list[dict]:
-        return [proposal.project() for proposal in self.listed]
+    def moved(self) -> dict[str, Proposal]:
+        """Each name that a renamed proposal had, mapped to the proposal."""
+        names = {
+            name.removesuffix(".md"): proposal
+            for proposal in self.proposals
+            for name in proposal.merge.former
+            if is_new_proposal(name)
+        }
+        taken = {proposal.slug for proposal in self.proposals}
+        return {n: p for n, p in names.items() if n not in taken and usable_name(n)}
 
     @property
     def addresses_shown(self) -> set[str]:
@@ -83,20 +92,19 @@ def is_new_proposal(name: str) -> bool:
 
 
 def open_ideas(merge_requests: list[dict], slugs: set[str]) -> list[Idea]:
-    """Return the ideas among the open merge requests, newest first."""
-    ideas, taken = [], set()
+    """Return the ideas among the open merge requests, in GitLab's order."""
+    ideas = []
     for mr in merge_requests:
         if len(mr["adds"]) != 1:
             continue
         name = mr["adds"][0]
         slug = name.removesuffix(".md")
-        if not is_new_proposal(name) or slug in slugs or name in taken:
+        if not is_new_proposal(name) or slug in slugs:
             continue
         try:
             created = datetime.fromisoformat(mr["created_at"])
         except ValueError:
             continue
-        taken.add(name)
         ideas.append(
             Idea(
                 title=mr["title"],
@@ -105,10 +113,9 @@ def open_ideas(merge_requests: list[dict], slugs: set[str]) -> list[Idea]:
                 date=shown_date(created),
                 upvotes=mr["upvotes"],
                 downvotes=mr["downvotes"],
-                created=mr["created_at"],
             )
         )
-    return sorted(ideas, key=lambda idea: idea.created, reverse=True)
+    return ideas
 
 
 def build(inputs: Inputs) -> Site:
@@ -117,7 +124,7 @@ def build(inputs: Inputs) -> Site:
             slug,
             source,
             inputs.wallets.get(quote(slug, safe=""), Wallet()),
-            inputs.merged.get(f"{slug}.md"),
+            inputs.merged.get(f"{slug}.md", Merge()),
         )
         for slug, source in inputs.proposals.items()
     ]

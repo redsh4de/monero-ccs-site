@@ -5,46 +5,37 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Self
 from urllib.parse import quote
 
 import yaml  # type: ignore[import-untyped]
 
-from inputs import Wallet, page_file
-from safety import redact
+from checks.addresses import redact
+from render.inputs import REPO, Merge, Wallet, page_file
 
-GITLAB = "https://repo.getmonero.org/"
-REPO = f"{GITLAB}monero-project/ccs-proposals"
-
-
-@dataclass(frozen=True)
-class Stage:
-    page: str
-    label: str
-    summary: str  # Heading of the summary card
-    state: str  # As the projects JSON names it
-
-
-STAGES = {
-    "funding-required": Stage(
-        "funding-required", "Funding Required", "Contribute", "FUNDING-REQUIRED"
-    ),
-    "work-in-progress": Stage(
-        "work-in-progress", "Work in Progress", "Progress", "WORK-IN-PROGRESS"
-    ),
-    "completed": Stage("completed-proposals", "Completed", "Funded", "COMPLETED"),
-}
 LAYOUTS = {"fr": "funding-required", "wip": "work-in-progress", "cp": "completed"}
 
 # ccs-back lists a proposal only when all of these are filled in.
 REQUIRED = ("amount", "author", "date", "layout", "milestones", "title")
-NOT_DONE = {"", "false", "no", "null", "~", "0"}
 
 LEADING_NUMBER = re.compile(r"\s*[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?")
 ORDINAL = re.compile(r"(\d)(st|nd|rd|th)\b")
 FINISHED = re.compile(r"finished|completed|done", re.I)
+# what ccs-back takes for a milestone that is not done
+NOT_DONE = re.compile(r"no|false|0|", re.I)
+# as "18,000", where every other comma is a decimal mark
+THOUSANDS = re.compile(r"[1-9]\d{0,2}(,\d{3})+(?![\d,])")
 # The date formats proposals use, all of which ccs-back's strtotime reads.
-DATE_FORMS = ("%B %d %Y", "%d %B %Y", "%b %d %Y", "%d %b %Y", "%m/%d/%Y", "%B %Y")
+DATE_FORMS = (
+    "%B %d %Y",
+    "%d %B %Y",
+    "%b %d %Y",
+    "%d %b %Y",
+    "%m/%d/%Y",
+    "%B %Y",
+    "%Y-%m-%d",
+)
 # characters, about four times the longest front matter of any proposal, so
 # its fields and lists stay short however it is written
 FRONT_CAP = 10_000
@@ -67,7 +58,8 @@ class Payout:
 @dataclass(frozen=True)
 class Proposal:
     slug: str
-    stage: str  # A key of STAGES, or "unlisted"
+    stage: str  # A value of LAYOUTS, or "unlisted"
+    missing: list[str]  # Each required field that is empty
     title: str
     author: str
     day: datetime | None
@@ -75,26 +67,26 @@ class Proposal:
     goal: float
     amount: str
     raised: str
-    contributions: int
+    contributions: int | None
     address: str
     milestones: list[Milestone]
     payouts: list[Payout]
-    merge_request: str | None
+    merge: Merge
     markdown: str
 
     @classmethod
-    def from_file(
-        cls, slug: str, source: str, wallet: Wallet, merge_request: str | None
-    ) -> Self:
+    def from_file(cls, slug: str, source: str, wallet: Wallet, merge: Merge) -> Self:
         front, markdown = split_front_matter(source)
         stage = LAYOUTS.get(field(front, "layout"), "unlisted")
-        if not all(present(front.get(key)) for key in REQUIRED):
+        missing = [key for key in REQUIRED if not present(front.get(key))]
+        if missing:
             stage = "unlisted"
         day = parse_date(field(front, "date"))
         goal = number(field(front, "amount"))
         return cls(
             slug=slug,
             stage=stage,
+            missing=missing,
             title=redact(field(front, "title")) or redact(slug),
             author=redact(field(front, "author")),
             day=day,
@@ -102,19 +94,23 @@ class Proposal:
             goal=goal,
             amount=shown_number(goal) or redact(field(front, "amount")),
             raised=wallet.raised,
-            contributions=int(number(wallet.contributions)),
+            contributions=int(wallet.contributions) if wallet.contributions else None,
             address=wallet.address,
-            milestones=[milestone(item) for item in maps(front.get("milestones"))],
+            milestones=[
+                m
+                for m in map(milestone, maps(front.get("milestones")))
+                if m.name or m.funds or m.done
+            ],
             payouts=[
                 p for p in map(payout, maps(front.get("payouts"))) if p.date or p.amount
             ],
-            merge_request=merge_request,
+            merge=merge,
             markdown=markdown,
         )
 
     @property
     def listed(self) -> bool:
-        return self.stage in STAGES
+        return self.stage != "unlisted"
 
     @property
     def url(self) -> str:
@@ -125,33 +121,24 @@ class Proposal:
         return page_file(self.slug)
 
     @property
+    def opened(self) -> datetime | None:
+        """The day it was merged, or else the one its author wrote."""
+        return parse_date(self.merge.day) or self.day
+
+    @property
     def gitlab_url(self) -> str:
         """The merge request that added the file, or else the file's history."""
-        if self.merge_request:
-            return f"{REPO}/-/merge_requests/{self.merge_request}"
+        if self.merge.number:
+            return f"{REPO}/-/merge_requests/{self.merge.number}"
         return f"{REPO}/-/commits/master/{quote(self.slug)}.md"
 
     @property
-    def back_href(self) -> str:
-        return f"/{STAGES[self.stage].page}/" if self.listed else "/"
-
-    @property
-    def back_label(self) -> str:
-        return STAGES[self.stage].label if self.listed else "Home"
-
-    @property
     def milestones_done(self) -> int:
-        return sum(m.done.lower() not in NOT_DONE for m in self.milestones)
+        return sum(m.finished for m in self.milestones)
 
     @property
     def milestones_left(self) -> int:
         return len(self.milestones) - self.milestones_done
-
-    @property
-    def summary_heading(self) -> str:
-        if self.fully_funded:
-            return "Fully funded"
-        return STAGES[self.stage].summary if self.listed else ""
 
     @property
     def description(self) -> str:
@@ -164,7 +151,8 @@ class Proposal:
         elif self.completed:
             state = f"Completed: {self.amount} XMR funded"
         else:
-            return ""
+            fields = ", ".join(self.missing or ["layout"])
+            return f"No list shows this proposal. Its file needs: {fields}."
         return f"{state}. By {self.author}."
 
     @property
@@ -200,18 +188,22 @@ class Proposal:
     def address_missing(self) -> bool:
         return self.funding and not self.fully_funded and not self.address
 
-    def project(self) -> dict:
-        """Return the row ccs-back's /index.php/projects gives for this proposal."""
+    def project(self, site_url: str) -> dict:
+        """Return the row ccs-back's /index.php/projects gives, and the page."""
         return {
             "address": self.address or None,
             "author": php_escape(self.author),
             "contributions": self.contributions,
             "date": php_escape(self.date),
             "percentage_funded": self.percent,
-            "raised_amount": number(self.raised),
-            "state": STAGES[self.stage].state,
+            "raised_amount": (
+                None if self.contributions is None else number(self.raised)
+            ),
+            "state": self.stage.upper(),
             "target_amount": round(self.goal, 2),
             "title": php_escape(self.title),
+            # its escapes can complete an address that the file name does not show
+            "page": redact(site_url + self.url),
         }
 
 
@@ -265,7 +257,10 @@ def milestone(item: dict) -> Milestone:
         name=redact(field(item, "name")),
         funds=redact(field(item, "funds")),
         done=redact(field(item, "done")),
-        finished=FINISHED.fullmatch(field(item, "status")) is not None,
+        finished=bool(
+            FINISHED.fullmatch(field(item, "status"))
+            or not NOT_DONE.fullmatch(field(item, "done"))
+        ),
     )
 
 
@@ -282,14 +277,15 @@ def php_escape(text: str) -> str:
 
 def number(text: str) -> float:
     """Read the leading number like PHP's floatval, so "97.06 XMR" is 97.06."""
-    match = LEADING_NUMBER.match(text.replace(",", "."))
+    comma = "" if THOUSANDS.match(text) else "."
+    match = LEADING_NUMBER.match(text.replace(",", comma))
     value = float(match.group()) if match else 0.0
     return value if math.isfinite(value) and value > 0 else 0.0
 
 
 def shown_number(value: float) -> str:
-    """Format a number the way the old site did: 97.06, 25, 9.9."""
-    return f"{value:.2f}".rstrip("0").rstrip(".") if value else ""
+    """Format an amount with no more decimals than it has: 97.06, 25, 199.265."""
+    return f"{Decimal(repr(value)).normalize():f}" if value else ""
 
 
 def parse_date(text: str) -> datetime | None:
