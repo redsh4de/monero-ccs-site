@@ -90,18 +90,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path == "/api/graphql":
-            return self.graphql(json.loads(body)["variables"])
+            return self.graphql(**json.loads(body))
         if (self.server.state / "alert.fail").exists():
             return self.send(500)
         with open(self.server.state / "alerts.log", "ab") as log:
             log.write(body.replace(b"\n", b"|") + b"\n")
         self.send(200)
 
-    def graphql(self, variables):
-        """Answer mrs.py's query from mrs.json, 100 nodes a page."""
+    def graphql(self, query, variables):
+        """Answer merge_requests.py's query from mrs.json, 100 nodes a page."""
         if status := self.failure(f"/api/graphql after={variables['after']}"):
             return self.send(status)
         mrs = json.loads((self.server.state / "mrs.json").read_text())
+        if "state: opened" in query:
+            mrs = [mr for mr in mrs if mr.get("state") != "closed"]
         start = int(variables["after"] or 0)
         nodes = [
             {
@@ -110,6 +112,7 @@ class Handler(BaseHTTPRequestHandler):
                 "author": mr.get("author"),
                 "webUrl": mr.get("web_url"),
                 "createdAt": mr.get("created_at"),
+                "updatedAt": mr.get("updated_at"),
                 "upvotes": mr.get("upvotes", 0),
                 "downvotes": mr.get("downvotes", 0),
                 "diffHeadSha": mr.get("sha"),
