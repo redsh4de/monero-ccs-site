@@ -26,6 +26,9 @@ pnpm-debug.log*
 # a release build's output (deploy/signer/release.py)
 release-site-v*/
 
+# someone else's pages, as README.md previews them
+/site/
+
 
 # python caches, from importing the render modules
 __pycache__/

@@ -1,4 +1,4 @@
-# Serves dist/ on port 4321 with the headers that nginx.conf sends, so a page
+# Serves /out/dist on port 4321 with the headers that nginx.conf sends, so a page
 # that breaks the CSP breaks here too. dev/dev.sh runs it.
 import functools
 import http.server
@@ -19,5 +19,5 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
-handler = functools.partial(Handler, directory="dist")
+handler = functools.partial(Handler, directory="/out/dist")
 http.server.ThreadingHTTPServer(("", 4321), handler).serve_forever()

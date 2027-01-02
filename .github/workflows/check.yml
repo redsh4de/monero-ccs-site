@@ -1,6 +1,8 @@
 name: check
 
 on:
+  schedule:
+    - cron: "0 5 * * 1"
   pull_request:
   push:
     branches: [main]
@@ -27,6 +29,11 @@ jobs:
       - run: pnpm check
       - name: build and render the example data
         run: pnpm build && pnpm render
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site
+          path: dist
+          retention-days: 14
       - run: pnpm test
       - name: no inline styles, which the CSP blocks
         run: |
@@ -45,3 +52,10 @@ jobs:
       - name: raise the inotify limit, which systemd needs to boot in a container
         run: sudo sysctl -w fs.inotify.max_user_instances=1024
       - run: pnpm test:deploy
+
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - run: sh tests/deploy/run.sh tests/deploy/test_release.py
