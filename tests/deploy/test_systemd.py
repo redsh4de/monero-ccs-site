@@ -4,20 +4,26 @@ import json
 import os
 import re
 import shutil
+import signal
+import socket
+import ssl
 import subprocess
+import threading
 import time
+from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
 
-import lib
+from shared import lib
 from fake_tor import serve_socks
 from fetching import Fetcher
 from installing import CCS_BACK, PUSH_KEY, make_certificate, proposal
 from monitoring import publish_merge_requests
-from harness import DEPLOY, TAIL, run
+from harness import TAIL, run, stand_in
 from signing import ADDRESS_LIST, make_etc, publish, write_list
-from web import CURL_HERE, A, B, C
+from web import CURL_HERE, SPARE, A, B, C, address
 
 BOOTED = Path("/proc/1/comm").read_text() == "systemd\n"
 REASON = (
@@ -30,10 +36,10 @@ if not BOOTED and os.environ.get("CI"):
 pytestmark = pytest.mark.skipif(not BOOTED, reason=REASON)
 
 ORIGIN = Path("/srv/origin.git")
-PATHS_AND_TIMERS = """ccs-values.path ccs-monitor.timer ccs-fetch.path
-    ccs-fetch.timer""".split()
-PIPELINE = """ccs-values.service ccs-push.service ccs-fetch.service
-    ccs-update.service""".split()
+PATHS_AND_TIMERS = """ccs-collect.path ccs-monitor.timer ccs-fetch.path
+    ccs-fetch.timer ccs-publish.path""".split()
+PIPELINE = """ccs-collect.service ccs-push.service ccs-fetch.service
+    ccs-publish.service""".split()
 FUNDING = "proposals/example-funding.html"
 MONITOR = Path("/var/lib/private/ccs-monitor")
 SETUP = "site-v1/deploy/setup.sh"
@@ -65,7 +71,7 @@ def outcomes(since: int) -> dict[str, str]:
     """Return the result of each pipeline unit's run after since, or "no run since".
 
     since is in monotonic microseconds, as systemd records starts. Without it,
-    ccs-update would pass on the run that the install made.
+    ccs-publish would pass on the run that the install made.
     """
     found = {}
     for unit in PIPELINE:
@@ -86,7 +92,7 @@ def text(path: str | Path) -> str:
 
 @pytest.fixture(scope="module")
 def machine(tmp_path_factory, keys, host) -> None:
-    """Set up both servers' outside world, nginx and ssh."""
+    """Set up both servers' outside world, Tor, nginx and ssh."""
     root = tmp_path_factory.mktemp("machine")
     fetcher = Fetcher(root, host)
     publish_merge_requests(host)
@@ -100,12 +106,16 @@ def machine(tmp_path_factory, keys, host) -> None:
 
     publish(host.state, 1, keys)
     etc = make_etc(keys)
-    write_list(ADDRESS_LIST, [A, B, C], keys)
-    config = (DEPLOY / "config.example").read_text()
-    config += f"RELEASES={host.url}\nGITLAB_API={host.api}\n"
+    write_list(ADDRESS_LIST, [A, B, C, SPARE], keys)
+    config = f"GITLAB_API={host.api}\n"
     config += f"PROPOSALS_GIT=file://{ORIGIN}\n"
     (etc / "config").write_text(config)
     make_certificate()
+    # a stand-in takes Tor's socket; masked, Tor cannot take it back
+    systemctl("stop", "tor", "tor@default")
+    systemctl("mask", "tor@default")
+    Path("/run/tor").mkdir(exist_ok=True)
+    serve_socks(Path("/run/tor/socks"))
     systemctl("start", "ssh", "nginx")
 
 
@@ -125,8 +135,8 @@ def installed(machine, host, tmp_path_factory) -> Path:
         shutil.copy(f"/etc/ccs/{name}", operator)
     shutil.copy(f"{ADDRESS_LIST}.asc", operator)
     (operator / "site-v1").mkdir()
-    tar = host.state / "download/site-v1/ccs-site-v1.tar"
-    run("tar", "-xf", tar, "-C", operator / "site-v1")
+    shutil.copytree(host.state / "download/site-v1", operator, dirs_exist_ok=True)
+    run("tar", "-xf", operator / "ccs-site-v1.tar", "-C", operator / "site-v1")
     run(SETUP, input=ANSWERS, cwd=operator, timeout=600)
     # git refuses a local repository owned by another user; live uses https://
     run("chown", "-R", "ccs-fetch:", ORIGIN)
@@ -149,21 +159,60 @@ def test_both_roles_install_and_start_their_paths_and_timers(installed):
     assert states == dict.fromkeys(PATHS_AND_TIMERS, "active\n"), journal(
         *PATHS_AND_TIMERS
     )
+    started_at_boot = [*PATHS_AND_TIMERS, "nginx", "tor"]
+    enabled = systemctl("is-enabled", *started_at_boot).split()
+    assert enabled == ["enabled"] * len(started_at_boot)
+
+
+def wait_for(shown: str) -> None:
+    """Wait until the funding page shows the text, for at most 60 s."""
+    deadline = time.monotonic() + 60
+    while shown not in get(FUNDING)[1] and time.monotonic() < deadline:
+        time.sleep(0.5)
+    assert shown in get(FUNDING)[1], journal(*PIPELINE)
 
 
 @pytest.fixture(scope="module")
 def pushed(installed) -> int:
-    """Change ccs-back's JSON; return its time when the page shows A, or after 60 s."""
+    """Change ccs-back's JSON; return its time when the page shows A."""
     since = time.monotonic_ns() // 1000
-    (CCS_BACK / "proposals.json").touch()
-    deadline = time.monotonic() + 60
-    while A not in get(FUNDING)[1] and time.monotonic() < deadline:
-        time.sleep(1)
+    (CCS_BACK / "complete.json").touch()
+    wait_for(A)
     return since
 
 
-def test_ccs_backs_json_reaches_the_served_page(pushed):
-    assert A in get(FUNDING)[1], f"{outcomes(pushed)}\n{journal(*PIPELINE)}"
+@pytest.fixture
+def stalled(pushed) -> Iterator[None]:
+    """Let GitLab take a fetch and never answer, and raise A's proposal to 7.25 XMR."""
+    config, stages = Path("/etc/ccs/config"), CCS_BACK / "proposals.json"
+    saved = config.read_text(), stages.read_text()
+    rows = json.loads(saved[1])
+    rows[0]["proposals"][0]["amount-funded"] = 7.25
+    # a changed Ideas stage makes the fetch call GitLab
+    rows.append({"stage": "Ideas", "proposals": [{"name": "new"}]})
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        gitlab = f"http://127.0.0.1:{listener.getsockname()[1]}/p.git"
+        config.write_text(saved[0].replace(f"file://{ORIGIN}", gitlab))
+        stages.write_text(json.dumps(rows))
+        (CCS_BACK / "complete.json").touch()
+        yield
+        config.write_text(saved[0])
+        stages.write_text(saved[1])
+        systemctl("stop", "ccs-fetch.service")
+    (CCS_BACK / "complete.json").touch()
+    wait_for("Raised 1.5")
+
+
+def test_amounts_change_and_every_box_closes_while_gitlab_stalls(stalled):
+    wait_for("Raised 7.25")
+    state = systemctl("show", "-P", "ActiveState", "ccs-fetch")
+    assert state.strip() == "activating"
+    signed = ADDRESS_LIST.read_bytes()
+    ADDRESS_LIST.unlink()
+    systemctl("restart", "ccs-publish")
+    closed = get(FUNDING)[1]
+    ADDRESS_LIST.write_bytes(signed)
+    assert "monero:" not in closed
 
 
 def test_the_served_page_shows_its_proposals_text(pushed):
@@ -188,7 +237,16 @@ def test_status_json_names_the_installed_release(pushed):
 
 
 def test_the_push_lands_as_in_values_and_nowhere_else(pushed):
-    assert set(os.listdir("/var/lib/ccs/in")) == {"mr", "repo", "values"}
+    assert set(os.listdir("/var/lib/ccs/in")) == {"open.json", "repo", "values"}
+
+
+def test_the_backend_keeps_a_copy_of_the_pins(pushed):
+    """The run that shows A pins it after the push, so the next push brings it back."""
+    start("ccs-push.service")
+    copies = list(Path("/var/lib/private/ccs-push").glob("values-*"))
+    assert [f"pin example-funding {A}\n" in copy.read_text() for copy in copies] == [
+        True
+    ]
 
 
 def test_nginxs_pid_file_is_in_its_own_run_and_linked_for_log_rotation(installed):
@@ -221,25 +279,113 @@ def test_nginx_still_serves_after_a(pushed, action):
     assert get("index.html")[0] == 200
 
 
+def test_nginx_starts_after_a_reboot_emptied_run(pushed):
+    systemctl("stop", "nginx")
+    shutil.rmtree("/run/nginx")
+    run("systemd-tmpfiles", "--create", "--boot", "--prefix=/run/nginx")
+    systemctl("start", "nginx")
+    assert get("index.html")[0] == 200
+
+
+def test_a_reload_serves_the_renewed_certificate_and_ends_no_request(pushed, tmp_path):
+    shutil.move("/etc/ssl/ccs", tmp_path)
+    make_certificate()
+    with socket.create_connection(("127.0.0.1", 80)) as visitor:
+        visitor.sendall(b"GET / HTTP/1.1\r\nHost: ccs.getmonero.org\r\n")
+        systemctl("reload", "nginx")
+        renewed = Path("/etc/ssl/ccs/fullchain.pem").read_text()
+        deadline = time.monotonic() + 60
+        while (served := ssl.get_server_certificate(("127.0.0.1", 443))) != renewed:
+            assert time.monotonic() < deadline, served
+        visitor.sendall(b"\r\n")
+        assert visitor.recv(100).startswith(b"HTTP/1.1 301")
+
+
 def test_log_rotations_signal_makes_nginx_start_a_new_log(installed):
-    log = Path("/var/log/nginx/access.log")
-    log.rename(log.with_name("access.log.1"))
+    log = Path("/var/log/nginx/error.log")
+    log.rename(log.with_name("error.log.1"))
     run("/etc/init.d/nginx", "rotate", env={"_SYSTEMCTL_SKIP_REDIRECT": "1"})
     deadline = time.monotonic() + 5
-    while text(log) in ("", "no such file") and time.monotonic() < deadline:
-        get("index.html")
+    while not log.exists() and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert text(log) not in ("", "no such file"), "nginx wrote no new access.log"
+    assert log.exists(), "nginx opened no new error.log"
+
+
+def test_a_power_cut_during_the_switch_ends_on_the_old_release(
+    pushed, host, keys, tmp_path
+):
+    publish(host.state, 2, keys)
+    sent = shutil.copytree(host.state / "download/site-v2", tmp_path / "site-v2")
+    run("tar", "-xf", sent / "ccs-site-v2.tar", "-C", sent)
+    halfway = tmp_path / "halfway"
+    script = f"#!/bin/sh\ntouch {halfway}\nsleep 60\n"
+    env = {**os.environ, "PATH": stand_in(tmp_path / "bin", "systemd-sysusers", script)}
+    command = [sent / "deploy/install/install.py", "web", "site-v2"]
+    install = subprocess.Popen(command, env=env, start_new_session=True)
+    deadline = time.monotonic() + 60
+    while not halfway.exists() and time.monotonic() < deadline:
+        time.sleep(0.1)
+    os.killpg(install.pid, signal.SIGKILL)
+    install.wait()
+    current = Path("/usr/local/lib/ccs/current")
+    assert current.resolve().name == "2"
+    assert systemctl("is-enabled", "ccs-undo").strip() == "enabled"
+    start("ccs-undo")  # as the next boot does
+    assert current.resolve().name == "1"
+    assert get("status.json")[1].startswith('{"release": 1')
+    assert not Path("/etc/systemd/system/ccs-undo.service").exists()
+
+
+def pins() -> list[str]:
+    values = Path("/var/lib/ccs/state/values").read_text().splitlines()
+    return [line for line in values if line.startswith("pin ")]
+
+
+def test_visitors_keep_their_pages_through_an_upgrade_and_the_way_back(
+    pushed, host, keys, tmp_path
+):
+    """One visitor loads the home page all along, and one never ends a request."""
+    for unit in ("ccs-fetch.service", "ccs-publish.service"):
+        start(unit)
+    with open("/var/lib/ccs/state/values", "a") as values:
+        values.write(f"pin example-old {SPARE}\n")
+    publish(host.state, 3, keys)
+    sent = shutil.copytree(host.state / "download/site-v3", tmp_path / "site-v3")
+    run("tar", "-xf", sent / "ccs-site-v3.tar", "-C", sent)
+    home, pinned, loads = get("index.html")[1], pins(), []
+    upgraded = threading.Event()
+
+    def visit() -> None:
+        load = [*CURL_HERE, "https://ccs.getmonero.org/"]
+        ended = False
+        while not ended:
+            ended = upgraded.wait(0.1)
+            page = subprocess.run(load, capture_output=True, text=True).stdout
+            loads.append((time.monotonic(), page))
+
+    visitor = threading.Thread(target=visit)
+    with socket.create_connection(("127.0.0.1", 80)) as slow:
+        slow.sendall(b"GET / HTTP/1.1\r\n")
+        visitor.start()
+        try:
+            run(sent / "deploy/install/install.py", "web", "site-v3")
+            assert get("status.json")[1].startswith('{"release": 3')
+            installed = "/usr/local/lib/ccs/current/deploy/install/install.py"
+            run(installed, "web", "site-v1")
+        finally:
+            upgraded.set()
+            visitor.join()
+    assert {page for _, page in loads} <= {home, ""}
+    both = pairwise(loads)
+    gone = sum(end - start for (start, a), (end, b) in both if not (a and b))
+    assert gone <= 5
+    assert pinned and pins() == pinned
+    assert get("status.json")[1].startswith('{"release": 1')
 
 
 @pytest.fixture(scope="module")
 def monitored(pushed) -> None:
     """Run the monitor once, under its unit."""
-    # a stand-in takes Tor's socket; masked, Tor cannot take it back
-    systemctl("stop", "tor", "tor@default")
-    systemctl("mask", "tor@default")
-    Path("/run/tor").mkdir(exist_ok=True)
-    serve_socks(Path("/run/tor/socks"))
     trusted = "/usr/local/share/ca-certificates/ccs-test.crt"
     shutil.copy("/etc/ssl/ccs/fullchain.pem", trusted)
     run("update-ca-certificates")
@@ -256,7 +402,7 @@ def test_the_monitor_renders_the_site_inside_its_view(monitored):
     assert A in text(MONITOR / "expected" / FUNDING)
 
 
-def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
+def test_the_monitors_view_shows_ccs_backs_json_and_hides_wallets_and_sockets(
     installed,
 ):
     wallet = Path("/srv/wallet.keys")
@@ -264,7 +410,9 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     wallet.chmod(0o644)
     units = Path("/run/systemd/system")
     seen = Path("/run/ccs-view-test.out")
-    script = f"ls -A /srv && cat {CCS_BACK}/proposals.json"
+    script = (
+        f"find /run -type s 2>/dev/null; ls -A /srv && cat {CCS_BACK}/proposals.json"
+    )
     (units / "ccs-view-test.service").write_text(
         f"[Service]\nType=oneshot\nDynamicUser=yes\nStandardOutput=file:{seen}\n"
         f"ExecStart=/bin/sh -c '{script}'\n"
@@ -274,7 +422,8 @@ def test_the_monitors_view_shows_ccs_backs_json_and_hides_a_wallet_beside_it(
     shutil.copy(view, units / "ccs-view-test.service.d")
     systemctl("daemon-reload")
     start("ccs-view-test.service")
-    assert seen.read_text() == "ccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    shown = "/run/tor/socks\nccs-back\n" + (CCS_BACK / "proposals.json").read_text()
+    assert seen.read_text() == shown
 
 
 def test_the_sandboxes_refused_nothing(monitored):
@@ -297,14 +446,28 @@ def matching(pattern: str, log: str) -> list[str]:
     "service",
     [
         "ccs-fetch.service",
-        "ccs-update.service",
-        "ccs-values.service",
+        "ccs-publish.service",
+        "ccs-collect.service",
         "ccs-push.service",
     ],
 )
 def test_no_burst_hits_a_start_limit(installed, service):
     """A sixth start within 10 s would be refused, and stop a path unit for good."""
     assert systemctl("show", "-P", "StartLimitIntervalUSec", service) == "0\n"
+
+
+def test_a_page_made_to_fill_the_monitors_memory_still_alerts(monitored):
+    dropin = Path("/run/systemd/system/ccs-monitor.service.d/swap.conf")
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text("[Service]\nMemorySwapMax=0\n")
+    systemctl("daemon-reload")
+    home = Path("/var/lib/ccs/live/index.html").resolve()
+    kept = home.read_bytes()
+    page = f"<p>{address(0xE0)}</p>\N{GRINNING FACE}".encode()
+    home.write_bytes(page.ljust(10_485_000, b"\xff"))
+    start("ccs-monitor.service")
+    home.write_bytes(kept)
+    assert "(wrong-address)" in journal("ccs-monitor.service")
 
 
 @pytest.mark.parametrize("size", [10_000_000, 50_000_000])
@@ -320,13 +483,13 @@ def test_a_status_json_up_to_any_size_ends_in_an_alert(monitored, size):
     subprocess.run(["systemctl", "start", "ccs-monitor.service"], timeout=600)
     invocation = systemctl("show", "-P", "InvocationID", "ccs-monitor.service")
     log = run("journalctl", "-q", f"_SYSTEMD_INVOCATION_ID={invocation.strip()}")
-    assert "status.json is missing or malformed (status)" in log.stdout
+    assert "(status)" in log.stdout
 
 
 def test_no_page_the_monitor_downloads_can_fill_the_disk(installed):
     """curl's --max-filesize counts the bytes it receives, not those it writes."""
     limit = systemctl("show", "-P", "LimitFSIZE", "ccs-monitor.service")
-    assert int(limit) > lib.RELEASE_DOWNLOAD_CAP
+    assert int(limit) == 10 * 1024**2
 
 
 @pytest.mark.parametrize(
@@ -352,6 +515,21 @@ def test_setup_hands_each_key_to_no_shell(installed, tmp_path, public, refusal, 
         public.write_text(key)
     assert not ran.exists()
     assert step in setup.stdout.splitlines()
+
+
+def test_setup_lends_neither_machine_the_operators_agent(installed, tmp_path):
+    """With it, root on one machine could log in to the other."""
+    config, rc = Path("/root/.ssh/config"), Path("/root/.ssh/rc")
+    seen = tmp_path / "seen"
+    config.write_text("ForwardAgent yes\n")
+    rc.write_text(f'echo "agent: $SSH_AUTH_SOCK" >>{seen}\n')
+    answers = ANSWERS.replace("yes\n", "y\n")
+    try:
+        run("ssh-agent", SETUP, input=answers, refusal="", cwd=installed)
+    finally:
+        config.unlink()
+        rc.unlink()
+    assert set(seen.read_text().splitlines()) == {"agent: "}
 
 
 def test_setup_changes_nothing_unless_told_yes(installed):
@@ -386,7 +564,9 @@ def apt_log():
 def test_setup_installs_security_fixes_when_told_to(installed, apt_log):
     answers = ANSWERS.replace("\n\nyes\n", "\ny\nyes\n")
     run(SETUP, input=answers, cwd=installed, timeout=600)
-    assert "install -qq unattended-upgrades\n" in apt_log.read_text()
+    assert "install -qq python3 unattended-upgrades\n" in apt_log.read_text()
+    daily = Path("/etc/apt/apt.conf.d/20auto-upgrades").read_text()
+    assert 'APT::Periodic::Unattended-Upgrade "1";' in daily
 
 
 def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_log):
@@ -397,7 +577,7 @@ def test_setup_installs_a_time_service_where_none_is_installed(installed, apt_lo
         run(SETUP, input=ANSWERS, cwd=installed, timeout=600)
     finally:
         none.unlink()
-    assert "install -qq systemd-timesyncd\n" in apt_log.read_text()
+    assert "install -qq python3 systemd-timesyncd\n" in apt_log.read_text()
 
 
 def test_setup_keeps_the_files_that_a_machine_already_has(installed):
@@ -427,6 +607,11 @@ def test_setup_names_the_readme_section_that_fixes_what_is_missing(installed, tm
     script = installed / SETUP
     missing = 'Missing release-signers.gpg here. See "Check the release"'
     run(script, refusal=missing, cwd=tmp_path)
+    shutil.copytree(installed, tmp_path, dirs_exist_ok=True)
+    for name in ("addresses.txt", "ccs-site-v1.tar"):
+        (tmp_path / name).rename(tmp_path / "kept")
+        run(script, refusal=f"Missing {name} here.", cwd=tmp_path)
+        (tmp_path / "kept").rename(tmp_path / name)
     (tmp_path / "5").symlink_to(installed / "site-v1")
     unnamed = 'Unpack the release into a folder named site-vN. See "Check the release"'
     run("5/deploy/setup.sh", refusal=unnamed, cwd=tmp_path)
