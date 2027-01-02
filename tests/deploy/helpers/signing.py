@@ -89,6 +89,15 @@ def sign_release(tar: Path, keys: Keys, signers: Sequence[str]) -> None:
     keys.sign(sums, *signers)
 
 
+def first_signed(folder: Path, keys: Keys, *signers: str, version: int = 1) -> Path:
+    """Write a release's SHA256SUMS into folder, signed by each signer; return folder."""
+    folder.mkdir(parents=True)
+    name = f"ccs-site-v{version}.tar"
+    (folder / "SHA256SUMS").write_text(f"{'0' * 64}  {name}\n")
+    keys.sign(folder / "SHA256SUMS", *signers)
+    return folder
+
+
 def publish(
     host: Path,
     version: int,

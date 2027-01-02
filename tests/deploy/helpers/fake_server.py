@@ -128,8 +128,9 @@ class Handler(BaseHTTPRequestHandler):
         """Log the request, and return the status a fail file makes it fail with."""
         with open(self.server.state / "access.log", "a") as log:
             log.write(line + "\n")
-        if (self.server.state / "fail").exists():
-            return 404
+        fail = self.server.state / "fail"
+        if fail.exists():
+            return int(fail.read_text() or 404)
         if (self.server.state / "fail-once").exists():
             (self.server.state / "fail-once").unlink()
             return 500

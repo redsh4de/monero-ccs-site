@@ -60,7 +60,7 @@ def check_tree_size(git_dir: Path, tree: str, entries: int, cap: int) -> None:
             raise lib.Stop(f"{tree} holds more than {entries} entries or {cap} bytes")
 
 
-def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:
+def git_archive(git_dir: Path, tree: str) -> subprocess.Popen:
     """Start git archive of the tree, its tar on the process's stdout.
 
     Attributes come from an empty tree, so no .gitattributes can change a file.
@@ -68,7 +68,7 @@ def git_archive(git_dir: Path, tree: str, *paths: str) -> subprocess.Popen:
     git = ["git", "-C", str(git_dir)]
     none = lib.output(*git, "hash-object", "-t", "tree", "/dev/null").strip()
     archive = [*git, f"--attr-source={none}", "archive", "--worktree-attributes"]
-    return subprocess.Popen([*archive, tree, *paths], stdout=subprocess.PIPE)
+    return subprocess.Popen([*archive, tree], stdout=subprocess.PIPE)
 
 
 def untar(archive: subprocess.Popen, folder: Path) -> None:

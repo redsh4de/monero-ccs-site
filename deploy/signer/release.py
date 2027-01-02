@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
-"""Build a release from a tag, compare it with other builds, and attest it.
+"""Build a release from a tag, compare it with the other signer's, and sign it.
 
-  KEYRING=~/release-signers.gpg deploy/signer/release.py site-vN <your name>
+  KEYRING=~/release-signers.gpg deploy/signer/release.py site-vN
 
 Exit: 0 signed or declined, 1 on any failure.
 """
@@ -28,7 +28,7 @@ from shared import config, gittree, lib
 
 # the signer's environment must change neither the build nor the review
 KEPT = """
-    HOME PATH TERM GPG_TTY GNUPGHOME XDG_RUNTIME_DIR KEYRING ATTESTATIONS_REF RELEASES
+    HOME PATH TERM GPG_TTY GNUPGHOME XDG_RUNTIME_DIR KEYRING RELEASES
 """.split()
 # git still reads the signer's config files; these make it ignore them
 GIT_SETTINGS = {
@@ -58,20 +58,14 @@ RELEASES = os.environ.get(
 )
 # made absolute in main, since gpgv looks a bare name up in ~/.gnupg
 KEYRING = Path(os.environ.get("KEYRING") or Path("~/release-signers.gpg").expanduser())
-# the remote's branch by its full name, which no tag can take
-ATTESTATIONS_REF = os.environ.get("ATTESTATIONS_REF") or "refs/remotes/origin/main"
-USAGE = "usage: release.py site-vN <your name, in a-z 0-9 . _ ->"
-# a name that is safe as a folder name
-BUILDER_NAME = re.compile(r"[a-z0-9_-][a-z0-9._-]*")
 CONTROL_BYTE = re.compile(rb"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 @dataclass(frozen=True)
 class Build:
-    """One build of a tag: the builder, and the scratch folder it builds in."""
+    """One build of a tag, and the scratch folder it builds in."""
 
     version: int
-    builder: str
     keyring: Path
     work: Path
     epoch: str
@@ -137,15 +131,20 @@ def fetch_pnpm(work: Path) -> None:
     (work / "pnpm/libgcc_s.so.1").symlink_to("/usr/lib/libunwind.so.1")
 
 
-def download_release(version: int, folder: Path) -> None:
-    """Download the release's three files into folder, or raise lib.Stop."""
-    limits = ["--retry", "3", "--max-time", "600", "--max-filesize", 200_000_000]
-    try:
-        for name in ["SHA256SUMS", "SHA256SUMS.asc", release_name(version)]:
-            url = f"{RELEASES}/download/{tag_for(version)}/{name}"
-            lib.run("curl", "--disable", "-fsSL", *limits, "-o", folder / name, url)
-    except lib.FAILED as error:
-        raise lib.Stop(f"can't download {tag_for(version)}") from error
+def download(version: int, names: list[str], folder: Path) -> bool:
+    """Download files of a release into folder, and return whether it holds them all."""
+    limits = ["--retry", "3", "--max-time", "600", "--max-filesize", "200000000"]
+    for name in names:
+        url = f"{RELEASES}/download/{tag_for(version)}/{name}"
+        curl = ["curl", "--disable", "-fsSL", *limits, "-o", str(folder / name), url]
+        curl += ["-w", "%{response_code}"]
+        done = subprocess.run(curl, stdout=subprocess.PIPE)
+        # 37 is curl's "no such file", at a file:// address
+        if done.stdout == b"404" or done.returncode == 37:
+            return False
+        if done.returncode != 0:
+            raise lib.Stop(f"can't download {url}")
+    return True
 
 
 def get_previous_release(build: Build) -> Path:
@@ -162,7 +161,9 @@ def get_previous_release(build: Build) -> Path:
     commit = ["git", "-C", build.git, "rev-parse", "-q", "--verify", tag + "^{commit}"]
     if not lib.succeeds(*commit, stdout=subprocess.DEVNULL):
         raise lib.Stop(f"there is no tag {tag} here to compare the lockfile with")
-    download_release(build.version - 1, old)
+    names = ["SHA256SUMS", "SHA256SUMS.asc", release_name(build.version - 1)]
+    if not download(build.version - 1, names, old):
+        raise lib.Stop(f"can't download {tag}")
     files = old / "files"
     if not lib.accepts(unpack_release, old, build.keyring, build.version - 1, files):
         raise lib.Stop(f"{tag} doesn't verify against {build.keyring}")
@@ -239,71 +240,26 @@ def pack_release(build: Build) -> None:
     print(sums, end="")
 
 
-def get_attestations(build: Build) -> Path:
-    """Copy each builder's attestation of the tag from ATTESTATIONS_REF.
+def get_signature(build: Build) -> bytes:
+    """Return the first signer's signature, from the release on GitHub, or b"".
 
-    Return the folder that holds them, a folder for each builder.
+    Stop when it is over other bytes than this build's.
     """
-    folder = build.work / "attestations"
-    folder.mkdir()
-    path = f"attestations/{build.tag}"
-    tree = f"{ATTESTATIONS_REF}:{path}"
-    exists = ["git", "-C", build.git, "cat-file", "-e", tree]
-    if lib.succeeds(*exists, stderr=subprocess.DEVNULL):
-        gittree.check_tree_size(build.git, tree, 1000, 1000000)
-        archive = gittree.git_archive(build.git, ATTESTATIONS_REF, path)
-        lib.piped(archive, "tar", "-x", "-C", folder, "--strip-components=2")
-    else:
-        print(f"No attestations of {build.tag} to compare with.")
-    return folder
-
-
-def is_plain_attestation(folder: Path) -> bool:
-    """Return whether the folder holds SHA256SUMS and SHA256SUMS.asc as plain files.
-
-    Anyone can add an attestation, so a link, which can point anywhere, fails.
-    """
-    files = [folder / "SHA256SUMS", folder / "SHA256SUMS.asc"]
-    plain = all(file.is_file() and not file.is_symlink() for file in files)
-    return plain and not folder.is_symlink()
-
-
-def is_release_signer(keyring: Path, folder: Path) -> bool:
-    """Return whether a current key of the keyring signed the folder's attestation.
-
-    Every signature must check out, so the attestation adds no other key's to the
-    release's SHA256SUMS.asc. An expired or revoked key doesn't count, as at an install.
-    """
-    asc, sums = folder / "SHA256SUMS.asc", folder / "SHA256SUMS"
-    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if not lib.succeeds("gpgv", "--keyring", keyring, asc, sums, **quiet):
-        return False
-    return bool(signers(str(keyring), str(asc), sums.read_bytes()))
-
-
-def compare_attestations(build: Build, attestations: Path) -> bytes:
-    """Compare this build with each attestation.
-
-    Stop when a release signer's differs. Return the matching release signers'
-    signatures.
-    """
-    ours = (build.out / "SHA256SUMS").read_bytes()
-    trusted = b""
-    for folder in sorted(attestations.iterdir()):
-        builder = folder.name
-        if not BUILDER_NAME.fullmatch(builder) or not is_plain_attestation(folder):
-            continue
-        same = (folder / "SHA256SUMS").read_bytes() == ours
-        if is_release_signer(build.keyring, folder):
-            if not same:
-                raise lib.Stop(f"this build differs from {builder}'s; don't sign it")
-            trusted += (folder / "SHA256SUMS.asc").read_bytes()
-            print(f"The same bytes as {builder}, a release signer.")
-        elif same:
-            print(f"The same bytes as {builder}.")
-        else:
-            lib.log(f"{builder}'s build differs, unsigned by a current release signer")
-    return trusted
+    first = build.work / "first"
+    first.mkdir()
+    if not download(build.version, ["SHA256SUMS", "SHA256SUMS.asc"], first):
+        print(f"Nobody has signed {build.tag} before you.")
+        return b""
+    sums = (first / "SHA256SUMS").read_bytes()
+    if sums != (build.out / "SHA256SUMS").read_bytes():
+        raise lib.Stop(
+            f"this build differs from the {build.tag} on GitHub; don't sign it"
+        )
+    signature = first / "SHA256SUMS.asc"
+    if not signers(str(build.keyring), str(signature), sums):
+        raise lib.Stop(f"no current release signer signed the {build.tag} on GitHub")
+    print("The same bytes as the first signer.")
+    return signature.read_bytes()
 
 
 def show_diff(work: Path, *options: str) -> bytes:
@@ -368,64 +324,42 @@ def show_changes(build: Build) -> None:
     subprocess.run(["less"], input=shown, env=less)
 
 
-def sign_release(build: Build, trusted: bytes) -> int:
-    """Ask the builder, then sign SHA256SUMS and write the attestation."""
-    sums = build.out / "SHA256SUMS"
+def sign_release(build: Build, first: bytes) -> int:
+    """Ask the signer, then sign SHA256SUMS, and say what to do with the release.
+
+    first is the first signer's signature, if there is one.
+    """
+    sums, signature = build.out / "SHA256SUMS", build.out / "SHA256SUMS.asc"
     print(f"Sign {sums}? [y/N] ", end="", flush=True)
     if sys.stdin.buffer.readline().strip(b" \t\n") not in (b"y", b"Y"):
         print("Not signed.")
         return 0
     mine = build.work / "mine.asc"
     lib.run("gpg", "--detach-sign", "--armor", "-o", mine, sums)
-    quiet = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-    if not lib.succeeds("gpg", "--verify", mine, sums, **quiet):
-        raise lib.Stop("your signature doesn't verify with your own key")
-    write_attestation(build, mine)
-    join_signatures(build, trusted + mine.read_bytes())
+    if not signers(str(build.keyring), str(mine), sums.read_bytes()):
+        raise lib.Stop(f"your key isn't a current key in {build.keyring}")
+    signature.write_bytes(first + mine.read_bytes())
+    if not first:
+        print(
+            f"Signed. Create the GitHub release {build.tag} with the three files in "
+            f"{build.out}/. No machine installs it before the second signer signs."
+        )
+        return 0
+    # the check that every install makes
+    verify = build.work / "verify"
+    if not lib.accepts(unpack_release, build.out, build.keyring, build.version, verify):
+        raise lib.Stop(f"{build.tag} still needs another signer")
+    print(
+        f"Signed by two release signers. Replace SHA256SUMS.asc in the GitHub release "
+        f"{build.tag} with the one in {build.out}/, and tell the operators."
+    )
     return 0
 
 
-def write_attestation(build: Build, signature: Path) -> None:
-    """Write the builder's attestation, and say where it goes."""
-    folder = build.out / "attestations" / build.tag / build.builder
-    folder.mkdir(parents=True)
-    shutil.copyfile(build.out / "SHA256SUMS", folder / "SHA256SUMS")
-    shutil.copyfile(signature, folder / "SHA256SUMS.asc")
-    if not is_release_signer(build.keyring, folder):
-        lib.log(
-            f"your key isn't a current key in {build.keyring}, so this attests the "
-            "build, but doesn't count towards the two release signers"
-        )
-    under = f"attestations/{build.tag}/{build.builder}/"
-    print(f"Your attestation is in {folder}/. Add it to the repository under {under}.")
-
-
-def join_signatures(build: Build, signatures: bytes) -> None:
-    """Join the release signers' signatures into SHA256SUMS.asc.
-
-    It keeps the file only when it passes the check that every install makes.
-    """
-    joined = build.out / "SHA256SUMS.asc"
-    joined.write_bytes(signatures)
-    verify = build.work / "verify"
-    if lib.accepts(unpack_release, build.out, build.keyring, build.version, verify):
-        print(
-            f"Create the GitHub release {build.tag} with {release_name(build.version)}, "
-            f"SHA256SUMS and SHA256SUMS.asc, from {build.out}/."
-        )
-    else:
-        joined.unlink()
-        print(
-            "Not ready to publish: the release needs two release signers' "
-            "attestations."
-        )
-
-
-def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
+def open_work(version: int, keyring: Path, work: Path) -> Build:
     """Make the scratch folders, and a git repository that later git commands read.
 
-    It has only the refs this reads, so no setting or attribute of the checkout
-    counts.
+    It has only the tags, so no setting or attribute of the checkout counts.
     """
     git = work / "git"
     lib.run("git", "init", "-q", "--bare", git)
@@ -434,13 +368,13 @@ def open_work(version: int, builder: str, keyring: Path, work: Path) -> Build:
         lib.run("git", "rev-parse", *objects, stdout=alternates)
     # no replace ref of the checkout
     each_ref = ["git", "for-each-ref", "--format=create %(refname) %(objectname)"]
-    refs = lib.run(*each_ref, "refs/tags", ATTESTATIONS_REF, stdout=subprocess.PIPE)
+    refs = lib.run(*each_ref, "refs/tags", stdout=subprocess.PIPE)
     lib.run("git", f"--git-dir={git}", "update-ref", "--stdin", input=refs.stdout)
     log = ["git", "-C", git, "log", "-1", "--format=%ct", tag_for(version)]
     epoch = lib.output(*log).strip()
     for name in ["src", "lock", "store", "tag", "pnpm", "new", "old"]:
         (work / name).mkdir()
-    return Build(version, builder, keyring, work, epoch)
+    return Build(version, keyring, work, epoch)
 
 
 def take_tag(build: Build) -> None:
@@ -468,22 +402,20 @@ def hand_over(build: Build, scripts: Path) -> int:
         raise lib.Stop(f"run release 1 from a checkout of {build.tag} itself")
     print(f"Running the scripts of {build.previous}.")
     script = scripts / "signer/release.py"
-    command = [sys.executable, "-I", str(script), build.tag, build.builder]
-    return subprocess.run(command).returncode
+    return subprocess.run([sys.executable, "-I", str(script), build.tag]).returncode
 
 
 def main() -> int:
     clean_environment()
     lib.line_buffered()
-    tag, builder = (sys.argv[1:] + ["", ""])[:2]
-    version = version_of(tag)
-    if version is None or not BUILDER_NAME.fullmatch(builder):
-        raise lib.Stop(USAGE)
+    version = version_of(" ".join(sys.argv[1:]))
+    if version is None:
+        raise lib.Stop("usage: release.py site-vN")
     check_tools()
     if not KEYRING.exists():
         raise lib.Stop("set KEYRING to the release signers' keyring")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as work:
-        build = open_work(version, builder, KEYRING.resolve(), Path(work))
+        build = open_work(version, KEYRING.resolve(), Path(work))
         if build.out.exists():
             raise lib.Stop(f"{build.out} already exists; move it away first")
         take_tag(build)
@@ -498,9 +430,9 @@ def main() -> int:
         build_site(build)
         pack_release(build)
 
-        trusted = compare_attestations(build, get_attestations(build))
+        first = get_signature(build)
         show_changes(build)
-        return sign_release(build, trusted)
+        return sign_release(build, first)
 
 
 if __name__ == "__main__":
