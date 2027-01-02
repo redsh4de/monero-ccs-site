@@ -43,7 +43,6 @@ only the render, which escapes everything it shows, or the fetch schedule.
 | The backend                                           | Stop sending                                               | The values go stale, and the web server alerts                                                                                                                         | The `stale-values` alert in `fetch.py`                        |
 | The backend                                           | Lie in the `gitlab` line                                   | Extra fetches, or content up to an hour late                                                                                                                           | `fetch.py`, which fetches at least hourly                     |
 | One signer's key or machine                           | Ship a release                                             | Refused: a release needs two distinct signers                                                                                                                          | `checks/release.py`                                           |
-| Anyone adding an attestation                          | Count as a release signer                                  | Not possible: only the keys in `release-signers.gpg` count, and any other is skipped                                                                                   | `checks/release.py`                                           |
 | A revoked or expired signer key                       | Count as a signer                                          | Refused: only a good signature counts                                                                                                                                  | `checks/release.py`, `checks/address_list.py`                 |
 | The release host, its account or the network          | Swap files                                                 | Refused: the hash is in the signed file. Withholding a release is possible                                                                                             | `checks/release.py`                                           |
 | The repository, through a stolen token or a bad merge | Change the scripts that build and show a release           | A new script runs only after both signers read it: release N-1's scripts build release N                                                                               | The signers, `release.py`                                     |
@@ -125,6 +124,9 @@ The web server can tell the monitor apart from a visitor. The monitor fetches
 `status.json` and the pages over two new Tor circuits each run. It asks for each page
 with Tor Browser's user agent and `Accept` headers. But curl's TLS and its other headers
 still differ from a browser's.
+
+The addresses of Tor's exits are public too. So a web server that an attacker controls
+could send the right pages to everyone on Tor, and a wrong address to everyone else.
 
 ## What the monitor and the render can reach
 

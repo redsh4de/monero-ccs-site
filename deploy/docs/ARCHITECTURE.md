@@ -146,11 +146,11 @@ A release is three files on the GitHub release `site-vN`:
   signed file name, so an older release cannot pass as a newer one.
 - `SHA256SUMS.asc`: the release signers' signatures over `SHA256SUMS`.
 
-Every builder's signature also goes into `attestations/site-vN/<builder>/`, as Bitcoin
-Core keeps them in `guix.sigs`. Anyone can attest. A machine counts only good signatures
-from the keys in `release-signers.gpg`, and skips any other.
+The first signer puts them there with one signature, and the second adds theirs. A
+machine counts only good signatures from the keys in `release-signers.gpg`, and skips
+any other.
 
-`release.py` packs the same bytes on any machine, so every builder signs one build. It:
+`release.py` packs the same bytes on any machine, so both sign one build. It:
 
 - runs the scripts of release N-1, which two signers read, so a new script never runs
   before its review;
@@ -161,7 +161,7 @@ from the keys in `release-signers.gpg`, and skips any other.
 - takes `deploy/` from the tag, so the build cannot change the scripts it ships;
 - checks release N-1 before it shows the changes since then;
 - refuses a build that holds what a release may not, as `checks/build.py` lists;
-- stops when the build differs from a release signer's attestation.
+- stops when the build differs from the one the first signer signed.
 
 `install.py` switches a machine to a release only after it checks it. It:
 

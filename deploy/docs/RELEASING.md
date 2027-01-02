@@ -51,21 +51,13 @@ dependency code with your account's rights.
 
 ## Build and sign
 
-Each release signer builds the same tag, reads every change, and attests it. A release
-goes out once two release signers have attested the same bytes.
-
-```
-  +---------------+      +---------------+      +---------------+      +---------------+
-  |  First signer |      | Second signer |      |     GitHub    |      |   Operators   |
-  |   builds and  |----->| builds again, |----->|  the release, |----->|   install it  |
-  |    attests    |      |    attests    |      |  2 signatures |      |               |
-  +---------------+      +---------------+      +---------------+      +---------------+
-```
+The first signer puts the release on GitHub with one signature, which no machine
+installs. The second signer builds the same tag, and adds a signature if the bytes are
+the same.
 
 ### Each release signer
 
-**The second signer starts at step 2 once the first signer's attestation is on `main`.**
-Until then, `release.py` cannot see it, and says the release needs two attestations.
+The second signer starts at step 2, once the first signer's release is on GitHub.
 
 1. The first signer tags the commit in their development account, and pushes the tag:
 
@@ -74,12 +66,12 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
    git push origin site-vN
    ```
 
-2. In the signing account, fetch the tag, the tag before it and the attestations so far.
-   `release.py` compares the lockfile with the one before. Do not check out `site-vN`,
-   except for release 1: its scripts run only after two signers have read them.
+2. In the signing account, fetch the tag and the tag before it, as `release.py` compares
+   their lockfiles. Do not check out `site-vN`, except for release 1: its scripts run
+   only after two signers have read them.
 
    ```sh
-   git fetch origin main tag site-vN tag site-vK  # K is N-1; for release 1, leave it out
+   git fetch origin tag site-vN tag site-vK  # K is N-1; for release 1, leave it out
    ```
 
 3. Choose the release whose scripts you run:
@@ -101,26 +93,26 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
    cat -v $scripts | less
    ```
 
-4. Build, with your name for your attestation's folder:
-   `deploy/signer/release.py site-vN <your name>`. If it says your build differs from
-   another release signer's, do not sign, and tell them.
+4. Build the release: `deploy/signer/release.py site-vN`. If it says your build differs
+   from the one on GitHub, tell the first signer.
 5. Read every change it shows, as in [Read the changes](#read-the-changes). Answer `y`
    only if you expect each change. If you refuse the tag, [replace it](#replace-a-tag).
-6. Copy `release-site-vN/` to your development account, and add your attestation to the
-   repository in a pull request:
+6. Copy `release-site-vN/` to your development account, and publish from there. Every
+   install checks both signatures, so that account needs no trust.
 
-   ```sh
-   cp -r release-site-vN/attestations .
-   git add attestations/site-vN/<your name>
-   ```
-
-7. When `release.py` says to create the GitHub release, two release signers have
-   attested. Publish it from your development account, and tell the operators. Every
-   install checks the signatures, so that account needs no trust:
+   The first signer creates the release:
 
    ```sh
    cd release-site-vN
    gh release create site-vN ccs-site-vN.tar SHA256SUMS SHA256SUMS.asc --notes ""
+   ```
+
+   The second signer replaces `SHA256SUMS.asc`, which now holds both signatures, and
+   tells the operators:
+
+   ```sh
+   cd release-site-vN
+   gh release upload site-vN SHA256SUMS.asc --clobber
    ```
 
    If something is wrong with it, [stop it](#stop-a-release).
@@ -130,6 +122,9 @@ Until then, `release.py` cannot see it, and says the release needs two attestati
 
    A release must read what the one before it left in `/var/lib/ccs/`, as an install
    renders before it fetches.
+
+Anyone else can check a release with the same command. It says whether their build has
+the same bytes as the one on GitHub.
 
 ### Read the changes
 
@@ -147,18 +142,18 @@ changed, in your development account.
 
 ### Replace a tag
 
-A tag that a signer refuses is never published. Fix the problem on `main`, and use the
+No machine installs a tag that a signer refuses. Fix the problem on `main`, and use the
 same number again, as release N+1 cannot be built without release N.
 
-1. Lift the ruleset on the `site-v*` tags.
-2. In the first signer's development account, delete the tag:
+1. If the release is on GitHub, delete it: `gh release delete site-vN`.
+2. Lift the ruleset on the `site-v*` tags.
+3. In the first signer's development account, delete the tag:
 
    ```sh
    git push origin :site-vN
    git tag -d site-vN
    ```
 
-3. If `attestations/site-vN/` is on `main`, delete it in a pull request.
 4. Tag the fixed commit `site-vN`, push the tag, and put the ruleset back.
 5. In each signing account, run `git tag -d site-vN`, and move `release-site-vN/` away.
    Then start again at step 2 of [Each release signer](#each-release-signer).
@@ -170,7 +165,8 @@ same number again, as release N+1 cannot be built without release N.
 2. Tell the operators. A machine that installed it goes back, as in
    [Go back a release](../README.md#go-back-a-release).
 3. Put the three files in `<folder>/download/site-vN/`, and build the next release with
-   `RELEASES=file://<folder>`.
+   `RELEASES=file://<folder>`. The second signer also puts the first signer's three files
+   there, in `<folder>/download/site-v(N+1)/`.
 4. Ask the operators to run `setup.sh` with the next release.
 
 ### Change the release scripts
@@ -178,36 +174,6 @@ same number again, as release N+1 cannot be built without release N.
 **A change to the scripts takes effect one release later.** Release N-1's scripts build
 release N. So a new pnpm pin goes into `release.py` one release before the new
 `packageManager` goes into `package.json`.
-
-## Attestations
-
-Anyone can rebuild a release, and attest that they got the same bytes. The build is
-reproducible, so every builder's `SHA256SUMS` matches byte for byte. An install counts
-only the release signers' keys, but every attestation is public evidence of the build.
-
-To attest, follow steps 2 to 6 of [Each release signer](#each-release-signer), with your
-own key, in an account set up as in [Signing account](#signing-account). Your key needs
-no place in `release-signers.gpg`.
-
-Each attestation is a folder, `attestations/site-vN/<builder>/`, holding the builder's
-`SHA256SUMS` and their signature over it, `SHA256SUMS.asc`. To see who built release N,
-with keys you trust, run:
-
-```sh
-for dir in attestations/site-vN/*/; do
-  gpgv --status-fd 1 --keyring <keys you trust> "$dir/SHA256SUMS.asc" \
-    "$dir/SHA256SUMS" 2>/dev/null |
-    awk '$2 == "BADSIG" { b = 1 } $2 == "GOODSIG" { g = 1; $1 = $2 = $3 = ""; print }
-      END { exit !g || b }' &&
-    cat "$dir/SHA256SUMS"
-done
-```
-
-Each signer's name should come before the same line. The loop counts signatures as an
-install does, from gpgv's status lines. A good one from a current key counts, a bad one
-rejects the folder, and one from a key you lack is skipped. gpgv's exit status is no
-guide: 0 for an expired or revoked key's signature, and not 0 when a key you lack also
-signed.
 
 ## The address list
 
