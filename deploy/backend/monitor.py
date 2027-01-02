@@ -215,7 +215,8 @@ def verify_merge_requests() -> str:
     gitlab.mkdir()
     try:
         merge_requests.fetch(config.GITLAB_API, gitlab, STATE_DIR / "changes")
-    except subprocess.CalledProcessError:
+    except lib.Stop as error:
+        lib.log(str(error))
         return NO_GITLAB
     if read_mrs(gitlab) != site_mrs:
         return MRS_DIFFER

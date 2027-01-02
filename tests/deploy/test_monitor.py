@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fetching import git
+from fetching import cut_limit, git
 from monitoring import ALWAYS, VALUES, Monitored, SiteServer, certificate, page
 from harness import EXAMPLE, replaced, stand_in
 from signing import (
@@ -277,12 +277,10 @@ def test_gitlab_not_answering_leaves_the_merge_requests_unverified(monitored):
 
 
 def test_a_gitlab_that_stalls_leaves_the_merge_requests_unverified(monitored, tmp_path):
-    """A stand-in cuts merge_requests.py's limit to 1 s, and GitLab's list never comes."""
-    bin_dir = tmp_path / "bin"
-    short = 'case "$2" in */merge_requests.py) shift; exec /usr/bin/timeout 1 "$@" ;; esac\n'
-    stand_in(bin_dir, "timeout", f'#!/bin/sh\n{short}exec /usr/bin/timeout "$@"\n')
+    """The fetch gets 1 s, and GitLab's list never comes."""
+    cut_limit(monitored.release / "deploy")
     stalls = 'case "$*" in */api/graphql*) sleep 600 ;; esac\nexec /usr/bin/curl "$@"\n'
-    path = stand_in(bin_dir, "curl", f"#!/bin/sh\n{stalls}")
+    path = stand_in(tmp_path / "bin", "curl", f"#!/bin/sh\n{stalls}")
     monitored.forget_verification()
     monitored.monitor(PATH=path)
     assert monitored.reason("merge-requests") == (

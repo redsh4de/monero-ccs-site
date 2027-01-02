@@ -1,6 +1,7 @@
 """fetch.py's folders, the proposals repository it fetches, and its actions."""
 
 import os
+import re
 import shutil
 import time
 from pathlib import Path
@@ -31,6 +32,15 @@ def merge(repo: Path, branch: str, name: str, text: str, request: str) -> None:
     message = f"Merge branch '{branch}' into 'master'\n\nAdd {name}\n\n"
     message += f"See merge request {request}"
     git(repo, "merge", "-q", "--no-ff", branch, "-m", message)
+
+
+def cut_limit(deploy: Path) -> str:
+    """Give merge_requests.py 1 s in this copy of deploy/; return its real limit."""
+    module = deploy / "shared/merge_requests.py"
+    text = module.read_text()
+    line = re.search(r"^LIMIT = (\d+)$", text, re.M)
+    module.write_text(text.replace(line[0], "LIMIT = 1"))
+    return line[1]
 
 
 class Fetcher:
