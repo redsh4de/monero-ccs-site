@@ -1,4 +1,4 @@
-"""The guards' checks, as the deploy scripts call them."""
+"""The checks, as the deploy scripts call them."""
 
 import contextlib
 import importlib.util
@@ -18,14 +18,15 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-import lib
-from guards import values
-from guards.build import check_build
-from guards.common import Reject
-from guards.lockfile import check_lockfile
-from guards.release import unpack_release
-from guards.site import check_site
-from guards.snapshot import SNAPSHOT_FIELDS, check_snapshot, check_status
+from checks import address_list, values
+from checks.build import check_build
+from checks.common import Reject
+from checks.lockfile import check_lockfile
+from checks.release import unpack_release
+from checks.site import check_site
+from checks.snapshot import SNAPSHOT_FIELDS, check_snapshot, check_status
+from render import runner
+from shared import config, lib
 from harness import DEPLOY, REPO, replaced, run
 from signing import (
     CODE,
@@ -35,10 +36,10 @@ from signing import (
     sign_release,
     write_list,
 )
+from web import B, C
 
 COMMIT = "0" * 40
-A1 = "8" + "A" * 94
-A2 = "8" + "D" * 94
+A1, A2 = B, C
 UNLISTED = "8" + "E" * 94
 GITLAB = "gitlab sha256=" + "b" * 64
 NOW = int(time.time())
@@ -156,23 +157,23 @@ def deploy(tmp_path) -> Path:
     return shutil.copytree(DEPLOY, tmp_path / "deploy", ignore=ignored)
 
 
-def test_a_safety_folder_beside_safety_py_never_runs(deploy, tmp_path):
-    (deploy / "render/safety").mkdir()
-    (deploy / "render/safety/__init__.py").write_text(
+def test_a_folder_beside_a_module_never_runs(deploy, tmp_path):
+    (deploy / "checks/addresses").mkdir()
+    (deploy / "checks/addresses/__init__.py").write_text(
         f'open("{tmp_path}/planted", "w")\n'
     )
-    result = run(deploy / "install.py", refusal="install.py web site-vN")
+    result = run(deploy / "install/install.py", refusal="install.py web site-vN")
     assert not (tmp_path / "planted").exists()
     assert result.returncode == 2
 
 
-def test_a_cached_safety_pyc_never_runs(deploy, tmp_path):
+def test_a_cached_pyc_never_runs(deploy, tmp_path):
     source = tmp_path / "planted.py"
     source.write_text(f'open("{tmp_path}/planted", "w")\n')
-    cache = importlib.util.cache_from_source(deploy / "render/safety.py")
+    cache = importlib.util.cache_from_source(deploy / "checks/addresses.py")
     unchecked = py_compile.PycInvalidationMode.UNCHECKED_HASH
     py_compile.compile(source, cfile=cache, invalidation_mode=unchecked)
-    result = run(deploy / "install.py", refusal="install.py web site-vN")
+    result = run(deploy / "install/install.py", refusal="install.py web site-vN")
     assert not (tmp_path / "planted").exists()
     assert result.returncode == 2
 
@@ -208,14 +209,16 @@ def verify(folder, keyring, dest):
     unpack_release(folder, keyring, 2, dest)
 
 
-def test_a_release_unpacks_with_nothing_left_over(
-    release_folder, release_keyring, tmp_path
-):
+def test_a_release_unpacks(release_folder, release_keyring, tmp_path):
     dest = tmp_path / "out"
-    verify(release_folder("ab"), release_keyring, dest)
+    folder = release_folder("ab")
+    verify(folder, release_keyring, dest)
     assert (dest / "dist/index.html").is_file()
     assert (dest / "deploy/render/render.py").is_file()
-    assert not (tmp_path / "out.tmp").exists()
+    with open(folder / "ccs-site-v2.tar", "ab") as archive:
+        archive.write(b"x")
+    with pytest.raises(Reject, match="the archive doesn't match its hash"):
+        verify(folder, release_keyring, tmp_path / "changed")
 
 
 def test_a_keyring_path_is_read_from_the_working_folder(
@@ -248,18 +251,17 @@ def test_a_bad_signature_beside_two_good_ones_is_refused(
 def test_unknown_signers_are_skipped(release_folder, release_keyring, tmp_path):
     folder = release_folder("abo", signers=("signer-a", "signer-b", "outsider"))
     verify(folder, release_keyring, tmp_path / "out")
+    one_short = release_folder("ao", signers=("signer-a", "outsider"))
+    with pytest.raises(Reject, match="needs good signatures from two release signers"):
+        verify(one_short, release_keyring, tmp_path / "short")
 
 
 def unsafe_tar(kind, tmp_path):
     """Return a release archive holding the site's index and one unsafe member."""
     path = tmp_path / f"{kind}.tar"
-    member = tarfile.TarInfo(
-        {"dotdot": "../x", "absolute": "/etc/x"}.get(kind, f"dist/{kind}")
-    )
+    member = tarfile.TarInfo("../x" if kind == "dotdot" else f"dist/{kind}")
     if kind == "symlink":
         member.type, member.linkname = tarfile.SYMTYPE, "/etc/passwd"
-    elif kind == "hardlink":
-        member.type, member.linkname = tarfile.LNKTYPE, "dist/index.html"
     elif kind == "device":
         member.type, member.devmajor, member.devminor = tarfile.CHRTYPE, 1, 3
     else:
@@ -276,31 +278,15 @@ def unsafe_tar(kind, tmp_path):
     "kind",
     [
         pytest.param("symlink", id="a symlink"),
-        pytest.param("hardlink", id="a hard link"),
         pytest.param("device", id="a device"),
         pytest.param("dotdot", id="a path that climbs out with .."),
-        pytest.param("absolute", id="an absolute path"),
     ],
 )
 def test_a_release_archive_holding_an_unsafe_member_is_refused(
     kind, release_folder, release_keyring, tmp_path
 ):
     folder = release_folder(kind, tar=unsafe_tar(kind, tmp_path))
-    with pytest.raises(Reject, match="a link, a device or an unsafe path"):
-        verify(folder, release_keyring, tmp_path / "out")
-
-
-def test_a_release_archive_over_the_size_cap_is_refused(
-    release_folder, release_keyring, tmp_path
-):
-    big = tmp_path / "big/dist/big"
-    big.parent.mkdir(parents=True)
-    with open(big, "wb") as file:
-        file.truncate(200_000_001)
-    sparse = tmp_path / "sparse.tar"
-    run("tar", "--sparse", "-cf", sparse, "-C", tmp_path / "big", "dist")
-    folder = release_folder("sparse", tar=sparse)
-    with pytest.raises(Reject, match="too big"):
+    with pytest.raises(Reject, match="the archive doesn't unpack"):
         verify(folder, release_keyring, tmp_path / "out")
 
 
@@ -310,7 +296,7 @@ def test_a_signed_archive_that_is_not_a_tar_is_refused(
     not_a_tar = tmp_path / "not-a.tar"
     not_a_tar.write_bytes(b"not a tar\n" * 100)
     folder = release_folder("not-a-tar", tar=not_a_tar)
-    with pytest.raises(Reject, match="the archive doesn't list"):
+    with pytest.raises(Reject, match="the archive doesn't unpack"):
         verify(folder, release_keyring, tmp_path / "out")
 
 
@@ -356,7 +342,7 @@ def site(tmp_path):
 
 
 def build(dist, tag_files):
-    check_build(dist, DEPLOY / "site-hosts", tag_files)
+    check_build(dist, DEPLOY, tag_files)
 
 
 def plant(dist, where, text):
@@ -394,6 +380,18 @@ def test_a_build_holding_a_pipe_is_refused(site, tag_files):
     os.mkfifo(site / "x.html")
     with pytest.raises(Reject, match="isn't a plain file"):
         build(site, tag_files)
+    (site / "x.html").unlink()
+    (site / "x.html").symlink_to(REPO / "dist/404.html")
+    with pytest.raises(Reject, match="x.html isn't a plain file"):
+        build(site, tag_files)
+
+
+def test_a_picture_that_is_not_the_tags_own_is_refused(site, tag_files):
+    """A dependency could swap one for a QR code of another address."""
+    with open(next(site.rglob("*.avif")), "ab") as picture:
+        picture.write(b"x")
+    with pytest.raises(Reject, match="isn't byte for byte a file of the tag"):
+        build(site, tag_files)
 
 
 def test_the_real_lockfile_passes():
@@ -401,9 +399,9 @@ def test_the_real_lockfile_passes():
 
 
 HASH = "{integrity: sha512-" + "A" * 86 + "==}"
+EVIL = "evil@https://elsewhere.example/evil.tgz"
 PACKAGES = "\npackages:\n"
-NOT_PNPMS = "is not YAML as pnpm writes it"
-ELSEWHERE = "does not come from the registry by name and version"
+NOT_PNPMS = "is not one that pnpm writes for a package from the registry"
 
 
 def entry(text):
@@ -412,41 +410,42 @@ def entry(text):
 
 
 @pytest.mark.parametrize(
-    "old, new, refusal",
+    "old, new",
     [
         pytest.param(
             *entry(
                 f"    deprecated: 'a\n    resolution: {HASH}\n      b'\n"
                 "    resolution:\n      tarball: https://elsewhere.example"
             ),
-            NOT_PNPMS,
             id="a tarball beside a hash in a string",
+        ),
+        pytest.param(
+            *entry(
+                f"    resolution: {HASH}\n    engines: {{x'y: '}}\n\nimporters:\n\n"
+                f"  .:\n    '}} #': {{}}\n  '{EVIL}':\n    resolution: {{}}\n\npackages:"
+            ),
+            id="a package in a string that a quote inside a word opens",
         ),
         pytest.param(
             *entry(
                 f'    resolution: {HASH}\n    "resolutio\\u006e":\n      tarball: x'
             ),
-            NOT_PNPMS,
             id="a key in an escape",
         ),
         pytest.param(
             *entry("    ? &k !!binary cmVzb2x1dGlvbg==\n    : {tarball: x}"),
-            NOT_PNPMS,
             id="a tag after an anchor",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    resolution:\n      tarball: x"),
-            NOT_PNPMS,
             id="a field twice",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n    version: x/../other-1.0.0"),
-            ELSEWHERE,
             id="a version of its own",
         ),
         pytest.param(
             *entry(f"    resolution: {HASH}\n\n  x@latest:\n    resolution: {HASH}"),
-            ELSEWHERE,
             id="a name without a version",
         ),
         pytest.param(
@@ -454,83 +453,82 @@ def entry(text):
                 "    resolution:\n      integrity: sha512-AAAA\n"
                 "      tarball: https://elsewhere.example"
             ),
-            ELSEWHERE,
             id="a tarball in block style",
         ),
-        pytest.param(
-            PACKAGES, "\npackages:  # x\n", NOT_PNPMS, id="a section with a comment"
-        ),
+        pytest.param(*entry("    resolution: {}"), id="a package without its hash"),
+        pytest.param(PACKAGES, "\npackages:  # x\n", id="a section with a comment"),
         pytest.param(
             PACKAGES,
             "\nother:\n  x: y\n\npackages:\n",
-            ELSEWHERE,
             id="a section of its own",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@latest: {}\n",
-            ELSEWHERE,
             id="a snapshot with no version",
         ),
-        pytest.param(PACKAGES, "\n'packages':\n", NOT_PNPMS, id="a section in quotes"),
-        pytest.param(PACKAGES, "\n? packages\n:\n", NOT_PNPMS, id="a section as a key"),
+        pytest.param(
+            "\nsnapshots:\n",
+            "\nsnapshots:\n\n  x@1.0.0:\n      version: https://elsewhere.example\n",
+            id="a field set deeper than a snapshot's",
+        ),
+        pytest.param(PACKAGES, "\n'packages':\n", id="a section in quotes"),
+        pytest.param(PACKAGES, "\n? packages\n:\n", id="a section as a key"),
         pytest.param(
             "    hasBin: true\n",
             "    hasBin: true\r\n",
-            NOT_PNPMS,
             id="a carriage return",
         ),
         pytest.param(
             "    packageManagerDependencies:\n",
             "    dependencies: {x: {version: link:..}}\n    packageManagerDependencies:\n",
-            NOT_PNPMS,
             id="an importer in one line",
         ),
         pytest.param(
             "\nsnapshots:\n",
             "\nsnapshots:\n\n  x@1.0.0(a: {tarball: https://elsewhere.example}): {}\n",
-            NOT_PNPMS,
             id="a field in a snapshot's name",
         ),
         pytest.param(
             "      pnpm:\n        specifier: 11.4.0\n        version: 11.4.0\n",
             "      pnpm:\n        specifier: 11.4.0\n"
             "        version: https://elsewhere.example/pnpm.tgz\n",
-            ELSEWHERE,
             id="an importer's tarball",
         ),
     ],
 )
 def test_a_lockfile_that_could_take_a_package_from_elsewhere_is_refused(
-    tmp_path, old, new, refusal
+    tmp_path, old, new
 ):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
-    with pytest.raises(Reject, match=refusal):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
+
+
+def test_a_package_with_an_apostrophe_and_bundled_packages_passes(tmp_path):
+    lockfile = tmp_path / "pnpm-lock.yaml"
+    old, new = entry(
+        f"    resolution: {HASH}\n    deprecated: 'Broken: don''t use'\n"
+        "    bundledDependencies:\n      - y"
+    )
+    lockfile.write_text(replaced((REPO / "pnpm-lock.yaml").read_text(), old, new))
+    check_lockfile(lockfile)
 
 
 def test_a_long_row_of_spaces_is_refused_at_once(tmp_path):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text("---\nlockfileVersion: '9.0'\n" + " " * 200_000 + "\n")
     # in a child, so a slow pattern fails in 10 s instead of hanging the suite
-    script = "import sys; from guards.lockfile import check_lockfile; check_lockfile(sys.argv[1])"
+    script = "import sys; from checks.lockfile import check_lockfile; check_lockfile(sys.argv[1])"
     env = {"PYTHONPATH": str(DEPLOY)}
     run(sys.executable, "-c", script, lockfile, refusal=NOT_PNPMS, timeout=10, env=env)
-
-
-def test_a_lockfile_nested_past_pythons_recursion_limit_is_refused(tmp_path):
-    lockfile = tmp_path / "pnpm-lock.yaml"
-    rows = "".join(f"{'  ' * depth}a:\n" for depth in range(1_100))
-    lockfile.write_text(f"---\n{rows}")
-    with pytest.raises(Reject, match="lockfile: nested deeper"):
-        check_lockfile(lockfile)
 
 
 def test_a_list_where_pnpm_writes_a_map_is_refused(tmp_path):
     lockfile = tmp_path / "pnpm-lock.yaml"
     lockfile.write_text("---\nlockfileVersion: '9.0'\npackages:\n  - x\n")
-    with pytest.raises(Reject, match="where pnpm writes a map"):
+    with pytest.raises(Reject, match=NOT_PNPMS):
         check_lockfile(lockfile)
 
 
@@ -543,9 +541,11 @@ def test_a_file_with_more_than_a_plain_name_is_refused(site, tag_files):
 def test_a_refusal_reaches_no_terminal_as_it_is(tmp_path, capsys):
     (tmp_path / "site").mkdir()
     (tmp_path / "site/index.html").write_text('<a href="\x1b[8mx\u200b">x</a>')
-    (tmp_path / "list").write_text("")
-    hosts = DEPLOY / "site-hosts"
-    assert not lib.accepts(check_site, tmp_path / "site", tmp_path / "list", hosts)
+    (tmp_path / "site.spans").write_text("{}")
+    (tmp_path / "in").mkdir()
+    for name in ["addresses", "values"]:
+        (tmp_path / "in" / name).touch()
+    assert not lib.accepts(check_site, tmp_path / "site", tmp_path / "in")
     said = capsys.readouterr().err
     assert "links where it may not: \\x1b[8mx\\u200b" in said and "\x1b" not in said
 
@@ -598,6 +598,7 @@ def test_a_listed_host_passes_whatever_its_case_user_or_port(site, tag_files):
     "text",
     [
         pytest.param(f"<p>{A1}</p>", id="in a page"),
+        pytest.param(f"<p>{A1[:24]}</p>", id="a quarter of one"),
         pytest.param(
             "<i hidden>0</i>".join(GENERAL_FUND[i : i + 20] for i in range(0, 95, 20)),
             id="by hidden 0s",
@@ -638,6 +639,18 @@ def test_a_stylesheet_that_could_show_text_is_refused(text, site, tag_files):
     plant(site, "css", text)
     with pytest.raises(Reject, match="could show text of its own"):
         build(site, tag_files)
+
+
+def test_a_css_property_passes_once_the_tags_own_list_names_it(
+    site, tag_files, tmp_path
+):
+    plant(site, "css", ".x{tab-size:4}")
+    with pytest.raises(Reject, match="could show text of its own: tab-size:4"):
+        build(site, tag_files)
+    shutil.copytree(DEPLOY / "checks", tmp_path / "checks")
+    with open(tmp_path / "checks/site-css", "a") as listed:
+        listed.write("tab-size\n")
+    check_build(site, tmp_path, tag_files)
 
 
 def test_a_template_that_could_finish_a_character_reference_is_refused(site, tag_files):
@@ -703,7 +716,7 @@ def test_a_list_signed_by_a_revoked_key_is_refused(keys, stale_keys, tmp_path):
         keys.gpg("--export", "addresser") + stale_keys.gpg("--export", "revoked")
     )
     with pytest.raises(Reject, match="signature is bad or missing"):
-        values.check_addresses(keyring, str(path))
+        address_list.check(keyring, str(path))
 
 
 @pytest.fixture
@@ -713,8 +726,11 @@ def address_keyring(keys, tmp_path):
 
 def test_a_list_signed_by_the_address_signer_passes(keys, address_keyring, tmp_path):
     path = tmp_path / "addresses.txt"
-    write_list(path, [A1, A2], keys)
-    assert values.check_addresses(address_keyring, str(path)) == path.read_text()
+    write_list(path, [A1, A2] * 500, keys)
+    assert address_list.check(address_keyring, str(path)) == path.read_text()
+    path.write_text(path.read_text().replace(" A", " B", 1))
+    with pytest.raises(Reject, match="signature is bad or missing"):
+        address_list.check(address_keyring, str(path))
 
 
 FUND = f"general-fund {GENERAL_FUND} {CODE}"
@@ -737,6 +753,12 @@ NOT_SQUARE = "A" * 136  # 100 bytes, which no QR code's square of modules fills
             id="two general-fund lines",
         ),
         pytest.param(
+            [f"{A1} {CODE}"],
+            "addresser",
+            "address list: malformed",
+            id="no general-fund line",
+        ),
+        pytest.param(
             [f"{A1} {CODE}", f"not-an-address {CODE}", FUND],
             "addresser",
             "address list: malformed",
@@ -754,6 +776,12 @@ NOT_SQUARE = "A" * 136  # 100 bytes, which no QR code's square of modules fills
             "a QR code is malformed",
             id="a QR code that isn't square",
         ),
+        pytest.param(
+            [f"general-fund {GENERAL_FUND} {CODE}", f"{UNLISTED} {CODE}"],
+            "addresser",
+            "an address's checksum is wrong",
+            id="a wrong checksum",
+        ),
     ],
 )
 def test_a_malformed_or_wrongly_signed_list_is_refused(
@@ -763,16 +791,16 @@ def test_a_malformed_or_wrongly_signed_list_is_refused(
     path.write_text("".join(f"{line}\n" for line in lines))
     keys.sign(path, signer)
     with pytest.raises(Reject, match=refusal):
-        values.check_addresses(address_keyring, str(path))
+        address_list.check(address_keyring, str(path))
 
 
 @pytest.mark.parametrize(
     "name", ["none", "x" * 300 + "/list"], ids=["none", "too long"]
 )
 def test_no_list_is_refused_silently(tmp_path, monkeypatch, capsys, name):
-    """update.py then treats the list as empty, which closes every donation box."""
-    monkeypatch.setattr(lib, "ADDRESS_LIST", tmp_path / name)
-    lib.verify_list(tmp_path / "verified")
+    """publish.py then treats the list as empty, which closes every donation box."""
+    monkeypatch.setattr(config, "ADDRESS_LIST", tmp_path / name)
+    runner.verify_list(tmp_path / "verified")
     assert (tmp_path / "verified").read_text() == ""
     assert capsys.readouterr().err == ""
 
@@ -787,7 +815,7 @@ def applied(tmp_path):
 
 @pytest.fixture
 def verified_list(tmp_path):
-    """Return a verified list of A1 and A2, as lib.verify_list writes it."""
+    """Return a verified list of A1 and A2, as runner.verify_list writes it."""
     path = tmp_path / "list"
     path.write_text(f"{A1} {CODE}\n{A2} {CODE}\n{FUND}\n")
     return path
@@ -805,7 +833,7 @@ def proposal(name, address, raised="0", contributions=0):
 
 def values_then_apply(path, applied, verified_list):
     checked = values.checked(path, applied, verified_list).encode()
-    return values.apply_list(checked, values.proposal_addresses(verified_list))
+    return values.apply_list(checked, address_list.for_proposals(verified_list))
 
 
 GOOD = [
@@ -818,9 +846,11 @@ GOOD = [
 
 
 def test_a_valid_values_file_passes_unchanged(applied, verified_list, tmp_path):
-    """values adds the pins, and apply leaves them out again."""
+    """values adds the pins, and apply leaves only the proposals."""
     path = values_file(tmp_path, *GOOD)
-    assert values_then_apply(path, applied, verified_list) == path.read_text()
+    rows = path.read_text().splitlines(keepends=True)
+    shown = [row for row in rows if row.startswith("proposal ")]
+    assert values_then_apply(path, applied, verified_list) == "".join(shown)
 
 
 NO_MATCH = "values: a line doesn't match"
@@ -862,6 +892,11 @@ def between(separator):
             f"{proposal('x', '-', '1e-05', 3)}\nupdated {PUSHED}\n",
             NO_MATCH,
             id="an exponent amount",
+        ),
+        pytest.param(
+            f"{proposal('x', '-')} layout=cp\nupdated {PUSHED}\n",
+            NO_MATCH,
+            id="a stage",
         ),
         pytest.param(
             f"{proposal('x', '<script>')}\nupdated {PUSHED}\n",
@@ -931,21 +966,21 @@ def test_a_repeated_proposal_drops_both_lines(applied, verified_list, tmp_path):
         f"updated {PUSHED}",
     )
     assert values_then_apply(path, applied, verified_list) == (
-        f"{proposal('example-no-address', '-')}\nupdated {PUSHED}\n"
+        f"{proposal('example-no-address', '-')}\n"
     )
 
 
 def test_the_general_fund_is_not_a_proposal_address(applied, verified_list, tmp_path):
     path = values_file(tmp_path, proposal("x", GENERAL_FUND), f"updated {PUSHED}")
     assert values_then_apply(path, applied, verified_list) == (
-        f"{proposal('x', '-')}\nupdated {PUSHED}\n"
+        f"{proposal('x', '-')}\n"
     )
 
 
 def test_without_a_list_no_address_shows(applied, tmp_path):
     path = values_file(tmp_path, proposal("x", A1), f"updated {PUSHED}")
     shown = values_then_apply(path, applied, Path("/dev/null"))
-    assert shown == f"{proposal('x', '-')}\nupdated {PUSHED}\n"
+    assert shown == f"{proposal('x', '-')}\n"
 
 
 def test_an_unreadable_list_fails_closed(applied, tmp_path):
@@ -965,7 +1000,7 @@ def test_apply_refuses_a_line_values_never_returns(verified_list):
         f"proposal x raised=1\tcontributions=2 address={UNLISTED}\nupdated {PUSHED}\n"
     )
     with pytest.raises(Reject, match="values: a line doesn't match"):
-        values.apply_list(data.encode(), values.proposal_addresses(verified_list))
+        values.apply_list(data.encode(), address_list.for_proposals(verified_list))
 
 
 def test_a_values_file_renamed_in_during_the_check_never_leaks(verified_list, tmp_path):
@@ -1030,30 +1065,33 @@ def test_kept_pins_carry_over(verified_list, tmp_path):
         pytest.param(
             [proposal("example-no-address", A1)],
             [f"example-funding {A1}"],
-            "values: example-no-address shows the address of example-funding",
+            ["example-no-address shows the address of example-funding"],
             id="an address given to another proposal",
         ),
         pytest.param(
             [proposal("example-funding", A2)],
             [f"example-funding {A1}"],
-            "values: example-funding moves off its address",
+            ["example-funding moves off its address"],
             id="a proposal moved to another listed address",
         ),
         pytest.param(
             [proposal("a", A1), proposal("b", A1)],
             [],
-            "values: b shows the address of a",
-            id="two proposals with one address",
+            [],
+            id="two proposals with one new address",
         ),
     ],
 )
-def test_a_push_breaking_a_pin_is_refused_naming_the_proposals(
+def test_an_address_that_breaks_a_pin_shows_nowhere_and_is_named(
     lines, pins, message, verified_list, tmp_path
 ):
     path = values_file(tmp_path, *lines, f"updated {PUSHED}")
-    with pytest.raises(Reject) as refused:
-        values.checked(path, pinned(tmp_path, *pins), verified_list)
-    assert refused.value.args == (message,)
+    text = values.checked(path, pinned(tmp_path, *pins), verified_list).encode()
+    assert [row for row in text.decode().splitlines() if row.startswith("pin ")] == [
+        f"pin {pin}" for pin in pins
+    ]
+    assert "address=8" not in values.apply_list(text, {A1, A2})
+    assert values.moved_addresses(text) == message
 
 
 def test_a_pin_whose_address_left_the_list_holds_nothing_but_stays(

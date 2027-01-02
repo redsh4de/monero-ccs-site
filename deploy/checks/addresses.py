@@ -1,4 +1,4 @@
-"""What the render, guards/ and the signer share: address checks, redaction, images."""
+"""Addresses in text: what one looks like, where a page shows one, and redaction."""
 
 import hashlib
 import html
@@ -8,7 +8,8 @@ from array import array
 from collections.abc import Iterator
 
 ADDRESS = re.compile(r"[48][1-9A-HJ-NP-Za-km-z]{94}")
-ADDRESS_RUN = re.compile(r"[1-9A-HJ-NP-Za-km-z]{90,}")
+# not a transaction's hex, in which address_windows() still finds a valid address
+ADDRESS_RUN = re.compile(r"(?![1-9a-f]{90})[1-9A-HJ-NP-Za-km-z]{90,}")
 REMOVED = "[address removed]"
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 # html.unescape's own pattern, so each character it decodes keeps its place
@@ -25,23 +26,6 @@ BIDI_CONTROLS = dict.fromkeys(
 # What XML 1.0 can hold, also written as escapes. A feed with any other
 # character, such as a vertical tab or half of a character, does not parse.
 NOT_XML = re.compile(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
-# Images that no author can change after review: a file at one commit on GitLab, or a
-# GitHub upload. No segment starts with a dot, so none leaves the commit. A project is
-# two names, so no branch passes for a commit.
-SEGMENT = r"/[\w-][\w.-]*"
-IMAGE_PATHS = {
-    "repo.getmonero.org": rf"(/\w[\w.-]*){{2}}/-/raw/[0-9a-f]{{40}}({SEGMENT})+",
-    "user-images.githubusercontent.com": rf"({SEGMENT})+",
-}
-
-
-def shows_image(url: str) -> bool:
-    """Return True if a page may show the image at url."""
-    image = r"\.(?i:png|jpe?g|gif|webp)"
-    return any(
-        re.fullmatch(rf"https://(?i:{re.escape(host)}){path}{image}", url, re.A)
-        for host, path in IMAGE_PATHS.items()
-    )
 
 
 def is_address(value: str) -> bool:
@@ -148,8 +132,10 @@ def clean(text: str) -> str:
 def redact(text: str) -> str:
     """Clean the text, and replace it with REMOVED if it shows an address.
 
-    It is read both as is and decoded, as the projects JSON escapes it once more.
+    It is read both as is and decoded, as the projects JSON and the feed escape it once
+    more. So a character reference to a bidi control replaces it too.
     """
     text = clean(text)
     shows = any(unlisted(text, set(), 0)) or any(unlisted(text, set()))
-    return REMOVED if shows else text
+    decoded = html.unescape(text)
+    return REMOVED if shows or decoded != clean(decoded) else text

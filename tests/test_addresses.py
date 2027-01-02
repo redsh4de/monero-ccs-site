@@ -5,8 +5,7 @@ import re
 from hypothesis import given
 from hypothesis import strategies as st
 
-from guards.common import Reject
-from guards.values import apply_list, check_values, keep_pins
+from checks.values import apply_list, check_values, keep_pins
 
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 ADDRESS = re.compile(rf"[48][{BASE58}]{{94}}")
@@ -41,7 +40,8 @@ def value_line(draw):
 def test_no_unlisted_address_reaches_a_page(lines):
     pushed = "".join(f"{line}\n" for line in lines) + f"updated {NOW}\n"
     values = check_values(pushed.encode(), last=0, now=NOW)
-    shown = apply_list(values.encode(), {LISTED})
+    pins = "".join(f"pin a {address}\n" for address in (LISTED, UNLISTED))
+    shown = apply_list((values + pins).encode(), {LISTED})
     assert set(ADDRESS.findall(shown)) <= {LISTED}
 
 
@@ -63,16 +63,13 @@ def test_a_shown_address_stays_with_its_proposal(pushes, new_list_from):
             last=0,
             now=NOW,
         )
-        rows = [row.split(" ") for row in values.splitlines()[:-1]]
-        pairs = {(r[1], r[-1].removeprefix("address=")) for r in rows}
-        seen = shown | {(n, a) for n, a in pairs if a in listed}
-        allowed = len({a for _, a in seen}) == len(seen) and all(
-            len({a for m, a in seen if m == n and a in listed}) <= 1 for n in NAMES
+        pins = keep_pins(values, listed, pins)
+        kept = "".join(f"pin {n} {a}\n" for a, n in pins.items())
+        page = apply_list((values + kept).encode(), listed)
+        rows = [row.split(" ") for row in page.splitlines()[:-1]]
+        now = {(r[1], r[-1].removeprefix("address=")) for r in rows}
+        shown |= {(n, a) for n, a in now if a != "-"}
+        assert len({a for _, a in shown}) == len(shown)
+        assert all(
+            len({a for m, a in shown if m == n and a in listed}) <= 1 for n in NAMES
         )
-        try:
-            pins = keep_pins(values, listed, pins)
-        except Reject:
-            assert not allowed
-            continue
-        assert allowed
-        shown = seen

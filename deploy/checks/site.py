@@ -1,15 +1,17 @@
-"""The rendered site, which may show no address the signed list lacks."""
+"""The rendered site, where each page may show its own donation address only."""
 
 import html
 import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from urllib.parse import quote
 
-from guards.common import JSON_ERRORS, Reject
-from guards.markup import BINARY_SUFFIXES, loose_ampersand, read_hosts
-from guards.values import read_list
-from safety import BIDI_CONTROLS, shows_image, unlisted
+from checks import address_list, qr
+from checks.addresses import BIDI_CONTROLS, unlisted
+from checks.common import JSON_ERRORS, Reject
+from checks.markup import BINARY_SUFFIXES, loose_ampersand, read_names, shows_image
+from checks.values import VALUE
 
 
 ELEMENTS = set(
@@ -35,13 +37,15 @@ OPEN_NAMES = ("aria-", "data-")
 # on any other element, these set what a list's markers show, or fetch an image
 PLACES = {"start": {"ol"}, "type": {"button", "input", "link"}, "value": {"progress"}}
 PLACES["src"] = {"img"}
-META = {("name", n) for n in ("description", "generator", "viewport", "twitter:card")}
+META = {("name", n) for n in ("description", "viewport", "twitter:card")}
 META |= {("property", "og:" + n) for n in "description image site_name title".split()}
 URL_PART = r"[A-Za-z0-9._~%!$&'()*+,;=:@/?#-]*"
 LINK = re.compile(
     rf"|#{URL_PART}|/(?!/){URL_PART}"
     rf"|(?:https|irc)://([a-z0-9.-]+)(?:[/?#]{URL_PART})?|monero:(\w+)"
 )
+# an image of the release, whose name no page can take
+ASSET = re.compile(r"/_astro/[\w.-]+")
 # what nginx.conf serves as JSON, which a reader reads value by value
 JSON_SERVED = re.compile(r"[^/]+\.json|index\.php/projects")
 
@@ -66,7 +70,7 @@ def read_json(name: str, page: str) -> list[str]:
 
 
 def check_markup(
-    name: str, page: str, allowed: set[str], listed: set[str], body: range
+    name: str, page: str, hosts: set[str], own: set[str], body: range
 ) -> None:
     """Refuse a page that is not plain, or that links where it may not.
 
@@ -82,7 +86,7 @@ def check_markup(
         pairs = ATTRIBUTE.findall(attributes)
         check_tag(name, element, pairs)
         if tag.start() not in body:
-            check_tag_links(name, element, pairs, allowed, listed)
+            check_tag_links(name, element, pairs, hosts, own)
         elif element == "img":
             src = html.unescape(dict(pairs).get("src", ""))
             if not shows_image(src):
@@ -108,45 +112,65 @@ def check_tag_links(
     name: str,
     element: str,
     pairs: list[tuple[str, str]],
-    allowed: set[str],
-    listed: set[str],
+    hosts: set[str],
+    own: set[str],
 ) -> None:
-    """Refuse a link off the site, unless it goes to a listed host or wallet."""
+    """Refuse a link off the site, unless it goes to a listed host or its own wallet."""
     named = dict(pairs)
     links = [v for a, v in pairs if a in ("href", "src")]
     if named.get("property") == "og:image":
         links.append(named.get("content", ""))
     # a browser fetches what other elements name without a click
-    hosts = {None, *allowed} if element in ("a", "meta") else {None}
+    allowed = {None, *hosts} if element in ("a", "meta") else {None}
+    qr_codes = {f"/qr/{address}.png" for address in own}
     for url in map(html.unescape, links):
         link = LINK.fullmatch(url)
-        if not (link and link[1] in hosts and link[2] in {None, *listed}):
+        goes = link and link[1] in allowed and link[2] in {None, *own}
+        shows = element != "img" or url in qr_codes or ASSET.fullmatch(url)
+        if not (goes and shows):
             raise Reject(f"site: {name} links where it may not: {url[:80]}")
 
 
-def check_site(site: str, list_path: str, hosts_path: str) -> None:
-    """Refuse a rendered site with an unlisted address, odd markup or a stray link."""
-    allowed = read_hosts(hosts_path)
-    listed = {row["address"] for row in read_list(list_path)}
-    spans_file = Path(f"{Path(site)}.spans")
-    spans = json.loads(spans_file.read_text()) if spans_file.exists() else {}
-    bodies = {page: range(*span) for page, span in spans.items()}
+def own_addresses(values: str, fund: set[str]) -> dict[str, set[str]]:
+    """Return the addresses that each page may show, by its name as a URL holds it."""
+    rows = map(VALUE.fullmatch, values.splitlines())
+    own = {
+        f"proposals/{row['name']}.html": {row["address"]} - {"-"} for row in rows if row
+    }
+    own["index.php/projects"] = set().union(*own.values())
+    own["donate/index.html"] = fund
+    return own
+
+
+def check_site(site: str, in_dir: str) -> None:
+    """Refuse a site rendered from in_dir with a wrong address, markup or link."""
+    hosts = read_names(str(Path(__file__).with_name("site-hosts")))
+    listed = address_list.read(f"{in_dir}/addresses")
+    codes = {row["address"]: row["code"] for row in listed}
+    fund = {row["address"] for row in listed if row["fund"]}
+    own = own_addresses(Path(in_dir, "values").read_text(), fund)
+    spans = json.loads(Path(f"{Path(site)}.spans").read_text())
     for path in sorted(Path(site).rglob("*")):
         name = path.relative_to(site).as_posix()
         if path.is_dir() and not path.is_symlink():
             continue
-        named = next(unlisted(name, listed, 0), None)
+        if name.startswith("qr/"):
+            rows = qr.modules(codes.get(path.stem, ""))
+            if rows is None or path.read_bytes() != qr.png(rows):
+                raise Reject(f"site: {name} is not the QR code of a listed address")
+            continue
+        named = next(unlisted(name, set(), 0), None)
         if named:
-            raise Reject(
-                f"site: a name shows {named[0][:12]}..., not on the signed list"
-            )
+            raise Reject(f"site: a name shows {named[0][:12]}...")
         if path.suffix in BINARY_SUFFIXES:
             continue
-        check_page(path, name, listed, allowed, bodies.get(name, range(0)))
+        # only a proposal's page holds a text of its own
+        span = spans.get(name, []) if name.startswith("proposals/") else []
+        check_page(path, name, own.get(quote(name), set()), hosts, range(*span or [0]))
 
 
 def check_page(
-    path: Path, name: str, listed: set[str], allowed: set[str], body: range
+    path: Path, name: str, own: set[str], hosts: set[str], body: range
 ) -> None:
     """Refuse a rendered page, feed or JSON file that shows what it may not."""
     page = path.read_bytes().decode(errors="replace")
@@ -163,9 +187,8 @@ def check_page(
             text = html.unescape(text)
     if text.translate(BIDI_CONTROLS) != text:
         raise Reject(f"site: {name} holds a bidi control, which reorders text")
-    shown = next((f for t in texts for f in unlisted(t, listed, decodes)), None)
+    shown = next((f for t in texts for f in unlisted(t, own, decodes)), None)
     if shown:
-        message = f"{name} shows {shown[0][:12]}..."
-        raise Reject(f"site: {message}, which isn't on the signed list")
+        raise Reject(f"site: {name} shows {shown[0][:12]}..., not its own address")
     if path.suffix == ".html":
-        check_markup(name, page, allowed, listed, body)
+        check_markup(name, page, hosts, own, body)

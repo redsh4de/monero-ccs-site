@@ -1,4 +1,4 @@
-"""Signing keys: which of them signed some bytes, and which expire soon."""
+"""Signing keys that expire soon, or are missing."""
 
 import os
 import re
@@ -6,10 +6,7 @@ import subprocess
 import tempfile
 import time
 
-from guards.common import Reject
-
-# gpgv status lines that start or settle one signature's verdict
-VERDICTS = {"NEWSIG", "GOODSIG", "EXPSIG", "EXPKEYSIG", "REVKEYSIG", "BADSIG", "ERRSIG"}
+from checks.common import Reject
 
 EXPIRY_NOTICE = 30 * 86_400
 NEVER = 2**62
@@ -17,44 +14,16 @@ NEVER = 2**62
 KIND, VALIDITY, EXPIRES, USER_ID, CAPABILITIES = 0, 1, 6, 9, 11
 
 
-def signers(keyring: str, signature: str, signed: bytes) -> set[str] | None:
-    """Return the primary fingerprints of the keyring's keys that signed the bytes.
-
-    - A bad signature from a key in the keyring returns None: the bytes changed.
-    - A signature from any other key, or an expired or revoked one, is skipped.
-    """
-    # gpgv looks up a bare name in ~/.gnupg
-    keyring = os.path.abspath(keyring)
-    command = ["gpgv", "--status-fd", "1", "--keyring", keyring, signature, "-"]
-    # gpgv fails when any one signature cannot be checked, so its status lines decide
-    run = subprocess.run(command, input=signed, capture_output=True, check=False)
-    good, found = False, set()
-    for line in run.stdout.decode("ascii", "replace").split("\n"):
-        fields = line.split(" ")
-        if len(fields) < 2 or fields[0] != "[GNUPG:]":
-            continue
-        if fields[1] == "BADSIG":
-            return None
-        if fields[1] in VERDICTS:
-            good = fields[1] == "GOODSIG"
-        elif fields[1] == "VALIDSIG" and good:
-            # the twelfth field is the primary key's fingerprint
-            if len(fields) < 12:
-                return None
-            found.add(fields[11])
-    return found
-
-
 def expiring(keyrings: list[str]) -> None:
     """Refuse when a key's signatures could stop verifying within 30 days."""
-    # a keyring not placed yet is left to the checks that need it
-    placed = [keyring for keyring in keyrings if os.path.exists(keyring)]
-    if not placed:
-        return
+    missing = [k for k in keyrings if not os.path.exists(k) or not os.path.getsize(k)]
+    if missing:
+        raise Reject(f"keys: no keyring in {' '.join(missing)}")
     # the monitor has no home gpg could write to
     with tempfile.TemporaryDirectory() as home:
         command = ["gpg", "--homedir", home, "--batch", "--with-colons"]
-        command += ["--show-keys", *placed]
+        # gpgv reads no armor, so a listing that did could leave out a key it trusts
+        command += ["--no-armor", "--show-keys", *keyrings]
         run = subprocess.run(command, capture_output=True, text=True, check=False)
     if run.returncode != 0:
         raise Reject("keys: gpg can't read the keyrings")
