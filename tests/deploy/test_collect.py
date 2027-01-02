@@ -1,19 +1,21 @@
-"""values.py: the values the backend pushes, from ccs-back's own files."""
+"""collect.py: the values the backend pushes, from ccs-back's own files."""
 
 import json
+import os
 import stat
 import time
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
 
 from fetching import new_repository
-from guards.values import checked
+from checks.values import checked
 from harness import DEPLOY, run
 from installing import proposal
 from web import A
 
-VALUES_PY = DEPLOY / "backend/values.py"
+COLLECT = DEPLOY / "backend/collect.py"
 
 
 class CcsBack:
@@ -50,15 +52,17 @@ class CcsBack:
             proposal("null-amount", None, 0, None),
             proposal("negative", None, 0, -1),
             proposal("huge", None, 0, 1234567890123),
+            proposal("no-number", None, 0, float("nan")),
             proposal("minus-zero", None, 0, -0.0),
             proposal("bool", None, True, 1),
+            proposal("precise", None, 1, 0.123456789012),
         ]
 
     def commit(self):
         run(*self.git, "commit", "-q", "--allow-empty", "-m", "two")
 
     def values(self, out):
-        return run(VALUES_PY, out, env={"CCS_BACK": str(self.folder)})
+        return run(COLLECT, out, env={"CCS_BACK": str(self.folder)})
 
 
 @pytest.fixture
@@ -93,13 +97,32 @@ def test_a_run_replaces_the_file_whole(ccs_back, out):
     assert stat.S_IMODE(out.stat().st_mode) == 0o644
 
 
+@pytest.mark.parametrize(
+    "name, damage",
+    [
+        pytest.param("complete.json", lambda path: os.truncate(path, 40), id="cut off"),
+        pytest.param("proposals.json", Path.unlink, id="missing"),
+        pytest.param("proposals.json", lambda path: os.truncate(path, 0), id="empty"),
+    ],
+)
+def test_a_file_that_ccs_back_left_unfinished_changes_nothing(
+    ccs_back, out, name, damage
+):
+    ccs_back.values(out)
+    last = out.read_text()
+    damage(ccs_back.folder / name)
+    env = {"CCS_BACK": str(ccs_back.folder)}
+    run(COLLECT, out, refusal="can't read ccs-back's files", env=env)
+    assert out.read_text() == last
+
+
 def test_a_run_that_cannot_read_ccs_back_fails_and_keeps_the_last_file(
     ccs_back, out, tmp_path
 ):
     ccs_back.values(out)
     last = out.read_text()
     missing = {"CCS_BACK": str(tmp_path / "missing")}
-    run(VALUES_PY, out, refusal="can't read ccs-back's files", env=missing)
+    run(COLLECT, out, refusal="can't read ccs-back's files", env=missing)
     assert out.read_text() == last
 
 
@@ -137,6 +160,11 @@ def test_a_run_that_cannot_read_ccs_back_fails_and_keeps_the_last_file(
         pytest.param(
             "minus-zero", "raised=0 contributions=0 address=-", id="-0.0 prints as 0"
         ),
+        pytest.param(
+            "precise",
+            "raised=0.123456789012 contributions=1 address=-",
+            id="all 12 decimals of an amount",
+        ),
     ],
 )
 def test_each_proposal_becomes_one_line(slug, expected, ccs_back, out):
@@ -150,6 +178,7 @@ def test_each_proposal_becomes_one_line(slug, expected, ccs_back, out):
         pytest.param("negative", id="a negative amount"),
         pytest.param("huge", id="a 13-digit amount"),
         pytest.param("bool", id="a boolean count"),
+        pytest.param("no-number", id="an amount that is not a number"),
     ],
 )
 def test_a_malformed_value_leaves_its_proposal_out(slug, ccs_back, out):
@@ -194,9 +223,5 @@ def test_no_proposals_gives_only_the_gitlab_and_updated_lines(ccs_back, out):
 
 
 def test_values_py_without_ccs_back_fails_and_writes_nothing(out):
-    run(VALUES_PY, out, refusal="KeyError: 'CCS_BACK'")
+    run(COLLECT, out, refusal="KeyError: 'CCS_BACK'")
     assert not out.exists()
-
-
-def test_values_py_needs_a_file_to_write():
-    run(VALUES_PY, refusal="usage: values.py <file>")

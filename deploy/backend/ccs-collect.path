@@ -1,0 +1,9 @@
+[Unit]
+Description=Collect the CCS values when ccs-back rewrites its JSON
+
+[Path]
+# ccs-back writes it last, after proposals.json
+PathChanged=/var/www/ccs-back/storage/app/complete.json
+
+[Install]
+WantedBy=multi-user.target
