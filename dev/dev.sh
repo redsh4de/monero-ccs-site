@@ -27,8 +27,7 @@ while true; do
   while [ -z "$changed" ]; do
     sleep 1
     touch "$out/next"
-    changed=$(find src public example-data deploy/render deploy/checks \
-      -newer "$out/built" -print -quit)
+    changed=$(find src public example-data deploy -newer "$out/built" -print -quit)
   done
   mv "$out/next" "$out/built"
 done

@@ -5,9 +5,10 @@ import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 
+from shared.config import PROPOSALS
 from shared.gittree import check_tree_size, git_archive, records, untar
 
-MERGE = re.compile(rb"See merge request monero-project/ccs-proposals!([0-9]+)")
+MERGE = re.compile(f"See merge request {PROPOSALS}!([0-9]+)".encode())
 # the bytes git quotes in a name; merged.tsv leaves such names out
 QUOTED = re.compile(rb'[\x00-\x1f\x7f"\\]')
 

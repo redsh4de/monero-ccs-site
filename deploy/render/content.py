@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from urllib.parse import quote
 
-from render.inputs import GITLAB, Inputs, Merge, Wallet, usable_name
+from render.inputs import Inputs, Merge, Wallet, usable_name
 from render.proposals import Proposal, shown_date
+from shared.config import GITLAB
 
 HOME_CARDS = 4
 
