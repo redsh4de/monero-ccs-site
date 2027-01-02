@@ -19,7 +19,7 @@ const date = { icon: "calendar", text: "[[ it.date ]]", when: "it.date" };
 const contributions = {
   icon: "users",
   text: "[[ it.contributions ]] contribution[% if it.contributions != 1 %]s[% endif %]",
-  when: "it.listed",
+  when: "it.listed and it.contributions != none",
 };
 const amount = {
   icon: "coins",

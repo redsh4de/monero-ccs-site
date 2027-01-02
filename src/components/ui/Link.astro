@@ -1,0 +1,20 @@
+---
+import type { HTMLAttributes } from "astro/types";
+
+type Props = HTMLAttributes<"a"> & { external?: boolean };
+
+const {
+  href,
+  // web links leave the site; irc: and the like hand over to their app
+  external = /^https?:/i.test(String(href)),
+  ...rest
+} = Astro.props;
+---
+
+<a
+  {href}
+  target={external ? "_blank" : undefined}
+  rel={external ? "noopener noreferrer external" : undefined}
+  aria-describedby={external ? "new-tab" : undefined}
+  {...rest}><slot /></a
+>

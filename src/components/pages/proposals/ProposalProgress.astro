@@ -11,8 +11,11 @@ const { class: className, ...rest } = Astro.props;
   <div class="progress-text">
     Raised [[ it.raised ]] [% if it.amount %]of [[ it.amount ]] [% endif %]XMR
   </div>
-  <progress class="progress-track" max="100" value="[[ it.percent ]]"
-    >[[ it.percent ]]%</progress
+  <progress
+    class="progress-track"
+    aria-label="Funded"
+    max="100"
+    value="[[ it.percent ]]">[[ it.percent ]]%</progress
   >
 </div>
 [% elif it.in_progress and it.milestones %]

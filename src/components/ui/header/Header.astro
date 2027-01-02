@@ -1,6 +1,7 @@
 ---
 import { Image } from "astro:assets";
 import MaskIcon from "@/components/ui/icons/MaskIcon.astro";
+import Link from "@/components/ui/Link.astro";
 import { externalLinks, navLinks } from "@/data/links";
 import moneroLogo from "@/assets/monerologo.avif";
 ---
@@ -12,7 +13,6 @@ import moneroLogo from "@/assets/monerologo.avif";
         class="mark"
         src={moneroLogo}
         alt=""
-        aria-hidden="true"
         width={64}
         height={64}
         priority
@@ -20,20 +20,16 @@ import moneroLogo from "@/assets/monerologo.avif";
       <span>Monero CCS</span>
     </a>
 
-    <input
-      id="nav-toggle"
-      class="nav-toggle"
-      type="checkbox"
-      aria-label="Menu"
-      aria-controls="primary-nav"
-    />
+    <button class="hamburger" popovertarget="primary-nav" aria-label="Menu">
+      <MaskIcon name="hamburger" />
+    </button>
 
-    <nav id="primary-nav" class="nav" aria-label="Primary navigation">
-      <div class="drawer-header">
-        <label for="nav-toggle" class="close" aria-label="Close menu">
-          <MaskIcon name="close" />
-        </label>
-      </div>
+    <nav
+      id="primary-nav"
+      class="nav"
+      aria-label="Primary navigation"
+      popover="auto"
+    >
       <ul class="nav-list">
         {
           navLinks.map(({ label, href }) => (
@@ -47,31 +43,18 @@ import moneroLogo from "@/assets/monerologo.avif";
         {
           externalLinks.map(({ label, href }) => (
             <li class="nav-item external-item">
-              <a
-                class="link"
-                href={href}
-                target="_blank"
-                rel="noopener noreferrer external"
-              >
+              <Link class="link" {href}>
                 {label}
-              </a>
+              </Link>
             </li>
           ))
         }
       </ul>
+      {/* last, so Tab first reaches a link */}
+      <button class="close" popovertarget="primary-nav" aria-label="Close menu">
+        <MaskIcon name="close" />
+      </button>
     </nav>
-
-    <label
-      for="nav-toggle"
-      class="scrim"
-      aria-hidden="true"
-      aria-label="Close menu"></label>
-
-    <div class="utils">
-      <label for="nav-toggle" class="hamburger" aria-label="Open menu">
-        <MaskIcon name="hamburger" />
-      </label>
-    </div>
   </div>
 </header>
 
@@ -113,49 +96,51 @@ import moneroLogo from "@/assets/monerologo.avif";
     block-size: 1.625rem;
   }
 
-  .utils {
-    display: inline-flex;
-    justify-self: end;
-  }
-
   .hamburger,
   .close {
     --icon-size: 1.5rem;
 
+    padding: 0;
+    background: none;
+    border: none;
     color: var(--paragraph-main);
     display: inline-flex;
     cursor: pointer;
   }
 
-  .nav-toggle {
-    position: absolute;
-    opacity: 0;
-    pointer-events: none;
+  /* a bigger target in the same place */
+  .hamburger {
+    justify-self: end;
+    margin: calc(-1 * var(--space-sm));
+    padding: var(--space-sm);
   }
 
-  .nav-toggle:focus-visible ~ * :is(.hamburger, .close) {
-    outline: 2px solid var(--orange-text);
+  .close {
+    order: -1;
+    align-self: end;
+    margin-block: var(--space-xs);
   }
 
   .nav {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-end: 0;
+    inset: 0 0 0 auto;
     inline-size: min(26.25rem, calc(100vw - var(--drawer-gap)));
+    block-size: auto;
+    max-block-size: none;
     box-sizing: border-box;
+    margin: 0;
+    border: none;
     background: var(--bg-color);
     padding: var(--space-md);
-    z-index: var(--z-modal-content);
-    display: flex;
     flex-direction: column;
     overflow: hidden;
-    visibility: hidden;
-  }
 
-  .drawer-header {
-    display: flex;
-    justify-content: flex-end;
-    padding-block: var(--space-xs);
+    &:popover-open {
+      display: flex;
+    }
+
+    &::backdrop {
+      background: var(--scrim-color);
+    }
   }
 
   .nav-list {
@@ -203,31 +188,38 @@ import moneroLogo from "@/assets/monerologo.avif";
     font-size: var(--font-size-sm);
   }
 
-  .scrim {
-    position: fixed;
-    inset: 0;
-    background: var(--scrim-color);
-    z-index: var(--z-modal-background);
-    touch-action: none;
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-  }
-
-  .nav-toggle:checked {
-    & ~ .nav {
-      visibility: visible;
+  /* without popover support the menu stays on the page */
+  @supports not selector(:popover-open) {
+    .header {
+      position: static;
     }
 
-    & ~ .scrim {
-      opacity: 1;
-      pointer-events: auto;
+    .nav {
+      grid-column: 1 / -1;
+      inline-size: auto;
+      padding: 0;
+    }
+
+    .hamburger,
+    .close {
+      display: none;
     }
   }
 
-  body:has(#nav-toggle:checked) {
+  body:has(#primary-nav:popover-open) {
     overflow: hidden;
     overscroll-behavior: none;
+  }
+
+  /* room for the text at 400% zoom */
+  @media (height < 20rem) {
+    :root {
+      --sticky-top: 0;
+    }
+
+    .header {
+      position: static;
+    }
   }
 
   @media (width >= 1200px) {
@@ -250,12 +242,19 @@ import moneroLogo from "@/assets/monerologo.avif";
 
     .nav {
       position: static;
+      grid-column: auto;
+
+      /* where the links are, for a menu still open from a narrower window */
+      inset: 1.65rem 5rem auto auto;
       inline-size: auto;
       padding: 0;
       background: unset;
       overflow: visible;
-      visibility: visible;
       display: block;
+
+      &::backdrop {
+        display: none;
+      }
     }
 
     .link {
@@ -274,23 +273,15 @@ import moneroLogo from "@/assets/monerologo.avif";
       border-bottom: none;
     }
 
-    body:has(#nav-toggle:checked) {
+    body:has(#primary-nav:popover-open) {
       overflow: unset;
       overscroll-behavior: unset;
     }
 
-    .drawer-header,
     .external-item,
-    .nav-toggle,
-    .scrim,
-    .utils {
+    .hamburger,
+    .close {
       display: none;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .scrim {
-      transition: none;
     }
   }
 </style>

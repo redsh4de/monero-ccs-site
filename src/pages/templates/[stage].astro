@@ -22,7 +22,10 @@ interface Props {
 const { name, label, description } = Astro.props;
 ---
 
-<Layout title={label} {description}>
+<Layout
+  title={label}
+  description={`CCS proposals under ${label}. ${description}`}
+>
   <StageLayout current={name}>
     <div class="heading">
       <h1>{label}</h1>

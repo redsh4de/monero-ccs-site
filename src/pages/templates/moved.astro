@@ -1,0 +1,8 @@
+---
+import ContentLayout from "@/layouts/ContentLayout.astro";
+// a template: the render passes a renamed proposal as `it`
+---
+
+<ContentLayout frontmatter={{ title: "This proposal has moved" }}>
+  <p>It is now at <a href="[[ it.url ]]">[[ it.title ]]</a>.</p>
+</ContentLayout>

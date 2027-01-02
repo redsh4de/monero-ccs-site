@@ -3,13 +3,14 @@ import MaskIcon from "../icons/MaskIcon.astro";
 
 interface Props {
   title: string;
+  id?: string;
   open?: boolean;
 }
 
-const { title, open = false } = Astro.props;
+const { title, id, open = false } = Astro.props;
 ---
 
-<details class="item" open={open}>
+<details class="item" {id} {open}>
   <summary class="header">
     <h2 class="title">{title}</h2>
     <span class="icon">
@@ -33,6 +34,12 @@ const { title, open = false } = Astro.props;
     }
   }
 
+  @media print {
+    .item::details-content {
+      content-visibility: visible;
+    }
+  }
+
   .header {
     display: flex;
     align-items: center;
@@ -49,7 +56,6 @@ const { title, open = false } = Astro.props;
 
   .title {
     margin: 0;
-    color: var(--heading-color);
     font-weight: var(--font-weight-semibold);
     font-size: var(--font-size-lg);
   }
@@ -75,7 +81,6 @@ const { title, open = false } = Astro.props;
     padding: 0 0 var(--space-lg);
     color: var(--paragraph-main);
     line-height: var(--line-height-body);
-    font-weight: var(--font-weight-normal);
 
     & > :global(:first-child) {
       margin-top: 0;

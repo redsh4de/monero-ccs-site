@@ -5,7 +5,8 @@ import Button from "@/components/ui/Button.astro";
 
 // Button's types only allow attributes its tags share, so these need a spread
 const disabled = { disabled: true };
-const opensSummary = { popovertarget: "summary" };
+// a capital, as no heading of a proposal gets one in its id
+const opensSummary = { popovertarget: "summaryCard" };
 ---
 
 [% if it.funding %]
@@ -41,6 +42,13 @@ const opensSummary = { popovertarget: "summary" };
 
   .closed {
     pointer-events: none;
+  }
+
+  /* without popover support the card is on the page */
+  @supports not selector(:popover-open) {
+    .contribute-row :global([popovertarget]) {
+      display: none;
+    }
   }
 
   @media (width >= 1200px) {

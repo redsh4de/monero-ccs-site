@@ -16,19 +16,23 @@ const meta = [
   {
     icon: "users",
     text: "[[ it.contributions ]] contribution[% if it.contributions != 1 %]s[% endif %]",
+    when: "it.contributions != none",
   },
 ];
 ---
 
 <StageCard
   as="aside"
-  id="summary"
+  id="summaryCard"
   class="summary[% if it.open %] drawer[% endif %]"
-  aria-label="[[ it.summary_heading ]]"
+  aria-labelledby="summary-heading"
   popover="auto"
 >
   <div class="details">
-    <h2>[[ it.summary_heading ]]</h2>
+    <h2 id="summary-heading">
+      [% if it.fully_funded %]Fully funded[% elif it.funding %]Contribute[% elif
+      it.in_progress %]Progress[% else %]Funded[% endif %]
+    </h2>
 
     <div class="top">
       <div class="numbers">
@@ -38,7 +42,7 @@ const meta = [
       [% if it.open %]<button
         class="close"
         autofocus
-        popovertarget="summary"
+        popovertarget="summaryCard"
         popovertargetaction="hide"
         aria-label="Close"
       >
@@ -117,13 +121,19 @@ const meta = [
     cursor: pointer;
   }
 
+  @supports not selector(:popover-open) {
+    .close {
+      display: none;
+    }
+  }
+
   p {
     margin: 0;
     font-size: var(--font-size-sm);
     color: var(--text-secondary);
   }
 
-  @media (width < 1200px) {
+  @media screen and (width < 1200px) {
     h2 {
       display: none;
     }
