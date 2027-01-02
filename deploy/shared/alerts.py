@@ -9,11 +9,9 @@ import contextlib
 import glob
 import os
 import subprocess
-import tempfile
-from collections.abc import Mapping
 from pathlib import Path
 
-import lib
+from shared import config, lib
 
 
 class Alerts:
@@ -49,6 +47,12 @@ class Alerts:
         if self.now >= due:
             self.queued.append((f"{text} ({name})", "sent", name))
 
+    def check_restart(self, machine: str) -> None:
+        """Alert when a security fix has waited a week for a restart."""
+        waits = Path("/run/reboot-required").exists()
+        text = f"ccs: a security fix waits for a restart of the {machine}"
+        self.check("restart", waits, hold=7 * 86400, repeat=86400, text=text)
+
     def names(self, prefix: str) -> list[str]:
         """Return each check name that starts with prefix and has a state."""
         return sorted(path.name for path in self.folder.glob(glob.escape(prefix) + "*"))
@@ -60,12 +64,14 @@ class Alerts:
         """
         if not self.queued:
             return True
+        # many pages can fail at once, and must not hold up the rest
+        self.queued.sort(key=lambda queued: queued[2].startswith("page-"))
         lib.log("alert: " + "\n".join(message for message, _, _ in self.queued))
         posting, rest = self.queued[:20], len(self.queued[20:])
         messages = [message for message, _, _ in posting]
         if rest:
             messages.append(f"and {rest} more next run")
-        posted = post_alert("\n".join(messages), self.folder / ".outbox")
+        posted = post_alert("\n".join(messages))
         if posted:
             for _, action, name in posting:
                 self.mark_posted(action, name)
@@ -77,8 +83,6 @@ class Alerts:
     def mark_posted(self, action: str, name: str) -> None:
         """Record when a check alerted, or forget a check that resolved."""
         state = self.folder / name
-        if not state.exists():
-            return
         if action == "resolved":
             state.unlink()
             return
@@ -86,44 +90,39 @@ class Alerts:
         lib.write(state, f"{since} {self.now} {text}")
 
 
-def credential(name: str, env: Mapping[str, str] = os.environ) -> str:
+def credential(name: str) -> str:
     """Return the text of the systemd credential name, or ""."""
-    folder = env.get("CREDENTIALS_DIRECTORY", "/nonexistent")
+    folder = os.environ.get("CREDENTIALS_DIRECTORY", "/nonexistent")
     return lib.read(Path(folder, name)).strip()
 
 
-def request_url(name: str, *curl: str, env: Mapping[str, str] = os.environ) -> bool:
+def request_url(name: str, *curl: str) -> bool:
     """Request the URL held in the credential name; False without one.
 
     The URL reaches curl on stdin, so ps never shows it.
     """
-    url = credential(name, env)
+    url = credential(name)
     if not url:
         return False
     command = ["curl", "--disable", "-fsS", "-m", "20", "-K", "-", *curl]
-    quiet = {"stdout": subprocess.DEVNULL, "text": True, "env": env}
+    quiet = {"stdout": subprocess.DEVNULL, "text": True}
     return lib.succeeds(*command, input=f"url = {url}\n", **quiet)
 
 
-def post_alert(message: str, outbox: Path, env: Mapping[str, str] = os.environ) -> bool:
-    """Post the message to the alert URL through the file outbox; False when it fails.
-
-    curl reads a message that starts with @ as a file name, so it goes in a file.
-    """
-    lib.write(outbox, message)
-    try:
-        return request_url("alert_url", "--data-binary", f"@{outbox}", env=env)
-    finally:
-        outbox.unlink()
+def post_alert(message: str) -> bool:
+    """Post the message to the alert URL; False when it fails."""
+    # --data would read a message that starts with @ as a file name
+    return request_url("alert_url", "--data-raw", message)
 
 
 def post_from_root(role: str, message: str) -> bool:
-    """Post the message to the alert URL in /etc/ccs; False when it fails."""
-    env = dict(os.environ)
+    """Post the message to the alert URL in /etc/ccs; False when it fails.
+
+    The backend reaches out through Tor, so no service learns its address.
+    """
+    os.environ["CREDENTIALS_DIRECTORY"] = str(config.ETC)
     if role == "backend":
-        env = {k: v for k, v in env.items() if not k.lower().endswith("_proxy")}
-        # the backend reaches out through Tor, so no service learns its address
-        env["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
-    env["CREDENTIALS_DIRECTORY"] = str(lib.ETC)
-    with tempfile.TemporaryDirectory() as folder:
-        return post_alert(message, Path(folder, "outbox"), env)
+        for name in [name for name in os.environ if name.lower().endswith("_proxy")]:
+            del os.environ[name]
+        os.environ["ALL_PROXY"] = "socks5h://localhost/run/tor/socks"
+    return post_alert(message)

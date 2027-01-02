@@ -1,16 +1,17 @@
 #!/usr/bin/python3 -I
 """Fetch GitLab's open merge requests and the files each one adds.
 
-Usage: mrs.py <project-api> <out-dir> <cache-dir>
+Usage: merge_requests.py <project-api> <out-dir> <cache-dir>
 
-  <project-api>  GitLab's API address for ccs-proposals, GITLAB_API in lib.py;
+  <project-api>  GitLab's API address for ccs-proposals, GITLAB_API in config.py;
                  the list comes from the GraphQL API on the same host
   <out-dir>      where open.json goes
   <cache-dir>    the files each merge request adds, kept between runs
 
 curl takes its proxy from ALL_PROXY.
 
-Exit: 0 written, 1 when GitLab's list cannot be read whole, 2 usage.
+Exit: 0 written, 1 when GitLab's list cannot be read whole, 2 usage, 3 written, but
+the files of a merge request that just changed are missing.
 """
 
 import json
@@ -18,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -33,7 +35,8 @@ QUERY = """query ($path: ID!, $after: String) {
     mergeRequests(state: opened, sort: CREATED_DESC, first: 100, after: $after) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        iid title author { username } webUrl createdAt upvotes downvotes diffHeadSha
+        iid title author { username } webUrl createdAt updatedAt upvotes downvotes
+        diffHeadSha
       }
     }
   }
@@ -81,14 +84,14 @@ def open_merge_requests(api: str) -> list:
 
 
 def new_files(diffs: list) -> list[str]:
-    """Return the paths a merge request adds, but none with a tab or a line break."""
+    """Return the proposals a merge request adds, but none with a tab or a line break."""
     return [
         diff["new_path"]
         for diff in diffs
         if isinstance(diff, dict)
         and diff.get("new_file") is True
         and isinstance(diff.get("new_path"), str)
-        and not {"\t", "\n", "\r"} & set(diff["new_path"])
+        and re.fullmatch(r"[^/\t\n\r]+\.md", diff["new_path"])
     ]
 
 
@@ -103,6 +106,9 @@ def added_files(api: str, iid: int) -> list[str]:
         if not isinstance(diffs, list):
             raise ValueError("GitLab didn't send a list")
         count += len(diffs)
+        # GitLab lists a new merge request before it works out its diffs
+        if not count:
+            raise ValueError("no diffs yet")
         if count > MAX_ENTRIES:
             raise ValueError(f"more than {MAX_ENTRIES} entries")
         files += new_files(diffs)
@@ -123,6 +129,28 @@ def cached_files(api: str, iid: int, path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").split("\n")[:-1]
 
 
+def is_recent(updated: object) -> bool:
+    """Return whether a merge request changed in the last 15 minutes."""
+    try:
+        changed = datetime.fromisoformat(str(updated))
+        return datetime.now(UTC) - changed < timedelta(minutes=15)
+    # TypeError for a time without its zone
+    except (TypeError, ValueError):
+        return False
+
+
+def fetch(api: str, out: Path, cache: Path) -> bool:
+    """Run this script, in at most 420 s, and return whether it is worth no retry.
+
+    The files each merge request adds stay in cache, so a run cut short helps the next.
+    """
+    command = ["timeout", "420", __file__, api, str(out), str(cache)]
+    status = subprocess.run(command).returncode
+    if status not in (0, 3):
+        raise subprocess.CalledProcessError(status, command)
+    return status == 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr, end="")
@@ -136,7 +164,7 @@ def main(argv: list[str]) -> int:
         return 1
 
     cache.mkdir(parents=True, exist_ok=True)
-    used, merge_requests = set(), []
+    used, merge_requests, waits = set(), [], False
     for mr in entries:
         digits = str(mr.get("iid")) if isinstance(mr, dict) else ""
         if not (digits.isascii() and digits.isdigit()):
@@ -147,6 +175,7 @@ def main(argv: list[str]) -> int:
             path = cache / f"{iid}.{sha}"
             used.add(path.name)
             adds = cached_files(api, iid, path)
+            waits |= not path.exists() and is_recent(mr.get("updatedAt"))
         merge_requests.append(
             {
                 "iid": iid,
@@ -165,7 +194,7 @@ def main(argv: list[str]) -> int:
             old.unlink()
 
     write(out / "open.json", json.dumps(merge_requests, ensure_ascii=False))
-    return 0
+    return 3 if waits else 0
 
 
 if __name__ == "__main__":
